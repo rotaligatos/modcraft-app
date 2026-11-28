@@ -14093,4 +14093,4 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
 - `gSaveApprovalRequest` waits for the database write; Re-assign announces/pushes/logs only after it saved.
 - `supaReplaceTable` reports failure; a failed price-list table write is not fingerprinted as done.
 - My delegation puts the database back if the Sheet write fails. Training demo step closed mid-flight no longer throws.
-- ⚠ OPEN for Rommel (changes prices): Stage 2 adds outsource rounding top-ups to fabBase (fabrication rates); Stage 1 adds them to outsourceBase (outsource rates). Not changed.
+- Checked and withdrawn: outsource rounding is priced the same in both stages (both add outTotal to outsourceBase, outsource rates). The reviewer misread it; no change.
