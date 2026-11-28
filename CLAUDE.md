@@ -14072,8 +14072,7 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
 
 ## Waiting on people
 2. Approvers turn on phone alerts (the app now asks them; Settings → Approval Routing shows who is off).
-3. Karen: sign QT-W00000382 and QT-M00000217; resend her message to Rommel.
-4. Christine: reconnect, reopen QT-W00000387, re-request the signature.
+3. ~~Karen / Christine~~ DONE (checked 2026-11-28): both logins fixed in early Nov; W382, M217, W387 all signed.
 5. Kathleen, Roniel, Michael, Noel, Rhodalyn: connect to the fast database once — before item 1, or they lose AI.
 6. Rotate the Wufoo API key (public git history).
 
