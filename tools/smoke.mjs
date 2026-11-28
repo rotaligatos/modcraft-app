@@ -7882,6 +7882,28 @@ const PROFILES = {
         })().catch(e => ({ err: String(e) }));
         check('Price-list re-sync keeps each service\'s capacity and cost; refuses if it cannot read them', () => kx, { kept: true, unreadableNotWritten: true });
       }
+      /* 2026-11-28 storage usage scan: at most 4 listings at a time, refused folders retried, counted. */
+      if (typeof window._supaListOne === 'function') {
+        const sl = await (async () => {
+          const w = window, keep = { s: w.supa, r: w.supaReady, t: w.setTimeout.bind(w) };
+          try {
+            let active = 0, peak = 0, refusedOnce = {};
+            const tree = { '': ['A', 'B', 'C', 'D', 'E', 'F'] }; ['A', 'B', 'C', 'D', 'E', 'F'].forEach(f => { tree[f] = ['x.json'] });
+            w.supaReady = () => true;
+            w.setTimeout = (f) => keep.t(f, 1);
+            w.supa = { storage: { from: () => ({ list: (pf) => { active++; peak = Math.max(peak, active);
+              return new Promise(res => keep.t(() => { active--;
+                if (pf === 'C' && !refusedOnce.C) { refusedOnce.C = 1; return res({ error: { message: 'Too many requests' } }); }
+                if (pf === 'F') return res({ error: { message: 'Too many requests' } });
+                res({ data: (tree[pf] || []).map(n => /\./.test(n) ? { name: n, id: 'i', metadata: { size: 10 } } : { name: n, id: null }) });
+              }, 5)); } }) } };
+            w._supaListFailed = 0;
+            const files = await w._supaListAllFiles('quotations');
+            return { peak, files: files.length, failed: w._supaListFailed };
+          } finally { w.supa = keep.s; w.supaReady = keep.r; w.setTimeout = keep.t; }
+        })().catch(e => ({ err: String(e) }));
+        check('Storage size scan: 4 listings at a time, a refused folder is retried, one that stays refused is counted', () => sl, { peak: 4, files: 5, failed: 1 });
+      }
       /* 2026-11-28 the Re-assign window opened with a ReferenceError (escHtml_apprTypeLabel). */
       if (typeof window.openReassignRequest === 'function')
         check('Re-assign window opens and names the request', () => {

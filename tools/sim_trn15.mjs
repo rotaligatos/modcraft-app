@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url); const { chromium } = require('pl
 const FILE = pathToFileURL(path.resolve('index.html')).href;
 const browser = await chromium.launch(); const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const errs = [], realWrites = [];
-page.on('pageerror', e => errs.push(e.message));
+page.on('pageerror', e => errs.push(e.message + ' @ ' + String(e.stack||'').split(String.fromCharCode(10)).slice(1,4).join(' | ')));
 const SH = {};
 await page.route('**/*', async route => {
   const u = route.request().url(); const meth = route.request().method();

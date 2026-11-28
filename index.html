@@ -129,6 +129,9 @@
       if(SU && url.indexOf(SU)===0){
         var p=url.slice(SU.length);
         if(p.indexOf('/auth/')===0) return realFetch(input,init);
+        // The AI relay only reads (it answers a question; nothing in the company's data changes), so
+        // training keeps its AI tools exactly as they were before the relay (2026-11-28).
+        if(p.indexOf('/functions/v1/modcraft-ai')===0) return realFetch(input,init);
         if(p.indexOf('/functions/')===0){ blocked('edge function'); return fake({}); }
         if(p.indexOf('/storage/')===0){
           if(p.indexOf('ticket-attachments')>=0) return realFetch(input,init);
@@ -32398,33 +32401,55 @@ function supaVerifyFile(baseSerial,fileName){
 // which requires an account-level token that must never live in a browser
 // app — see Settings card copy). Check Supabase's own Usage page for the
 // authoritative limit/number.
+// Walks the bucket folder by folder, at most 4 listings at a time (2026-11-28). It used to fire
+// every folder's listing at once (~750), Storage answered "too many requests", and each refused
+// folder silently counted as empty — so the total shown was too low with no warning. A refused
+// listing is retried once; any still unreadable are counted in _supaListFailed and reported.
+var _supaListFailed=0;
+function _supaListOne(bucket,prefix,tries){
+  return supa.storage.from(bucket).list(prefix||'',{limit:1000,offset:0,sortBy:{column:'name',order:'asc'}}).then(function(res){
+    if(res&&!res.error&&res.data) return res.data;
+    if((tries||0)<2) return new Promise(function(r){ setTimeout(r,1500*((tries||0)+1)); }).then(function(){ return _supaListOne(bucket,prefix,(tries||0)+1); });
+    _supaListFailed++; return [];
+  },function(){
+    if((tries||0)<2) return new Promise(function(r){ setTimeout(r,1500*((tries||0)+1)); }).then(function(){ return _supaListOne(bucket,prefix,(tries||0)+1); });
+    _supaListFailed++; return [];
+  });
+}
 function _supaListAllFiles(bucket,prefix){
   if(!supaReady()) return Promise.resolve([]);
-  return supa.storage.from(bucket).list(prefix||'',{limit:1000,offset:0,sortBy:{column:'name',order:'asc'}}).then(function(res){
-    if(res.error||!res.data) return [];
-    var files=[], subPromises=[];
-    res.data.forEach(function(entry){
-      var entryPath=prefix?prefix+'/'+entry.name:entry.name;
-      var isFolder=entry.id===null; // Supabase Storage: folders have null id/metadata
-      if(isFolder) subPromises.push(_supaListAllFiles(bucket,entryPath));
-      else files.push({path:entryPath,size:(entry.metadata&&entry.metadata.size)||0});
-    });
-    return Promise.all(subPromises).then(function(subResults){
-      subResults.forEach(function(sub){ files=files.concat(sub); });
-      return files;
-    });
-  }).catch(function(){ return []; });
+  var files=[], queue=[prefix||''], active=0;
+  return new Promise(function(done){
+    var next=function(){
+      if(!queue.length&&!active) return done(files);
+      while(active<4&&queue.length){
+        var pf=queue.shift(); active++;
+        (function(pf){
+          _supaListOne(bucket,pf,0).then(function(entries){
+            entries.forEach(function(entry){
+              var path=pf?pf+'/'+entry.name:entry.name;
+              if(entry.id===null) queue.push(path);   // a folder
+              else files.push({path:path,size:(entry.metadata&&entry.metadata.size)||0});
+            });
+          }).then(function(){ active--; next(); },function(){ active--; next(); });
+        })(pf);
+      }
+    };
+    next();
+  });
 }
 function computeSupaStorageUsage(cb){
   if(!supaReady()){ if(cb) cb(null); return; }
+  _supaListFailed=0;
   Promise.all([_supaListAllFiles('quotations'),_supaListAllFiles('logos')]).then(function(results){
     var quotFiles=results[0]||[], logoFiles=results[1]||[];
     var quotBytes=quotFiles.reduce(function(s,f){return s+f.size;},0);
     var logoBytes=logoFiles.reduce(function(s,f){return s+f.size;},0);
     supaStorageUsage={
       totalBytes:quotBytes+logoBytes, quotBytes:quotBytes, logoBytes:logoBytes,
-      fileCount:quotFiles.length+logoFiles.length, computedAt:new Date().toISOString()
+      fileCount:quotFiles.length+logoFiles.length, computedAt:new Date().toISOString(), unreadFolders:_supaListFailed
     };
+    if(_supaListFailed) showToast(_supaListFailed+' folder'+(_supaListFailed>1?'s':'')+' could not be read \u2014 the storage total is lower than it really is. Press Refresh again in a minute.');
     if(cb) cb(supaStorageUsage);
   }).catch(function(){ if(cb) cb(null); });
 }
