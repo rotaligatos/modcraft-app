@@ -14174,3 +14174,45 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
 - 2026-11-29: 16–18 Nov 2026 (ASEAN Summit, Metro Manila only) added by Rommel as local holidays for WCL and MSSI
   (not CWL). Special non-working days declared by proclamation are NOT in the monthly national feed — add them
   per company in Settings → Orders & SLA. Response times recompute from dates, so past figures correct themselves.
+
+## Local network / slow line — all options considered (decided 2026-11-28/29)
+Rommel's concern: the app depends on the internet though staff are on the plant network 90% of the time.
+Facts he gave: no server in the plant (the NAS is at head office); outages last a day or two, worst a week;
+Cebu is affected too; the plants have a backup line and can tether to a phone, but both are slow.
+
+What depends on the internet: the app files (GitHub Pages), Google sign-in, data (Google Sheets + Supabase),
+AI (Claude). The plant network alone runs none of it.
+
+**Option 1 — keep working through an outage / on a slow line (CHOSEN, done as 4 steps):**
+1. App kept on each PC — `app-sw.js`, network first. DONE.
+2. Price list downloads only changes — `price_materials_gone`, `_supaApplyChanges`, `_supaDiffReplaceMaterials`. DONE.
+3. Big quotations open in two parts — `qs_open_part`, `_openRestThenFinish`. DONE.
+4. Slow-connection notice — `#net-slow-pill`. DONE.
+Plus: signature pictures stored once (`signature_images`) — typical quotation 55 KB → 18 KB. DONE.
+Deferred parts of option 1 (only needed if fully cut off, which the backup line/phone prevents):
+- Offline saving: saves wait in a list on the PC ("not yet sent") and send when back online; the existing
+  save-conflict check catches a colleague's change. No new number offline (stays DRAFT).
+- Reserved numbers: while online each PC sets aside ~5 quotation numbers so an offline quotation still gets
+  a real number; unused ones explained in the Series register.
+- Backup of the waiting list to a USB stick / shared folder so a broken PC loses nothing.
+- Stay signed in through an outage: accept the last confirmed sign-in on that PC (same person, same role)
+  until online; a first-time sign-in still needs internet.
+- Approvals stay online-only (a PC cannot check the approver's authority offline).
+
+**Option 2 — the NAS as a local copy (NOT built):** NAS serves the app files and a nightly/changed copy of
+the price list over the plant network (needs a local name, e.g. modcraft.wcli.local, and a certificate —
+browsers allow offline apps and Google sign-in only on secure addresses; the Google OAuth origin must be
+registered). Saving still goes to the cloud. Set aside because the NAS is at head office, not in the plants,
+so it does nothing for Pasig or Cebu during their outages. Revisit only if a server is placed in a plant.
+
+**Option 3 — the plant runs on its own server (REJECTED):** NAS becomes the main database for the plant with
+its own sign-in, synced to the cloud for off-site users. Fully offline inside the plant, but two live
+databases must be kept in step (same quotation edited in both places, quotation numbers clashing) — the
+design rejected in June 2026 — and someone must run the server. Cebu would need its own.
+
+**Not in the app, recommended first:** a 4G/5G backup router that takes over automatically. The plants
+already have a backup line and phones (confirmed by Rommel), which is why option 1's offline-saving parts were deferred.
+
+**When to revisit:** if a real slow-line day still feels bad, measure which action (opening, saving, loading a
+list) is slow before building more. If outages ever leave the plants fully cut off for days, build the deferred
+option 1 parts (offline saving + reserved numbers). Option 2 only with a server in a plant.
