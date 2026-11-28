@@ -63,6 +63,11 @@ const PROFILES = {
       if (typeof window._serialRoot === 'function')
         check('_serialRoot strips option + revision suffix',
               () => window._serialRoot('QT-M00000012-3.R1'), 'QT-M00000012');
+      /* 2026-11-28: the main app registers app-sw.js (keeps a copy so it opens on a slow line);
+         sw.js, which caches nothing, stays for approve/HATID/Command Center. */
+      if (typeof window._registerAppServiceWorker === 'function')
+        check('main app registers app-sw.js at root scope',
+              () => /register\('\.\/app-sw\.js',\{scope:'\.\/'\}\)/.test(String(window._registerAppServiceWorker)), true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.

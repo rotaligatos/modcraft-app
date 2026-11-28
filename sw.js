@@ -18,8 +18,8 @@
  * SCOPE — this file now serves TWO registrations, deliberately:
  *   ./approve.html  (from approve.html)  — narrower, so it wins for that path. Push subscriptions
  *                                          are bound to it; do not disturb it.
- *   ./              (from index.html)    — makes the whole app installable, which is what lets us
- *                                          leave the Google Sites embed behind.
+ *   (The main app, index.html, moved to app-sw.js on 2026-11-28. Command Center and HATID still
+ *    register this file with their own narrow scopes.)
  * Nothing here is path-specific except the notification target, so one file serving both is safe.
  * It caches nothing either way, which is what makes overlapping scopes harmless.
  */

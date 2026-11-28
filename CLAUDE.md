@@ -14113,3 +14113,17 @@ Re-assign (0 uses) · 1 delegation on · desktop AI relay · lighter Save Draft 
 
 ## Parked by Rommel
 CWLI company price lists (switch off) · "By cabinet type" print.
+
+## What was changed on 2026-11-28 (session 6 — app copy on each PC, step 1 of "work on a slow line")
+Rommel: the plants have a backup line and phones, but slow; outages up to a week (Cebu too); no server in the plant.
+Plan agreed: 1 keep the app on each PC (DONE), 2 download only changed price-list rows, 3 big quotations load
+summary first, 4 "slow connection" notice. Offline saving / reserved numbers deferred (never fully cut off).
+- New `app-sw.js`, registered by index.html at scope `./` (was sw.js). Network first for index.html with a
+  revalidating fetch (304 when unchanged); kept copy used only if the line is down or slower than 6 s, and the
+  network answer still refreshes it. `?cb=` reload (new-version banner) waits up to 45 s. `?code` / supaAuthPopup
+  never answered from the copy. Kept: index.html, holiday-theme.js, jo-labels.js, app.webmanifest, login-bg.webp,
+  icons/modcraft|labels; jsdelivr/cdnjs scripts/styles/fonts kept-copy-first, refreshed in the background. Other pages
+  (HATID, Command Center, approve.html) pass through. Cache `modcraft-app-v1`; activate deletes only old `modcraft-app-*`.
+- `sw.js` unchanged in behaviour (caches nothing) for approve.html, Command Center, HATID.
+- Test: `node tools/sim_app_sw.mjs` (local server mimicking Pages: online, down, slow 10 s, new version, ?cb, ?code) — 11/11.
+- ⚠ Bump CACHE in app-sw.js if the caching rules change. Data (Sheets/Supabase/Google sign-in/AI) still needs the internet.
