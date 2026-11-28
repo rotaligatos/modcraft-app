@@ -87,6 +87,10 @@ const PROFILES = {
       if (typeof window.supaUpsertState === 'function')
         check('signature pictures stored once, put back on open',
               () => /_sigPackState/.test(String(window.supaUpsertState)) && /_sigUnpackState/.test(String(window.loadQuotationJson)), true);
+      /* 2026-11-29: printed signatures are bigger and use the thickened copy. */
+      if (typeof window._sigPrintSrc === 'function')
+        check('printed signature uses the thickened picture',
+              () => /_sigPrintSrc\(sg\.img\)/.test(String(window._buildPrintBody)) || /_sigPrintSrc\(sg\.img\)/.test(String(window._buildPrintBodyCore||'')), true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.
