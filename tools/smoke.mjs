@@ -7865,6 +7865,23 @@ const PROFILES = {
             return { deferred, total: writes.length, last: writes[writes.length - 1] };
           } finally { w._saveQuotationStateFiles = keep.f; w.gToken = keep.t; w._stateBackupLast = {}; }
         }, { deferred: 1, total: 2, last: '{"a":3}' });
+      /* 2026-11-28 price-list re-sync keeps the services' capacity and cost columns. */
+      if (typeof window._pdbKeepServiceExtras === 'function') {
+        const kx = await (async () => {
+          const w = window, keep = { s: w.supa, r: w.supaReplaceTable }; let written = null;
+          try {
+            w.supaReplaceTable = (t, rows) => { written = rows; return Promise.resolve(true); };
+            w.supa = { from: () => ({ select: () => Promise.resolve({ data: [{ name: 'Cutting', svc_type: 'production', teams: 2, shifts_per_day: 1, output_per_shift: 300, cost_data: { operatorCost: 9 } }] }) }) };
+            await w._pdbKeepServiceExtras([{ name: 'cutting ', unit: 'lm', price: 40 }, { name: 'New svc', unit: 'pc', price: 5 }], { refused: [] });
+            const ok = written && written[0].teams === 2 && written[0].cost_data.operatorCost === 9 && written[0].price === 40 && written[1].teams === undefined;
+            w.supa = { from: () => ({ select: () => Promise.resolve({ error: { message: 'x' } }) }) }; written = null;
+            const st = { refused: [] };
+            await w._pdbKeepServiceExtras([{ name: 'Cutting', unit: 'lm', price: 40 }], st);
+            return { kept: !!ok, unreadableNotWritten: written === null && st.refused.length === 1 };
+          } finally { w.supa = keep.s; w.supaReplaceTable = keep.r; }
+        })().catch(e => ({ err: String(e) }));
+        check('Price-list re-sync keeps each service\'s capacity and cost; refuses if it cannot read them', () => kx, { kept: true, unreadableNotWritten: true });
+      }
       /* 2026-11-28 phone alerts: who is asked to switch them on. */
       if (typeof window._phoneAlertsNeeded === 'function')
         check('Phone alerts are asked of everyone who can receive a request, not of other staff', () => {
