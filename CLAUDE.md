@@ -14139,3 +14139,16 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
   uses the result only if its count equals the database's; more than 30% changed, copy older than 90 days, or a
   mismatch → full download. Cache key is now `pack:price_materials:id,name,unit,price`, so every PC downloads the
   list once more after this release. Test: `node tools/sim_price_delta.mjs` (8/8). DB parts tested live, rolled back.
+- **Step 3 DONE (same session): big quotations open in two parts.** Migration `qs_open_parts`: RPC
+  `qs_open_part(serial,'main'|'rest')` (security invoker, RLS applies). 'main' = whole state, except when
+  optionsList + log ≥ 40k characters it leaves them out (`partial:true`); 'rest' returns them. 31 of 640 qualify;
+  QT-C00000016: screen after 162 KB instead of 598 KB. Only `openQuotationFromDir` asks for it (`{light:true}`);
+  every other `loadQuotationJson` caller still gets the whole state (approval writers etc. must). While the rest
+  loads (`_qRestPending`, `_qRestBusy()`): read-only via updateLockUI, lock gate closed, `gSaveQuotation` and
+  `saveQuotationJson` refuse (a save would drop the options), switch/create/remove option refused, bar shows
+  "Loading options…", banner `#q-rest-banner`. Then the whole quotation is restored again; history added
+  meanwhile is kept on top. Rest unreadable → whole quotation fetched the ordinary way. Another open or a new
+  quotation drops the pending one. Test: `node tools/sim_open_light.mjs` (10/10).
+- Found, not changed: signature images are copied into every saved quotation — 19.5 MB of the 37 MB of all
+  saved quotations (median quotation ~55 KB, mostly signatures). Storing each image once (by its hash) would
+  roughly halve every quotation open; needs care because issued quotations must keep the image they were signed with.

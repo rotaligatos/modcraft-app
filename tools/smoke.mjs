@@ -73,6 +73,12 @@ const PROFILES = {
       if (typeof window.supaReplaceTable === 'function')
         check('materials sync writes changes only, PCs fetch changes only',
               () => /_supaDiffReplaceMaterials/.test(String(window.supaReplaceTable)) && typeof window._supaApplyChanges === 'function', true);
+      /* 2026-11-28: a big quotation opens in two parts; nothing saves until the second arrives
+         (full test: node tools/sim_open_light.mjs). */
+      if (typeof window.openQuotationFromDir === 'function')
+        check('big quotation opens in two parts, saves wait for the second',
+              () => /\{light:true\}/.test(String(window.openQuotationFromDir)) && typeof window._qRestBusy === 'function'
+                 && /_qRestBusy\(\)/.test(String(window.gSaveQuotation)) && /_qRestBusy\(\)/.test(String(window.saveQuotationJson)), true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.

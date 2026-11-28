@@ -7518,7 +7518,7 @@ function initQuotation() {
   qInitLockedAt=''; qInitApprovedAt=''; fqLockedAt=''; qClosedAt=''; fqStarted=false;
   qCancelled=false; qCancelledAt=''; qCancelReason='';
   qVoided=false; qVoidedAt=''; qVoidedBy=''; qVoidReason='';
-  qLog=[]; qPieces=[]; _pCalc={};
+  qLog=[]; qPieces=[]; _pCalc={}; if(typeof _qRestPending!=='undefined'&&_qRestPending){ _qRestPending=null; try{ var _rb=el('q-rest-banner'); if(_rb) _rb.remove(); }catch(e){} }
   qVatApproved=true; qDiscApproved=false; qDiscPct=0; qPremApproved=false;
   qDiscScope={materials:false,edgeband:false,hardware:false,services:false,installation:false};
   qClientMatSvcExcl={};
@@ -10714,9 +10714,10 @@ function _qOrderPaused(){ return !!(qOrderPausedInfo&&qOrderPausedInfo.active); 
 // a locked quotation later. The carcass count joined this on 2026-08-10, after the getTotU()
 // fallback billed 1,112 linear metres as 1,112 cabinets to install. An approved order pause joined
 // 2026-08-28 -- Rommel: "the quotation should not be editable until the resume has been press."
-function _lockGateOk(){ return _projectSizeGateOk()&&_carcassCountGateOk()&&!_qOrderPaused(); }
+function _lockGateOk(){ return _projectSizeGateOk()&&_carcassCountGateOk()&&!_qOrderPaused()&&!_qRestBusy(); }
 function _projectSizeGateOk(){ return projectSizeValue()>0; }
 function _lockGateReason(){
+  if(_qRestBusy()) return 'Still loading this quotation — try again in a moment.';
   if(_qOrderPaused()) return ORDER_PAUSE_GATE_MSG;
   if(!_projectSizeGateOk()) return PROJECT_SIZE_GATE_MSG;
   if(!_carcassCountGateOk()) return CARCASS_COUNT_GATE_MSG;
@@ -10725,6 +10726,7 @@ function _lockGateReason(){
 // fromStage2: both cards live inside #s1-wrap, so on Stage 2 they are hidden and
 // scrolling to one would do nothing at all. Go to Stage 1 first.
 function _lockGateFail(fromStage2){
+  if(_qRestBusy()){ showToast('Still loading this quotation — try again in a moment.'); return; }
   if(_qOrderPaused()){
     showToast('This quotation is paused — go to Orders and press Resume before locking.');
     var _pb=el('order-pause-banner');
@@ -27413,6 +27415,7 @@ function syncOptionUI(){
   if(typeof renderSignatureBar==='function') renderSignatureBar();
 }
 function createNewOption(){
+  if(_qRestBusy()){ showToast('Still loading this quotation — try again in a moment.'); return; }
   // Require lock before creating next option
   if(!qLocked){
     showToast('Lock & Send first before creating a new option variant.');
@@ -27468,6 +27471,7 @@ function _doCreateNewOption(){
   updateLockUI(); updateSentStatus(); renderOptionBar();
 }
 function switchToOption(optId){
+  if(_qRestBusy()){ showToast('Still loading this quotation — try again in a moment.'); return; }
   // Save current option state before switching
   if(qActiveOptionId>0){
     var cur=qOptionsList.find(function(o){return o.id===qActiveOptionId;});
@@ -27519,6 +27523,7 @@ function _syncActiveOptionGrand(){
 }
 function renderOptionBar(){
   var bar=el('q-options-bar'); if(!bar) return;
+  if(_qRestBusy()){ bar.style.display='block'; bar.innerHTML='<div style="padding:8px 0;font-size:12px;color:var(--text2)"><i class="ti ti-loader" style="animation:spin 1s linear infinite"></i> Loading options\u2026</div>'; return; }
   // Show bar when locked even if no options yet — gives user entry point to create first option
   if(!qOptionsList.length){
     if(qLocked){
@@ -27599,6 +27604,7 @@ function restoreArchivedOption(optId){
   showToast(opt.label+' is active again — approve the option the client actually chose.');
 }
 function removeOption(optId){
+  if(_qRestBusy()){ showToast('Still loading this quotation — try again in a moment.'); return; }
   var opt=qOptionsList.find(function(o){return o.id===optId;});
   if(!opt) return;
   if(opt.status==='approved'){showToast('Approved options cannot be removed.');return;}
@@ -28089,7 +28095,7 @@ function updateSentStatus() {
 }
 function updateLockUI() {
   var viewOnly=isViewOnly();
-  var locked=qLocked||viewOnly||_qOrderPaused()||qVoided;
+  var locked=qLocked||viewOnly||_qOrderPaused()||qVoided||_qRestBusy();
   var lbtn=el("lock-btn");
   var sbtn=el("send-btn");
   var cbtn=el("cancel-s1-btn");
@@ -29608,12 +29614,14 @@ var _openQuotSeq=0;
 function openQuotationFromDir(quotId,optId){
   confirmUnsavedThen(function(){
     var _ticket=++_openQuotSeq;
+    if(_qRestPending){ _qRestPending=null; _renderRestPendingBanner(); }
     // Show loading toast
     var t=el('drive-toast');
     if(t){t.innerHTML='<i class="ti ti-loader" style="font-size:16px;color:var(--navy);flex-shrink:0;animation:spin 1s linear infinite"></i><span><b>Loading quotation…</b><br><span style="font-size:12px;color:var(--text2)">'+escHtml(quotId)+'</span></span>';t.style.display='flex';clearTimeout(t._timer);}
-    loadQuotationJson(quotId, function(state){
+    loadQuotationJson(quotId, function(state,why){
       if(_ticket!==_openQuotSeq){ console.log('[open] '+quotId+' finished after a later open — not shown'); return; }
       if(t){t.style.display='none';}
+      if(state&&why==='partial'){ _openRestThenFinish(quotId,state,optId,_ticket); return; }
       if(state){
         restoreFullQuotationState(state);
         // Opened from an option line in the Project List: show that option.
@@ -29628,8 +29636,47 @@ function openQuotationFromDir(quotId,optId){
           +'2. Save as Draft or Lock it — this saves the full state to Drive';
         alert(msg);
       }
-    });
+    },{light:true});
   });
+}
+// The main part is on screen; options and history are still coming. Until they arrive the
+// quotation is read-only and nothing saves (a save now would write it without its options).
+// Then the whole quotation is shown again, with any history added meanwhile kept.
+var _qRestPending=null;
+function _qRestBusy(){ return !!_qRestPending; }
+function _openRestThenFinish(serial,state,optId,ticket){
+  _qRestPending={serial:serial,ticket:ticket,since:Date.now()};
+  restoreFullQuotationState(state);
+  _renderRestPendingBanner();
+  var finish=function(full){
+    if(ticket!==_openQuotSeq||!_qRestPending||_qRestPending.ticket!==ticket) return;   // another quotation was opened
+    var localLog=(qLog||[]).slice();
+    _qRestPending=null;
+    if(!full){ _renderRestPendingBanner(); showToast('Could not load '+serial+' completely. Open it again.'); try{ navigate('directory'); }catch(e){} return; }
+    restoreFullQuotationState(full);
+    if(localLog.length){ qLog=localLog.concat(qLog||[]); try{ renderActivityLog(); }catch(e){} }
+    _renderRestPendingBanner();
+    if(optId&&qActiveOptionId!==optId&&(qOptionsList||[]).some(function(o){return o.id===optId;})) switchToOption(optId);
+  };
+  supaGetStateRest(serial).then(function(rest){
+    if(rest&&('optionsList' in rest)){
+      var full=Object.assign({},state,{optionsList:rest.optionsList||[],log:rest.log||[]});
+      finish(full); return;
+    }
+    // The second part could not be read: fetch the whole quotation the ordinary way.
+    loadQuotationJson(serial,function(st){ finish(st||null); },{quiet:true});
+  });
+}
+function _renderRestPendingBanner(){
+  var b=el('q-rest-banner');
+  if(!_qRestPending){ if(b) b.remove(); try{ updateLockUI(); }catch(e){} return; }
+  if(!b){
+    b=document.createElement('div'); b.id='q-rest-banner';
+    b.style.cssText='position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9000;background:var(--card);border:1px solid var(--navy);border-left:4px solid var(--navy);border-radius:10px;padding:9px 14px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.15)';
+    document.body.appendChild(b);
+  }
+  b.innerHTML='<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i> Still loading this quotation\u2019s options and history \u2014 you can read it now; editing opens in a moment.';
+  try{ updateLockUI(); }catch(e){}
 }
 // ── Admin delete helpers ───────────────────────────────────────────────────
 // Deletes every row whose column A is keyVal (2026-11-28). It used to report success even when
@@ -32330,6 +32377,21 @@ function supaGetStateMeta(serial){
       return (r.data&&r.data.state)?{state:r.data.state,updatedAt:r.data.updated_at}:null;
     }).catch(function(){ return null; });
   }catch(e){ return Promise.resolve(null); }
+}
+// Opening a big quotation (2026-11-28): part 'main' leaves out options + history when they are
+// large (database decides, 40k characters), part 'rest' brings them. Small quotations come whole.
+function supaGetStateOpen(serial){
+  if(!supaReady()||!serial) return Promise.resolve(null);
+  return supa.rpc('qs_open_part',{p_serial:serial,p_part:'main'}).then(function(r){
+    var d=r&&!r.error&&r.data; if(!d||!d.state) return null;
+    return {state:d.state,updatedAt:d.updated_at,partial:!!d.partial};
+  },function(){ return null; });
+}
+function supaGetStateRest(serial){
+  if(!supaReady()||!serial) return Promise.resolve(null);
+  return supa.rpc('qs_open_part',{p_serial:serial,p_part:'rest'}).then(function(r){
+    var d=r&&!r.error&&r.data; return d||null;
+  },function(){ return null; });
 }
 function supaGetState(serial){
   if(!supaReady()||!serial) return Promise.resolve(null);
@@ -40949,6 +41011,7 @@ function _auditLineDiff(pl,nl,money,tag){
 // tradeoff left for a deliberate follow-up rather than added silently here.
 function gSaveQuotation(opts){
   if(!gToken||!gUser){ try{ showToast('Not saved — you are signed out. Sign in again, then save.'); }catch(e){} return; }
+  if(_qRestBusy()){ try{ showToast('Not saved yet — this quotation is still loading. Try again in a moment.'); }catch(e){} return; }
   if(qVoided&&!(opts&&opts.voiding)){
     console.warn('[void] save refused — '+(qBaseSerial||qSerial)+' is voided');
     try{ showToast('This quotation is voided — nothing can be changed. An Admin can restore it.'); }catch(e){}
@@ -41732,6 +41795,7 @@ function _qstateRow(serial,json){
 }
 function saveQuotationJson(callback){
   if(!gToken){if(callback)callback();return;}
+  if(_qRestBusy()){ console.warn('[open] save refused — '+_qRestPending.serial+' is still loading its options and history'); if(callback)callback(); return; }
   var state=getFullQuotationState();
   var serial=state.baseSerial||state.serial;
   var supaWrite=null;
@@ -41824,10 +41888,11 @@ function loadQuotationJson(serial,callback,opts){
   // Read path: when USE_SUPABASE is on, try Supabase first (indexed single-row read,
   // no chunking) and fall back to the Sheets path below on miss/error/flag-off.
   if(USE_SUPABASE&&supaReady()){
-    supaGetStateMeta(serial).then(function(meta){
+    var _metaP=opts.light?supaGetStateOpen(serial).then(function(m){ return m||supaGetStateMeta(serial); }):supaGetStateMeta(serial);
+    _metaP.then(function(meta){
       if(!meta){ _loadQuotationJsonFromSheets(serial,callback,false,opts.quiet); return; }
       _quotSheetRowInfo(serial).then(function(info){
-        if(!info||!_sheetIsNewer(info.updatedAt,meta.state.savedAt,meta.updatedAt)){ if(callback)callback(meta.state); return; }
+        if(!info||!_sheetIsNewer(info.updatedAt,meta.state.savedAt,meta.updatedAt)){ if(callback)callback(meta.state,meta.partial?'partial':undefined); return; }
         // Someone not connected saved after this database copy was written. Their save reached
         // only the Sheet, so the Sheet's copy is the real one (QT-W00000387, 2026-11-04: priced and
         // locked at ₱2,868.41 by Christine, opened by everyone else as Nikki's blank ₱0 draft).
