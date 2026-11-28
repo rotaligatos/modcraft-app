@@ -14235,3 +14235,6 @@ the monthly national feed, so the response clock counted them. Built:
   company's local holidays and saves settings at once; "Not a holiday for us" dismisses; both logged. Search now
   button (Admin/Director). Admin/Director get a once-a-day sign-in toast when something is waiting (`_holSuggNudge`).
   Nothing is ever added without a person. Test: `node tools/sim_holiday_watch.mjs` (7/7).
+- Narrowed the same day (holiday-watch v4): only nationwide, Metro Manila/NCR cities and Cebu province/cities are
+  kept (prompt + server regex `AREAS`); suggestions are unique per (date, area). First broad run found 24 (mostly
+  town festivals in other provinces, deleted); the narrowed run found 5 relevant, all already on the lists → 0 new.
