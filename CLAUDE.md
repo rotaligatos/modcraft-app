@@ -14093,3 +14093,23 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
 - `supaReplaceTable` reports failure; a failed price-list table write is not fingerprinted as done.
 - My delegation puts the database back if the Sheet write fails. Training demo step closed mid-flight no longer throws.
 - Checked and withdrawn: outsource rounding is priced the same in both stages (both add outTotal to outsourceBase, outsource rates). The reviewer misread it; no change.
+
+# OPEN — updated 2026-11-28 (session 5, end — every item checked against live data) — THIS IS THE AUTHORITATIVE LIST
+> Rule (Rommel): check each item against live data BEFORE showing the open list. This list was verified by query on 2026-11-28.
+
+## Scheduled
+1. **Clear User Roles R1 (Claude key), ~2026-12-05/06.** At check time only Rommel's `desktop:test` call had gone through `modcraft-ai`. Before clearing: `select fn,sum(calls),count(distinct email) from ai_usage where fn like 'desktop:%' group by fn` must show team use.
+
+## Waiting on people
+2. **Phone alerts:** `push_subscriptions` has only Rommel. No other approver has turned them on.
+3. **Never connected to the fast database** (no auth identity): Kathleen Tiu, Roniel Velasco, Michael Delos Reyes, Noel Inocentes, Rhodalyn Dela Pena, Nikki Soriano (warehouse-outbound@). None has any activity_log entry, so they may not use Modcraft; if they do, they lose AI once R1 is cleared until they Connect once.
+4. **Rotate the Wufoo API key** (public git history). Cannot be checked from here.
+
+## Done — do not re-list
+Karen/Christine logins (fixed early Nov; W382, M217, W387 all signed) · test job QT-T00000001 deleted · outsource rounding is the same in both stages (withdrawn).
+
+## Not yet used for real
+Re-assign (0 uses) · 1 delegation on · desktop AI relay · lighter Save Draft · live approvals/messages/orders · phone-alert card · training scenario 15.
+
+## Parked by Rommel
+CWLI company price lists (switch off) · "By cabinet type" print.
