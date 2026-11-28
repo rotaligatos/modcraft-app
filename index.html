@@ -32410,8 +32410,76 @@ function supaUpsertQuotation(entry){
 // — quotation state upsert (dual-write). Ensures parent quotation row exists
 //   first (FK), without clobbering its columns (DO NOTHING stub). —
 // Resolves true when saved, false when refused, null when not connected.
+// Signature pictures are stored once each in signature_images (key = SHA-256 of the picture,
+// checked by the database; rows never change or go). The database copy of a quotation keeps
+// only imgRef; the Google Sheet and backup files keep the picture as before (2026-11-28).
+// About half of all saved quotation data was the same few signature pictures, copied over and over.
+var _sigImgMem={}, _sigStoredHash={};
+function _sigHash(str){
+  try{
+    return crypto.subtle.digest('SHA-256',new TextEncoder().encode(str)).then(function(b){
+      return Array.from(new Uint8Array(b)).map(function(x){ return ('0'+x.toString(16)).slice(-2); }).join('');
+    });
+  }catch(e){ return Promise.reject(e); }
+}
+// Copy of state for the database: each picture replaced by imgRef once it is safely stored.
+// A picture that cannot be stored stays in the copy, so nothing is ever lost.
+function _sigPackState(state){
+  var sigs=state&&state.signatures; if(!sigs||typeof sigs!=='object') return Promise.resolve(state);
+  var slots=Object.keys(sigs).filter(function(k){ var g=sigs[k]; return g&&typeof g.img==='string'&&g.img.length>200; });
+  if(!slots.length) return Promise.resolve(state);
+  var out=Object.assign({},state,{signatures:Object.assign({},sigs)});
+  return Promise.all(slots.map(function(k){
+    var g=sigs[k];
+    return _sigHash(g.img).then(function(h){
+      _sigImgMem[h]=g.img;
+      var stored=_sigStoredHash[h]?Promise.resolve(true)
+        :supa.from('signature_images').upsert({hash:h,img:g.img},{onConflict:'hash',ignoreDuplicates:true}).then(function(r){
+          if(r&&r.error){ console.warn('[sig] picture not stored, kept in the quotation:',r.error.message||r.error); return false; }
+          _sigStoredHash[h]=true; return true;
+        },function(){ return false; });
+      return stored.then(function(ok){
+        if(!ok) return;
+        var c=Object.assign({},g); delete c.img; c.imgRef=h; out.signatures[k]=c;
+      });
+    },function(){ /* no hashing here: keep the picture */ });
+  })).then(function(){ return out; },function(){ return state; });
+}
+function _sigHasRefs(state){
+  var sigs=state&&state.signatures; if(!sigs) return false;
+  for(var k in sigs){ var g=sigs[k]; if(g&&g.imgRef&&!g.img) return true; }
+  return false;
+}
+// Puts the pictures back (memory, then this PC's copy, then the database). In place.
+function _sigUnpackState(state){
+  var sigs=state&&state.signatures; if(!sigs) return Promise.resolve(state);
+  var need=[];
+  Object.keys(sigs).forEach(function(k){ var g=sigs[k]; if(g&&g.imgRef&&!g.img&&need.indexOf(g.imgRef)<0) need.push(g.imgRef); });
+  if(!need.length) return Promise.resolve(state);
+  var fill=function(){
+    Object.keys(sigs).forEach(function(k){ var g=sigs[k]; if(g&&g.imgRef&&!g.img&&_sigImgMem[g.imgRef]) g.img=_sigImgMem[g.imgRef]; });
+    return state;
+  };
+  return Promise.all(need.map(function(h){
+    if(_sigImgMem[h]) return null;
+    return (typeof _idbGet==='function'?_idbGet('sigimg:'+h):Promise.resolve(null)).then(function(v){ if(v&&typeof v==='string') _sigImgMem[h]=v; },function(){});
+  })).then(function(){
+    var missing=need.filter(function(h){ return !_sigImgMem[h]; });
+    if(!missing.length||!supaReady()) return;
+    return supa.from('signature_images').select('hash,img').in('hash',missing).then(function(r){
+      ((r&&r.data)||[]).forEach(function(x){ _sigImgMem[x.hash]=x.img; _sigStoredHash[x.hash]=true; try{ _idbPut('sigimg:'+x.hash,x.img); }catch(e){} });
+    },function(){});
+  }).then(function(){
+    fill();
+    if(_sigHasRefs(state)) console.warn('[sig] a signature picture could not be loaded for '+(state.serial||'?')+' — it will show again once the connection is back');
+    return state;
+  },function(){ return fill(); });
+}
 function supaUpsertState(serial,state){
   if(!SUPA_DUAL_WRITE||!supaReady()||!serial) return Promise.resolve(null);
+  return _sigPackState(state).then(function(st){ return _supaUpsertStateRaw(serial,st); },function(){ return _supaUpsertStateRaw(serial,state); });
+}
+function _supaUpsertStateRaw(serial,state){
   try{
     // The stub's own error used to be discarded, so if the parent insert was refused the code
     // carried on and reported only the child's failure — naming the symptom, never the cause.
@@ -41940,6 +42008,12 @@ function _qStateReadRow(serial,rowIdx,callback,alreadyRescanned,quiet){
 // (deleted or never saved; retrying cannot help), otherwise a possibly-transient read error.
 function loadQuotationJson(serial,callback,opts){
   opts=opts||{};
+  var _cb0=callback;
+  callback=function(st,why){
+    if(!_cb0) return;
+    if(st&&_sigHasRefs(st)) _sigUnpackState(st).then(function(){ _cb0(st,why); },function(){ _cb0(st,why); });
+    else _cb0(st,why);
+  };
   if(!gToken){ if(!opts.quiet) alert('Please sign in to load quotations.'); if(opts.quiet&&callback) callback(null,'error'); return; }
   // Read path: when USE_SUPABASE is on, try Supabase first (indexed single-row read,
   // no chunking) and fall back to the Sheets path below on miss/error/flag-off.

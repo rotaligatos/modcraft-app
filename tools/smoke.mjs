@@ -82,6 +82,11 @@ const PROFILES = {
       /* 2026-11-28: slow-connection notice in the top bar (full test: node tools/sim_slow_net.mjs). */
       check('slow-connection notice is wired',
             () => typeof window._netWaiting === 'function' && !!document.getElementById('net-slow-pill'), true);
+      /* 2026-11-28: signature pictures stored once; the database copy keeps imgRef
+         (full test: node tools/sim_sig_store.mjs). */
+      if (typeof window.supaUpsertState === 'function')
+        check('signature pictures stored once, put back on open',
+              () => /_sigPackState/.test(String(window.supaUpsertState)) && /_sigUnpackState/.test(String(window.loadQuotationJson)), true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.
