@@ -7865,6 +7865,18 @@ const PROFILES = {
             return { deferred, total: writes.length, last: writes[writes.length - 1] };
           } finally { w._saveQuotationStateFiles = keep.f; w.gToken = keep.t; w._stateBackupLast = {}; }
         }, { deferred: 1, total: 2, last: '{"a":3}' });
+      /* 2026-11-28 phone alerts: who is asked to switch them on. */
+      if (typeof window._phoneAlertsNeeded === 'function')
+        check('Phone alerts are asked of everyone who can receive a request, not of other staff', () => {
+          const w = window, keep = { u: w.sheetUsers, r: w.APPR_ROUTING };
+          try {
+            w.sheetUsers = [{ email: 'mgr@x', pos: 'Manager', active: true }, { email: 'staff@x', pos: 'Staff', active: true },
+              { email: 'sig@x', pos: 'Staff', active: true }, { email: 'cover@x', pos: 'Staff', active: true },
+              { email: 'boss@x', pos: 'Manager', active: true, delegateTo: 'cover@x', delegateActive: true }, { email: 'gone@x', pos: 'Manager', active: false }];
+            w.APPR_ROUTING = { 'World Class Laminate, Inc.': { checked: 'sig@x' } };
+            return ['mgr@x', 'staff@x', 'sig@x', 'cover@x', 'gone@x'].map(e => w._phoneAlertsNeeded(e) ? 1 : 0).join('');
+          } finally { w.sheetUsers = keep.u; w.APPR_ROUTING = keep.r; }
+        }, '10110');
       /* 2026-11-28 bugs 8-9: retry time limit; background save failures are shown and logged. */
       if (typeof window.gApiFetch === 'function')
         check('A retry after renewing sign-in gets its own time limit', () => {
