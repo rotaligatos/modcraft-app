@@ -14061,3 +14061,26 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
   `_trnDelegation`, nothing written) + re-assign a seeded colleague's request (`trn-away-1`). Re-assign is
   hidden on your OWN requests on purpose. `tools/sim_trn15.mjs` runs it headless: 3/3, no writes.
   Training decision `'hold'` keeps a request pending (available to scenarios).
+
+# OPEN — updated 2026-11-28 (session 5 end) — THIS IS THE AUTHORITATIVE LIST
+> The audit list from this session is cleared. Everything above stands for detail.
+
+## Scheduled
+1. **Clear User Roles R1 (the Claude key) next weekend, ~2026-12-05/06.** Before: Settings → Lami usage shows
+   desktop use (drawing/chat) from several people, no "server relay failed" reports. Rommel: no new key for now
+   (only office laptops). If the key is ever changed at Anthropic, update Supabase secret ANTHROPIC_API_KEY too.
+
+## Waiting on people
+2. Approvers turn on phone alerts (the app now asks them; Settings → Approval Routing shows who is off).
+3. Karen: sign QT-W00000382 and QT-M00000217; resend her message to Rommel.
+4. Christine: reconnect, reopen QT-W00000387, re-request the signature.
+5. Kathleen, Roniel, Michael, Noel, Rhodalyn: connect to the fast database once — before item 1, or they lose AI.
+6. Rotate the Wufoo API key (public git history).
+
+## Parked by Rommel
+- Company price lists for CWLI (switch OFF, no data). "By cabinet type" print mode.
+
+## Watch (built today, not yet used for real)
+- Desktop AI through `modcraft-ai` (only Rommel's test call so far); ~400 s edge-function limit on very long
+  drawing analyses. Lighter Save Draft. Live approvals/messages/orders. `tbl_change_stamp`. Phone-alert card.
+  Training scenario 15. My delegation / Re-assign on real requests.
