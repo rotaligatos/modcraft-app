@@ -91,6 +91,12 @@ const PROFILES = {
       if (typeof window._sigPrintSrc === 'function')
         check('printed signature uses the thickened picture',
               () => /_sigPrintSrc\(sg\.img\)/.test(String(window._buildPrintBody)) || /_sigPrintSrc\(sg\.img\)/.test(String(window._buildPrintBodyCore||'')), true);
+      /* 2026-11-29: holidays found by the weekly search — area decides which companies are pre-ticked
+         (full test: node tools/sim_holiday_watch.mjs). */
+      if (typeof window._holSuggCompanies === 'function')
+        check('found holiday pre-ticks companies by area',
+              () => [window._holSuggCompanies('Nationwide').length, window._holSuggCompanies('Metro Manila').filter(c => /cebu/i.test(c)).length,
+                     window._holSuggCompanies('Cebu City').filter(c => !/cebu/i.test(c)).length, window._holSuggCompanies('Davao').length], [3, 0, 0, 0]);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.
