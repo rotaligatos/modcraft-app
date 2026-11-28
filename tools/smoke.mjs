@@ -7882,6 +7882,26 @@ const PROFILES = {
         })().catch(e => ({ err: String(e) }));
         check('Price-list re-sync keeps each service\'s capacity and cost; refuses if it cannot read them', () => kx, { kept: true, unreadableNotWritten: true });
       }
+      /* 2026-11-28 the Re-assign window opened with a ReferenceError (escHtml_apprTypeLabel). */
+      if (typeof window.openReassignRequest === 'function')
+        check('Re-assign window opens and names the request', () => {
+          const w = window, keep = { n: w.NOTIFS, u: w.sheetUsers, r: w.currentRole };
+          try {
+            w.currentRole = 'Admin';
+            w.sheetUsers = [{ email: 'a@x', name: 'Ana', pos: 'Manager', active: true }, { email: 'b@x', name: 'Ben', pos: 'Director', active: true }];
+            w.NOTIFS = [{ reqId: 'r1', type: 'discount', status: 'pending', serial: 'QT-W00000001', approverEmail: 'a@x', fromEmail: 'z@x' }];
+            w.openReassignRequest(0);
+            const o = document.getElementById('ov-reassign'), what = (document.getElementById('ra-what') || {}).innerHTML || '';
+            const opts = [...document.querySelectorAll('#ra-to option')].map(x => x.value).filter(Boolean).join(','); const isOpen = !!(o && o.classList.contains('show'));
+            try { w.closeModal('ov-reassign'); } catch (e) {}
+            return { open: isOpen, names: /QT-W00000001/.test(what), opts };
+          } finally { w.NOTIFS = keep.n; w.sheetUsers = keep.u; w.currentRole = keep.r; }
+        }, { open: true, names: true, opts: 'b@x' });
+      if (Array.isArray(window._TRN_SCENARIOS))
+        check('Training has a scenario for delegating and re-assigning', () => {
+          const sc = window._TRN_SCENARIOS.find(x => x.id === 'away');
+          return !!sc && sc.steps.length === 3;
+        }, true);
       /* 2026-11-28 phone alerts: who is asked to switch them on. */
       if (typeof window._phoneAlertsNeeded === 'function')
         check('Phone alerts are asked of everyone who can receive a request, not of other staff', () => {

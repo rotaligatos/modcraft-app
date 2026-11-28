@@ -14047,3 +14047,17 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
 - Unused indexes: all under 1 MB total — left alone (no gain; some needed as tables grow).
 - Leaked-password protection: applies only to email+password accounts; all staff sign in with Google, so it
   changes nothing today. Optional switch in Supabase → Authentication → Attack protection.
+
+### Same session — phone alerts, re-sync columns, training 15 (migration `push_status_functions`)
+- Phone alerts: `_phoneAlertsNeeded(email)` = Manager/Director/Admin, anyone in APPR_ROUTING, or an active
+  delegate. 25 s after login `_phoneAlertsNudge` asks `push_my_devices()` and, if 0, shows a card with a QR
+  code to approve.html (qrcode-generator loaded lazily), once a day ("Not now" snoozes). Settings → Approval
+  Routing lists who is on/off via `push_people()` (admin tier only; no endpoints returned). At ship: 1 phone
+  subscribed (Rommel).
+- Re-sync: `_pdbKeepServiceExtras` carries svc_type/teams/shifts_per_day/output_per_shift/cost_data over by
+  service name when price_services is rewritten; if they can't be read, services are left as they are.
+- ⚠ Re-assign window never opened since 2026-11-28 (typo `escHtml_apprTypeLabel` → ReferenceError). Fixed.
+- Training scenario 15 "Away from the office": My delegation (training-wrapped: practised in memory,
+  `_trnDelegation`, nothing written) + re-assign a seeded colleague's request (`trn-away-1`). Re-assign is
+  hidden on your OWN requests on purpose. `tools/sim_trn15.mjs` runs it headless: 3/3, no writes.
+  Training decision `'hold'` keeps a request pending (available to scenarios).
