@@ -14159,3 +14159,14 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
   wait (Ns)" for writes (POST/PUT/PATCH/DELETE, not /rpc/ or :batchGet), "Slow connection — loading (Ns)" for
   reads, "Offline — changes will not save…" when `navigator.onLine` is false. Watch only; requests untouched.
   Test: `node tools/sim_slow_net.mjs` (8/8). The four agreed steps are all done.
+- **Signature pictures stored once (same session, `99c7e8e`).** Migration `signature_images_store`: table
+  `signature_images(hash pk, img, created_at)`, CHECK hash = sha256(img) hex, staff select + insert only (no update,
+  no delete), so an issued quotation always shows the exact picture it was signed with. `supaUpsertState` runs
+  `_sigPackState` first: each signature `img` is stored by hash and replaced with `imgRef` in the DATABASE copy only
+  (a picture that cannot be stored stays inline). The Google Sheet copy and the Storage/Drive state.json keep the
+  picture as before. `loadQuotationJson` wraps its callback with `_sigUnpackState` (memory → IndexedDB `sigimg:<hash>`
+  → database), so every caller gets pictures back. Backfilled all 640 states 2026-11-29: 35.4 MB → 17 MB, 1015
+  signatures → 17 distinct pictures, 0 unresolved. Typical quotation now ~18 KB (was ~55 KB). Test:
+  `node tools/sim_sig_store.mjs` (7/7). ⚠ Any new code that reads `quotation_states.state` and SHOWS or PRINTS a
+  signature must go through `_sigUnpackState` (or loadQuotationJson). A tab on an old build opens these
+  quotations without the picture until it reloads.
