@@ -33747,6 +33747,17 @@ function supaReplaceTable(table,rows){
   _supaReplaceInFlight[table]=true;
   function chunk(arr,size){ var out=[]; for(var i=0;i<arr.length;i+=size) out.push(arr.slice(i,i+size)); return out; }
   function done(){ _supaReplaceInFlight[table]=false; }
+  // The 153k-row materials list is never wiped and re-written: only changed rows are touched,
+  // so each PC can download just those changes (2026-11-28). If the current list can't be read,
+  // it falls back to the old full rewrite below.
+  if(table==='price_materials'){
+    return _supaDiffReplaceMaterials(rows).then(function(ok){
+      if(ok===null) return _supaFullReplace();
+      done(); return ok;
+    },function(){ return _supaFullReplace(); });
+  }
+  return _supaFullReplace();
+  function _supaFullReplace(){
   try{
     return supa.from(table).delete().gt('id',0).then(function(rd){
       if(rd&&rd.error) throw new Error(rd.error.message||'delete error');
@@ -33771,6 +33782,34 @@ function supaReplaceTable(table,rows){
       done(); return false;
     });
   }catch(e){ done(); return Promise.resolve(false); }
+  }
+}
+// Compares the incoming materials with what the database holds (same name + unit, in order, so
+// duplicate rows pair up one to one) and writes only the differences. Resolves true/false, or
+// null when the current list could not be read (caller then does a full rewrite).
+function _supaPmKey(name,unit){ return String(name==null?'':name)+String.fromCharCode(1)+String(unit==null?'':unit); }
+function _supaDiffReplaceMaterials(rows){
+  return _supaFetchAllRows('price_materials','id,name,unit,price').then(function(cur){
+    if(!cur||cur.error||!cur.data) return null;
+    var byKey={};
+    cur.data.forEach(function(r){ var k=_supaPmKey(r.name,r.unit); (byKey[k]=byKey[k]||[]).push(r); });
+    var upd=[], ins=[], del=[];
+    (rows||[]).forEach(function(r){
+      var k=_supaPmKey(r.name,r.unit), list=byKey[k];
+      var hit=list&&list.length?list.shift():null;
+      if(!hit){ ins.push({name:r.name,unit:r.unit,price:r.price}); return; }
+      var a=parseFloat(hit.price), b=parseFloat(r.price);
+      if(!(a===b||(isNaN(a)&&isNaN(b)))) upd.push({id:hit.id,price:r.price});
+    });
+    Object.keys(byKey).forEach(function(k){ byKey[k].forEach(function(r){ del.push(r.id); }); });
+    console.log('[supa] price_materials changes: '+upd.length+' price, '+ins.length+' new, '+del.length+' removed (of '+cur.data.length+')');
+    function chunk(arr,size){ var out=[]; for(var i=0;i<arr.length;i+=size) out.push(arr.slice(i,i+size)); return out; }
+    var p=Promise.resolve();
+    chunk(del,500).forEach(function(b){ p=p.then(function(){ return supa.from('price_materials').delete().in('id',b); }).then(function(r){ if(r&&r.error) throw new Error(r.error.message||'delete error'); }); });
+    chunk(upd,2000).forEach(function(b){ p=p.then(function(){ return supa.rpc('price_materials_set_prices',{p:b}); }).then(function(r){ if(r&&r.error) throw new Error(r.error.message||'update error'); }); });
+    chunk(ins,500).forEach(function(b){ p=p.then(function(){ return supa.from('price_materials').insert(b); }).then(function(r){ if(r&&r.error) throw new Error(r.error.message||'insert error'); }); });
+    return p.then(function(){ return true; },function(e){ console.warn('[supa] price_materials change write failed:',e&&e.message?e.message:e); return false; });
+  });
 }
 // — board_layouts upsert (dual-write), scoped to ONE quotation's serial. Unlike
 // supaReplaceTable() (which wipes the whole table), this only replaces the rows
@@ -38782,34 +38821,95 @@ function _rowsUnpack(txt,columns){
     })();
   });
 }
+// price_materials (and only it) is kept with its ids and the time it was fetched, so after a
+// price-list change a PC asks only for rows edited since then and the ids removed since then
+// (table price_materials_gone) instead of all 153k again (2026-11-28). Re-fetches 30 min of
+// overlap, and the result must have exactly the database's row count or the full list is fetched.
+var CHANGES_OVERLAP_MS=30*60000, CHANGES_MAX_AGE_MS=90*864e5, CHANGES_MAX_SHARE=0.3;
 function _supaFetchAllRowsCached(table,columns){
+  var delta=(table==='price_materials');
+  var cols=delta?('id,'+columns.split(',').filter(function(c){ return c!=='id'; }).join(',')):columns;
+  function strip(rows){
+    if(!delta||columns.split(',').indexOf('id')>=0) return rows;
+    return rows.map(function(r){ var o={}; for(var k in r) if(k!=='id') o[k]=r[k]; return o; });
+  }
   return _supaCatalogueFingerprint(table).then(function(fp){
     if(!fp) return _supaFetchAllRows(table,columns);
+    var fpParts=String(fp).split('|'), fpN=parseInt(fpParts[0],10), fpAt=fpParts[2]||'';
     // Kept as one packed text: handing the browser ~153k separate records to read back held the
     // screen for over a second on an office PC at every login.
-    var key='pack:'+table+':'+columns;
+    var key='pack:'+table+':'+cols;
+    function save(rows,since){
+      setTimeout(function(){ var t=_rowsPack(rows,cols);
+        if(t!=null) _idbPut(key,{fp:fp,txt:t,n:rows.length,at:Date.now(),since:since||''});
+        _idbPut('tbl:'+table+':'+columns,null);              // the old, bulkier copies
+        if(delta) _idbPut('pack:'+table+':'+columns,null);
+      },4000);
+    }
     return _idbGet(key).then(function(hit){
-      if(hit&&hit.fp===fp&&typeof hit.txt==='string'&&hit.n){
-        return _rowsUnpack(hit.txt,columns).then(function(rows){
-          if(rows.length!==hit.n) return null;                 // never trust a short copy
+      if(!(hit&&typeof hit.txt==='string'&&hit.n)) return null;
+      return _rowsUnpack(hit.txt,cols).then(function(rows){
+        if(rows.length!==hit.n) return null;                   // never trust a short copy
+        if(hit.fp===fp){
           console.log('[supa] '+table+': '+rows.length+' rows from this browser copy (unchanged)');
-          return {data:rows,error:null,cached:true};
+          return {data:strip(rows),error:null,cached:true};
+        }
+        if(!delta||!hit.since||!(Date.now()-Date.parse(hit.since)<CHANGES_MAX_AGE_MS)) return null;
+        return _supaApplyChanges(table,cols,rows,hit.since,fpN).then(function(next){
+          if(!next) return null;
+          save(next,fpAt);
+          return {data:strip(next),error:null,cached:'changes'};
         });
-      }
-      return null;
+      });
     }).then(function(got){
       if(got) return got;
-      return _supaFetchAllRows(table,columns).then(function(r){
-        if(!r.error&&r.data&&r.data.length){
-          var rows=r.data;
-          setTimeout(function(){ var t=_rowsPack(rows,columns);
-            if(t!=null) _idbPut(key,{fp:fp,txt:t,n:rows.length,at:Date.now()});
-            _idbPut('tbl:'+table+':'+columns,null);            // the old, bulkier copy
-          },4000);
-        }
+      return _supaFetchAllRows(table,cols).then(function(r){
+        if(!r.error&&r.data&&r.data.length){ save(r.data,fpAt); return {data:strip(r.data),error:null}; }
         return r;
       });
     });
+  });
+}
+// Reads rows of table with col > since, page by page. Resolves the rows, or null on any error or
+// when there are more than maxRows (a full download is then about as cheap).
+function _supaRowsSince(table,cols,col,since,maxRows){
+  var PAGE=5000;
+  return supa.from(table).select(cols,{count:'exact'}).gt(col,since).order('id',{ascending:true}).range(0,PAGE-1).then(function(first){
+    if(!first||first.error) return null;
+    var total=(typeof first.count==='number')?first.count:null;
+    if(total==null||total>maxRows) return null;
+    var all=(first.data||[]).slice();
+    function more(){
+      if(all.length>=total) return all;
+      return supa.from(table).select(cols).gt(col,since).order('id',{ascending:true}).range(all.length,all.length+PAGE-1).then(function(r){
+        if(!r||r.error||!(r.data||[]).length) return null;
+        all=all.concat(r.data); return more();
+      });
+    }
+    return more();
+  },function(){ return null; });
+}
+function _supaApplyChanges(table,cols,rows,since,expectN){
+  var from=new Date(Date.parse(since)-CHANGES_OVERLAP_MS).toISOString();
+  var cap=Math.max(2000,Math.floor(rows.length*CHANGES_MAX_SHARE));
+  return Promise.all([
+    _supaRowsSince(table,cols,'updated_at',from,cap),
+    _supaRowsSince('price_materials_gone','id','gone_at',from,cap)
+  ]).then(function(r){
+    var changed=r[0], gone=r[1];
+    if(!changed||!gone) return null;
+    var byId=new Map();
+    rows.forEach(function(x){ byId.set(String(x.id),x); });
+    gone.forEach(function(g){ byId.delete(String(g.id)); });
+    changed.forEach(function(x){ byId.set(String(x.id),x); });
+    var next=Array.from(byId.values());
+    next.sort(function(a,b){ return (+a.id)-(+b.id); });
+    if(isFinite(expectN)&&next.length!==expectN){
+      console.warn('[supa] '+table+' changes left '+next.length+' rows, database has '+expectN+' — downloading the full list');
+      return null;
+    }
+    console.log('[supa] '+table+': '+changed.length+' changed + '+gone.length+' removed rows fetched (not the whole list)');
+    return next;
   });
 }
 function _supaFetchAllRows(table,columns){

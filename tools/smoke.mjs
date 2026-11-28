@@ -68,6 +68,11 @@ const PROFILES = {
       if (typeof window._registerAppServiceWorker === 'function')
         check('main app registers app-sw.js at root scope',
               () => /register\('\.\/app-sw\.js',\{scope:'\.\/'\}\)/.test(String(window._registerAppServiceWorker)), true);
+      /* 2026-11-28: the materials list is synced as changes only, and fetched as changes only
+         (full test: node tools/sim_price_delta.mjs). */
+      if (typeof window.supaReplaceTable === 'function')
+        check('materials sync writes changes only, PCs fetch changes only',
+              () => /_supaDiffReplaceMaterials/.test(String(window.supaReplaceTable)) && typeof window._supaApplyChanges === 'function', true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.

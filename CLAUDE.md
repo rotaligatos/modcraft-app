@@ -14127,3 +14127,15 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
 - `sw.js` unchanged in behaviour (caches nothing) for approve.html, Command Center, HATID.
 - Test: `node tools/sim_app_sw.mjs` (local server mimicking Pages: online, down, slow 10 s, new version, ?cb, ?code) — 11/11.
 - ⚠ Bump CACHE in app-sw.js if the caching rules change. Data (Sheets/Supabase/Google sign-in/AI) still needs the internet.
+- **Step 2 DONE (same session): price list changes only.** Migrations `price_materials_changes_only`
+  (BEFORE UPDATE trigger `price_materials_touch` bumps updated_at only when name/unit/price/category change;
+  table `price_materials_gone(id, gone_at)` filled by a statement AFTER DELETE trigger, staff read, purged after 120 days)
+  and `price_materials_set_prices(p jsonb)` (security invoker; id is GENERATED ALWAYS so upsert can't update).
+  `supaReplaceTable('price_materials', rows)` now calls `_supaDiffReplaceMaterials`: pairs rows by name+unit
+  (duplicates one to one), writes only price changes / new / removed; falls back to the old full rewrite only if the
+  current list can't be read. Every caller (sync, Excel import, cleanups) gets this.
+  `_supaFetchAllRowsCached('price_materials')` keeps ids + `since` (stamp updated_at) in its IndexedDB copy; on a
+  fingerprint change `_supaApplyChanges` fetches rows updated / ids gone since (30 min overlap), applies them, and
+  uses the result only if its count equals the database's; more than 30% changed, copy older than 90 days, or a
+  mismatch → full download. Cache key is now `pack:price_materials:id,name,unit,price`, so every PC downloads the
+  list once more after this release. Test: `node tools/sim_price_delta.mjs` (8/8). DB parts tested live, rolled back.
