@@ -14216,3 +14216,22 @@ already have a backup line and phones (confirmed by Rommel), which is why option
 **When to revisit:** if a real slow-line day still feels bad, measure which action (opening, saving, loading a
 list) is slow before building more. If outages ever leave the plants fully cut off for days, build the deferred
 option 1 parts (offline saving + reserved numbers). Option 2 only with a server in a plant.
+
+## Declared holidays found automatically (2026-11-29)
+Rommel: special non-working days declared by proclamation (e.g. ASEAN 16–18 Nov, Metro Manila only) are not in
+the monthly national feed, so the response clock counted them. Built:
+- Edge function `holiday-watch` (Modcraft project). Auth first: service_role key (role claim; the gateway has
+  verified the signature) or a signed-in Admin/Director (`app_is_admin_tier`); anon/forged → 401. Then at most one
+  search per 6 h (`settings.HOLIDAY_WATCH`). Claude Sonnet 4.6 + web_search (max 6) for declared non-working days
+  in the next 150 days; JSON array parsed; days already in the national list or any company's local list skipped;
+  new ones inserted into `holiday_suggestions` (pending). Usage recorded as `system:holiday-watch / desktop:holidays`
+  (~72k input tokens per run, roughly $0.25). `HOLIDAY_WATCH` stores found/inRange/alreadyKnown/added/stop/parsed
+  (and the answer text when it could not be parsed) for diagnosis.
+- pg_cron `holiday-watch-weekly` = `5 23 * * 0` (Monday 07:05 PH), same vault key as the national sync.
+- Table `holiday_suggestions` (unique per date; staff read; Admin/Director update; inserts by the function only).
+- App: Settings → Orders & SLA top card "Holidays found by the weekly search" (`_holSuggHtml`, `_loadHolSugg`):
+  date, name, area, source; company boxes pre-ticked by area (`_holSuggCompanies`: nationwide → all; Metro Manila/
+  NCR/Pasig… → WCL+MSSI; Cebu/Visayas → CWL; anything else → none). Add (`_holSuggAdd`) puts it in each ticked
+  company's local holidays and saves settings at once; "Not a holiday for us" dismisses; both logged. Search now
+  button (Admin/Director). Admin/Director get a once-a-day sign-in toast when something is waiting (`_holSuggNudge`).
+  Nothing is ever added without a person. Test: `node tools/sim_holiday_watch.mjs` (7/7).
