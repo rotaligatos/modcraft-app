@@ -14084,3 +14084,13 @@ Rule (Rommel): **only the assigned person, or their delegate, decides. Admin/Dir
 - Desktop AI through `modcraft-ai` (only Rommel's test call so far); ~400 s edge-function limit on very long
   drawing analyses. Lighter Save Draft. Live approvals/messages/orders. `tbl_change_stamp`. Phone-alert card.
   Training scenario 15. My delegation / Re-assign on real requests.
+
+### Same session — re-audit (Rommel: "audit the app again")
+- Training mode was blocking its own AI (the relay is an edge function): fetch guard now lets `/functions/v1/modcraft-ai` through.
+- Storage size scan fired ~750 listings at once and Storage refused them, silently counting folders as empty: now 4 at a time, retried, unread folders reported.
+- Deleted Rows backup could exceed the 50k cell limit (whole row as one cell): JSON split over cells G.. (45k each); reader joins them.
+- A refused Sheet delete no longer removes the database copy; bulk deletes run one at a time.
+- `gSaveApprovalRequest` waits for the database write; Re-assign announces/pushes/logs only after it saved.
+- `supaReplaceTable` reports failure; a failed price-list table write is not fingerprinted as done.
+- My delegation puts the database back if the Sheet write fails. Training demo step closed mid-flight no longer throws.
+- ⚠ OPEN for Rommel (changes prices): Stage 2 adds outsource rounding top-ups to fabBase (fabrication rates); Stage 1 adds them to outsourceBase (outsource rates). Not changed.

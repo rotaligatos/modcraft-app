@@ -7882,6 +7882,75 @@ const PROFILES = {
         })().catch(e => ({ err: String(e) }));
         check('Price-list re-sync keeps each service\'s capacity and cost; refuses if it cannot read them', () => kx, { kept: true, unreadableNotWritten: true });
       }
+      /* 2026-11-28 review fixes: deletes, backups, table writes, re-assign. */
+      if (typeof window._deleteQuotationEverywhere === 'function') {
+        const dq = await (async () => {
+          const w = window, keep = { d: w.sheetsDeleteRowByKey, s: w.supaDeleteQuotation, t: w.showToast, l: w.logActivity };
+          try {
+            let dbDeleted = 0; w.showToast = () => {}; w.logActivity = () => {}; w.supaDeleteQuotation = () => { dbDeleted++; };
+            w.sheetsDeleteRowByKey = (sh, key, cb) => setTimeout(() => cb(sh === 'Quotations', sh === 'Quotations' ? '' : 'Your input contains more than the maximum of 50000 characters'), 1);
+            const r1 = await new Promise(res => w._deleteQuotationEverywhere('QT-1', res));
+            const kept = dbDeleted;
+            w.sheetsDeleteRowByKey = (sh, key, cb) => setTimeout(() => cb(true), 1);
+            const r2 = await new Promise(res => w._deleteQuotationEverywhere('QT-2', res));
+            return { stateFailKeepsDb: r1 === false && kept === 0, bothOkDeletesDb: r2 === true && dbDeleted === 1 };
+          } finally { w.sheetsDeleteRowByKey = keep.d; w.supaDeleteQuotation = keep.s; w.showToast = keep.t; w.logActivity = keep.l; }
+        })().catch(e => ({ err: String(e) }));
+        check('Deleting a quotation keeps the database copy unless both Sheet rows are gone', () => dq, { stateFailKeepsDb: true, bothOkDeletesDb: true });
+      }
+      if (typeof window._archiveSheetRows === 'function' && typeof window.DELETED_ROW_CHUNK === 'number') {
+        const ar = await (async () => {
+          const w = window, keep = { g: w.sheetsGet, a: w.sheetsAppend, e: w._ensureDeletedRowsTab, u: w.gUser };
+          try {
+            const reads = [], appended = [];
+            const big = 'x'.repeat(100000);
+            w.gUser = { name: 'T', email: 't@x' };
+            w.sheetsGet = (r) => { reads.push(r); return Promise.resolve({ values: [['QT-9', big]] }); };
+            w.sheetsAppend = (r, v) => { appended.push([r, v]); return Promise.resolve({}); };
+            w._ensureDeletedRowsTab = () => Promise.resolve();
+            await w._archiveSheetRows('Quotation State', [7], 'test');
+            const row = appended[0] && appended[0][1][0];
+            const rejoined = row ? JSON.parse(row.slice(6).join('')) : null;
+            return { readOnlyRow: reads.join(',') === 'Quotation State!A7:AA7', maxCell: Math.max(...row.map(c => String(c).length)) <= 45000, restored: !!rejoined && rejoined[1].length === 100000 };
+          } finally { w.sheetsGet = keep.g; w.sheetsAppend = keep.a; w._ensureDeletedRowsTab = keep.e; w.gUser = keep.u; }
+        })().catch(e => ({ err: String(e) }));
+        check('A deleted row\'s backup reads only that row and fits large quotations across cells', () => ar, { readOnlyRow: true, maxCell: true, restored: true });
+      }
+      if (typeof window.supaReplaceTable === 'function') {
+        const rt = await (async () => {
+          const w = window, keep = { s: w.supa, r: w.supaReady, ss: w.supaSession, cw: console.warn };
+          try {
+            w.supaReady = () => true; w.supaSession = { user: { email: 't@x' } }; console.warn = () => {};
+            w.supa = { from: () => ({ delete: () => ({ gt: () => Promise.resolve({ error: { message: 'denied' } }) }), insert: () => Promise.resolve({}) }) };
+            const bad = await w.supaReplaceTable('price_hardware', [{ name: 'a' }]);
+            w.supa = { from: () => ({ delete: () => ({ gt: () => Promise.resolve({}) }), insert: () => Promise.resolve({}) }) };
+            const good = await w.supaReplaceTable('price_hardware', [{ name: 'a' }]);
+            return { bad, good };
+          } finally { w.supa = keep.s; w.supaReady = keep.r; w.supaSession = keep.ss; console.warn = keep.cw; }
+        })().catch(e => ({ err: String(e.stack||e).slice(0,400) }));
+        check('A table rewrite that fails says so (the price-list sync then does not mark it up to date)', () => rt, { bad: false, good: true });
+      }
+      if (typeof window.confirmReassignRequest === 'function') {
+        const rr = await (async () => {
+          const w = window, keep = { n: w.NOTIFS, u: w.sheetUsers, sv: w.gSaveApprovalRequest, m: w.gSendMessage, p: w._pushApprovalRequest, l: w.logActivity, r: w.renderApprovals, g: w.gUser };
+          try {
+            w.gUser = { name: 'Admin', email: 'adm@x' };
+            let sent = 0, pushed = 0;
+            w.NOTIFS = [{ reqId: 'r1', type: 'discount', status: 'pending', serial: 'QT-1', approverEmail: 'a@x' }];
+            w.sheetUsers = [{ email: 'b@x', name: 'Ben', pos: 'Director', active: true }];
+            w._reassignIdx = 0;
+            document.getElementById('ra-to').innerHTML = '<option value="b@x">Ben</option>'; document.getElementById('ra-to').value = 'b@x';
+            w.gSendMessage = () => { sent++; }; w._pushApprovalRequest = () => { pushed++; }; w.logActivity = () => {}; w.renderApprovals = () => {};
+            w.gSaveApprovalRequest = (req, cb) => cb(true, false);   // Sheet ok, database refused
+            w.confirmReassignRequest();
+            const failKept = w.NOTIFS[0].approverEmail === 'a@x' && sent === 0 && pushed === 0;
+            w.gSaveApprovalRequest = (req, cb) => cb(true, true);
+            w.confirmReassignRequest();
+            return { failKept, okMoved: w.NOTIFS[0].approverEmail === 'b@x' && sent === 1 && pushed === 1 };
+          } finally { Object.assign(w, { NOTIFS: keep.n, sheetUsers: keep.u, gSaveApprovalRequest: keep.sv, gSendMessage: keep.m, _pushApprovalRequest: keep.p, logActivity: keep.l, renderApprovals: keep.r, gUser: keep.g }); try { w.closeModal('ov-reassign'); } catch (e) {} }
+        })().catch(e => ({ err: String(e.stack||e).slice(0,400) }));
+        check('Re-assign only tells the new person once the change is really saved', () => rr, { failKept: true, okMoved: true });
+      }
       /* 2026-11-28 storage usage scan: at most 4 listings at a time, refused folders retried, counted. */
       if (typeof window._supaListOne === 'function') {
         const sl = await (async () => {

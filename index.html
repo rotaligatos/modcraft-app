@@ -2493,7 +2493,7 @@ Everything not in the file is removed. To add a few items instead, use the save 
       <p id="ra-err" style="color:var(--coral);font-size:12px;display:none;margin-top:4px"></p>
       <div style="display:flex;gap:8px;margin-top:14px">
         <button class="btn" onclick="closeModal('ov-reassign')">Cancel</button>
-        <button class="btn btn-primary" onclick="confirmReassignRequest()"><i class="ti ti-user-share"></i> Re-assign</button>
+        <button class="btn btn-primary" id="ra-ok" onclick="confirmReassignRequest()"><i class="ti ti-user-share"></i> Re-assign</button>
       </div>
     </div>
   </div>
@@ -19198,7 +19198,9 @@ function gSaveApprovalRequest(req,cb){
     var vals=(d&&d.values)||[]; var idx=-1;
     for(var i=1;i<vals.length;i++){if(vals[i][0]===key){idx=i+1;break;}}
     return idx>0?sheetsUpdate('Settings!A'+idx+':C'+idx,[row]):sheetsAppend('Settings!A:C',[row]);
-  }).then(function(){ supaUpsertApprovalRequest(req); if(cb)cb(true);}).catch(function(e){console.warn('gSaveApprovalRequest failed',e);if(cb)cb(false);});
+  }).then(function(){ return supaUpsertApprovalRequest(req); })
+    .then(function(dbOk){ if(cb)cb(true,dbOk); })
+    .catch(function(e){console.warn('gSaveApprovalRequest failed',e);if(cb)cb(false);});
 }
 
 // Load all approval requests from Settings sheet and merge into NOTIFS
@@ -19974,13 +19976,19 @@ function saveMyDelegation(){
   if(on&&until&&until<_phTodayStr()) return fail('The end date has already passed.');
   if(!supaReady()) return fail('Not connected to the fast database — Settings → Company & DB → Connect now, then try again.');
   var btn=el('md-save'); if(btn) btn.disabled=true;
+  var _old={to:me.delegateTo||null,on:!!me.delegateActive,from:me.delegateFrom||null,until:me.delegateUntil||null};
   supa.rpc('mc_set_own_delegation',{p_to:to||null,p_on:on,p_from:from||null,p_until:until||null}).then(function(r){
     if(r&&r.error) throw new Error(r.error.message||'refused');
     var r0=me.rowIdx;
     return Promise.all([
       sheetsUpdate('User Roles!O'+r0+':P'+r0,[[on?to:(me.delegateTo||''), on?'TRUE':'FALSE']]),
       sheetsUpdate('User Roles!AC'+r0+':AD'+r0,[[on&&from?"'"+from:'', on&&until?"'"+until:'']])
-    ]);
+    ]).catch(function(e){
+      // Sign-in and routing read the Sheet: put the database back so the two never disagree.
+      return supa.rpc('mc_set_own_delegation',{p_to:_old.to,p_on:_old.on,p_from:_old.from,p_until:_old.until})
+        .then(function(){ throw new Error('Google Sheets did not take it ('+((e&&e.message)||'error')+'); nothing changed'); },
+              function(){ throw new Error('Google Sheets did not take it; tell your Admin to check your delegation'); });
+    });
   }).then(function(){
     if(on){ me.delegateTo=to; }
     me.delegateActive=on; me.delegateFrom=on?(from||''):''; me.delegateUntil=on?(until||''):'';
@@ -20026,17 +20034,27 @@ function confirmReassignRequest(){
   if(!to){ err.textContent='Choose who it goes to.'; err.style.display='block'; return; }
   var u=(sheetUsers||[]).find(function(x){return String(x.email).toLowerCase()===String(to).toLowerCase();});
   var was=_apprAssigneeName(n)||n.approverEmail||'(nobody)';
-  NOTIFS[_reassignIdx].approverEmail=to;
-  NOTIFS[_reassignIdx].approver=u?u.name:to;
-  NOTIFS[_reassignIdx].approverName=u?u.name:to;
-  if(typeof gSaveApprovalRequest==='function') gSaveApprovalRequest({id:n.reqId,approverEmail:to,approver:u?u.name:to},function(){ _pushApprovalRequest(n.reqId); });
-  if(typeof gSendMessage==='function')
-    gSendMessage(to,u?u.name:to,(gUser.name||gUser.email)+' has re-assigned a '+_apprTypeLabel(n.type)+' request to you — '
-      +(n.serial||'')+(n.client?' for '+n.client:'')+'. Open the Approvals tab to act on it.','urgent','approval_reassign:'+(n.reqId||''),function(){});
-  logActivity(_apprTypeLabel(n.type)+' request on '+(n.serial||'')+' re-assigned from '+was+' to '+(u?u.name:to)+' by '+(gUser.name||gUser.email)+(why?'. Reason: '+why:'')+'.',n.serial||'');
-  closeModal('ov-reassign');
-  showToast('✓ Re-assigned to '+(u?u.name:to));
-  _updateNotifBadge(); renderApprovals();
+  var idx=_reassignIdx, prev={e:n.approverEmail,a:n.approver,an:n.approverName};
+  var btn=el('ra-ok'); if(btn) btn.disabled=true;
+  // Announced only once the change is really saved (the phone alert reads the database row).
+  gSaveApprovalRequest({id:n.reqId,approverEmail:to,approver:u?u.name:to},function(ok,dbOk){
+    if(btn) btn.disabled=false;
+    if(!ok||dbOk===false){
+      err.textContent='Not re-assigned \u2014 the change could not be saved. Check the connection and try again.'; err.style.display='block';
+      return;
+    }
+    NOTIFS[idx].approverEmail=to;
+    NOTIFS[idx].approver=u?u.name:to;
+    NOTIFS[idx].approverName=u?u.name:to;
+    _pushApprovalRequest(n.reqId);
+    if(typeof gSendMessage==='function')
+      gSendMessage(to,u?u.name:to,(gUser.name||gUser.email)+' has re-assigned a '+_apprTypeLabel(n.type)+' request to you \u2014 '
+        +(n.serial||'')+(n.client?' for '+n.client:'')+'. Open the Approvals tab to act on it.','urgent','approval_reassign:'+(n.reqId||''),function(){});
+    logActivity(_apprTypeLabel(n.type)+' request on '+(n.serial||'')+' re-assigned from '+was+' to '+(u?u.name:to)+' by '+(gUser.name||gUser.email)+(why?'. Reason: '+why:'')+'.',n.serial||'');
+    closeModal('ov-reassign');
+    showToast('\u2713 Re-assigned to '+(u?u.name:to));
+    _updateNotifBadge(); renderApprovals();
+  });
 }
 function _apprWhoMayAct(n){
   var me=((gUser&&gUser.email)||'').trim().toLowerCase();
@@ -29645,9 +29663,15 @@ function _deleteQuotationEverywhere(serial,cb){
       try{ logActivity('Delete of '+serial+' did not go through (Google Sheets: '+msg+'). Nothing was removed.',serial); }catch(e){}
       if(cb) cb(false); return;
     }
-    sheetsDeleteRowByKey('Quotation State',serial,function(){
-      try{ supaDeleteQuotation(serial); }catch(e){}
+    sheetsDeleteRowByKey('Quotation State',serial,function(ok2,msg2){
       _qStateRowCache={};   // row numbers shift after a delete
+      if(!ok2&&msg2!=='Row not found'){
+        // The list row is gone but the saved quotation is not; keep the database copy so nothing is lost.
+        showToast('\u26a0 '+serial+' was only partly deleted \u2014 its saved details are still in the Sheet ('+msg2+'). Try deleting again.');
+        try{ logActivity('Delete of '+serial+' only removed the Project List row; the saved details stayed (Google Sheets: '+msg2+'). The database copy was kept.',serial); }catch(e){}
+        if(cb) cb(false); return;
+      }
+      try{ supaDeleteQuotation(serial); }catch(e){}
       if(cb) cb(true);
     });
   });
@@ -29965,17 +29989,23 @@ function deleteSelectedQuotations(){
   }
   if(!ids.length) return;
   _confirm('Permanently delete '+ids.length+' quotation'+(ids.length>1?'s':'')+'\n('+ids.join(', ')+')\n\nThis cannot be undone.',function(){
-  ids.forEach(function(serial){
+  // One at a time: each delete moves the rows below it, so deletes running together removed the
+  // wrong rows (2026-11-28).
+  var _i=0;
+  (function next(){
+    if(_i>=ids.length){ _qStateRowCache={}; renderDirectoryTable(); _updateDirDeleteBtn(); return; }
+    var serial=ids[_i++];
     dirData=dirData.filter(function(e){return e.id!==serial;});
     delete sessionQuotations[serial];
     delete dirSelected[serial];
-    _deleteQuotationEverywhere(serial);
-    logActivity('Quotation DELETED: '+serial+' (bulk delete).');
-  });
-  _qStateRowCache={}; // row indices shift after deletes — invalidate the cache
+    _deleteQuotationEverywhere(serial,function(ok){
+      if(ok) logActivity('Quotation DELETED: '+serial+' (bulk delete).');
+      next();
+    });
+  })();
   renderDirectoryTable();
   _updateDirDeleteBtn();
-  showToast(ids.length+' quotation'+(ids.length>1?'s':'')+' deleted');
+  showToast('Deleting '+ids.length+' quotation'+(ids.length>1?'s':'')+'\u2026');
   });
 }
 // ── Client checkbox selection ─────────────────────────────────────────────
@@ -30017,14 +30047,18 @@ function deleteSelectedClients(){
     return id;
   });
   _confirm('Permanently delete '+ids.length+' client'+(ids.length>1?'s':'')+'\n('+names.join(', ')+')\n\nThis cannot be undone.',function(){
-    ids.forEach(function(id){
+    var _ci=0;   // one at a time — see deleteSelectedQuotations
+    (function next(){
+      if(_ci>=ids.length) return;
+      var id=ids[_ci++];
       liveClients=liveClients.filter(function(x){return x.id!==id;});
       delete clientSelected[id];
       sheetsDeleteRowByKey('Clients',String(id),function(ok,msg){
         if(ok||msg==='Row not found') supaDeleteClient(id);
         else showToast('\u26a0 A client was NOT deleted from the Sheet ('+msg+'). Refresh and try again.');
+        next();
       });
-    });
+    })();
     try{ logActivity('Clients deleted — '+names.join(', '),''); }catch(e){}
     renderClients();
     _updateClientDeleteBtn();
@@ -33219,17 +33253,25 @@ function _ensureDeletedRowsTab(){
       .then(function(){ return sheetsAppend(DELETED_ROWS_TAB+'!A:G',[DELETED_ROWS_HDR]); });
   });
 }
+// Reads only the rows being removed (it read the whole sheet — for Quotation State, every saved
+// quotation), and splits a row's copy across cells G… in 45,000-character pieces: a saved quotation is
+// far over the 50,000-character cell limit, so its backup was refused and the row could never be
+// deleted (2026-11-28). listDeletedRows joins the pieces back.
+var DELETED_ROW_CHUNK=45000, DELETED_ROW_MAX_CELLS=20;
 function _archiveSheetRows(sheetName,rowNumbers,reason){
   if(!rowNumbers||!rowNumbers.length) return Promise.resolve();
-  return sheetsGet(sheetName+'!A:AA').then(function(d){
-    var vals=(d&&d.values)||[];
+  return Promise.all(rowNumbers.map(function(n){
+    return sheetsGet(sheetName+'!A'+n+':AA'+n).then(function(d){ return ((d&&d.values)||[])[0]||[]; });
+  })).then(function(rows){
     var now=new Date().toISOString(), who=(gUser&&(gUser.name||gUser.email))||'';
-    var out=rowNumbers.map(function(n){
-      var r=vals[n-1]||[];                        // 1-based sheet row -> 0-based array
-      return [now,who,sheetName,String(r[0]||''),String(n),reason||'',JSON.stringify(r)];
+    var out=rowNumbers.map(function(n,i){
+      var r=rows[i]||[], json=JSON.stringify(r), cells=[];
+      for(var k=0;k<json.length;k+=DELETED_ROW_CHUNK) cells.push(json.slice(k,k+DELETED_ROW_CHUNK));
+      if(cells.length>DELETED_ROW_MAX_CELLS) throw new Error('row '+n+' is too large to back up');
+      return [now,who,sheetName,String(r[0]||''),String(n),reason||''].concat(cells.length?cells:['[]']);
     });
     return _ensureDeletedRowsTab().then(function(){
-      return sheetsAppend(DELETED_ROWS_TAB+'!A:G',out);
+      return sheetsAppend(DELETED_ROWS_TAB+'!A:Z',out);
     });
   });
 }
@@ -33262,12 +33304,12 @@ function _sheetsDeleteRowsByIndex(sheetName,rowNumbers,reason){
 // keeping them longer costs a few rows in a tab, while deleting the archive would be the same
 // mistake this was built to prevent.
 function listDeletedRows(cb,limit){
-  sheetsGet(DELETED_ROWS_TAB+'!A:G').then(function(d){
+  sheetsGet(DELETED_ROWS_TAB+'!A:Z').then(function(d){
     if(!d||d.error){ cb([]); return; }
     var v=(d.values||[]).slice(1), out=[];
     for(var i=v.length-1;i>=0&&out.length<(limit||50);i--){
       var r=v[i]; if(!r||!r[0]) continue;
-      out.push({archiveRow:i+2, at:r[0], by:r[1], sheet:r[2], serial:r[3], origRow:r[4], reason:r[5], values:r[6]});
+      out.push({archiveRow:i+2, at:r[0], by:r[1], sheet:r[2], serial:r[3], origRow:r[4], reason:r[5], values:r.slice(6).join('')});
     }
     cb(out);
   }).catch(function(){ cb([]); });
@@ -33705,7 +33747,8 @@ function supaReplaceTable(table,rows){
   function chunk(arr,size){ var out=[]; for(var i=0;i<arr.length;i+=size) out.push(arr.slice(i,i+size)); return out; }
   function done(){ _supaReplaceInFlight[table]=false; }
   try{
-    return supa.from(table).delete().gt('id',0).then(function(){
+    return supa.from(table).delete().gt('id',0).then(function(rd){
+      if(rd&&rd.error) throw new Error(rd.error.message||'delete error');
       if(!rows||!rows.length) return null;
       // Chunk large tables (e.g. a 50k+ row Materials catalog) into smaller
       // sequential inserts instead of one giant request — safer against
@@ -33721,12 +33764,12 @@ function supaReplaceTable(table,rows){
       return p;
     }).then(function(){
       console.log('[supa] '+table+' replaced:',rows?rows.length:0,'rows');
-      done();
+      done(); return true;
     }).catch(function(e){
       console.warn('[supa] '+table+' replace failed:',e&&e.message?e.message:e);
-      done();
+      done(); return false;
     });
-  }catch(e){ done(); return Promise.resolve(); }
+  }catch(e){ done(); return Promise.resolve(false); }
 }
 // — board_layouts upsert (dual-write), scoped to ONE quotation's serial. Unlike
 // supaReplaceTable() (which wipes the whole table), this only replaces the rows
@@ -35418,22 +35461,23 @@ function _strHash(str){
   for(var i=0;i<str.length;i++){ var c=str.charCodeAt(i); h1=Math.imul(h1^c,2654435761); h2=Math.imul(h2^c,1597334677); }
   return (h1>>>0).toString(36)+(h2>>>0).toString(36);
 }
-function saveQuotationStateToDrive(serial,json,sig){
+function saveQuotationStateToDrive(serial,json,sig,cnFixed){
   if(!gToken) return;
   var L=_stateBackupLast[serial], h=_strHash(json);
   if(L&&L.h===h) return;   // nothing changed since the last backup
   if(L&&L.sig===sig&&Date.now()-L.at<STATE_BACKUP_MIN_MS){
     clearTimeout(L.timer);
-    L.timer=setTimeout(function(){ L.at=0; saveQuotationStateToDrive(serial,json,sig); },STATE_BACKUP_MIN_MS-(Date.now()-L.at));
+    var _cnNow=driveClientName();   // the quotation on screen may be another one by the time this runs
+    L.timer=setTimeout(function(){ L.at=0; saveQuotationStateToDrive(serial,json,sig,_cnNow); },STATE_BACKUP_MIN_MS-(Date.now()-L.at));
     return;
   }
   if(L) clearTimeout(L.timer);
   _stateBackupLast[serial]={h:h,sig:sig,at:Date.now(),timer:null};
-  _saveQuotationStateFiles(serial,json);
+  _saveQuotationStateFiles(serial,json,cnFixed);
 }
-function _saveQuotationStateFiles(serial,json){
+function _saveQuotationStateFiles(serial,json,cnFixed){
   var baseSerial=(serial.match(/^(QT-(?:[WCMTX]\d{8}|\d{6}-\d{4}))/)||[,''])[1]||serial;
-  var cn=driveClientName();
+  var cn=cnFixed||driveClientName();
   var fileName=baseSerial+' — '+cn+' — state.json';
   ensureDriveFolder()
     .then(function(rootId){ return ensureQuotationFolder(baseSerial,rootId); })
@@ -36866,7 +36910,7 @@ function _pdbKeepServiceExtras(incoming,stats){
     if(!r||r.error){
       console.warn('[migrate] price_services not rewritten — could not read its capacity/cost columns first');
       if(stats) stats.refused.push({table:'price_services',incoming:incoming.length,current:null,reason:'extras unreadable'});
-      return null;
+      return true;   // already recorded as refused above
     }
     var by={}; (r.data||[]).forEach(function(x){ var k=String(x.name||'').trim().toLowerCase(); if(k&&!by[k]) by[k]=x; });
     var rows=incoming.map(function(row){
@@ -36926,8 +36970,11 @@ function supaMigratePriceDb(){
           return;
         }
         stats[statKeys[t]]=incoming.length;
-        if(t==='price_services'){ tasks.push(_pdbKeepServiceExtras(incoming,stats)); return; }
-        tasks.push(supaReplaceTable(t,incoming));
+        // A write that did not go through must not be recorded as up to date (its fingerprint would
+        // make every later sync skip it as unchanged).
+        var _wrote=function(ok){ if(ok!==true&&!stats.refused.some(function(x){ return x.table===t; })) stats.refused.push({table:t,incoming:incoming.length,current:currentCount,reason:'write failed'}); };
+        if(t==='price_services'){ tasks.push(_pdbKeepServiceExtras(incoming,stats).then(_wrote)); return; }
+        tasks.push(supaReplaceTable(t,incoming).then(_wrote));
       });
       if(stats.refused.length&&typeof logActivity==='function')
         logActivity('Price catalogue sync refused for '+stats.refused.map(function(r){
@@ -38887,7 +38934,7 @@ function _autoSyncPriceDb(){
   }catch(e){}
   if(typeof supaMigratePriceDb!=='function') return;
   // One re-sync at a time for the whole company (the localStorage guard above is per browser only).
-  var _claim=(supa&&typeof supa.rpc==='function')?supa.rpc('pricedb_sync_claim',{p_minutes:15}).then(function(r){ return !!(r&&!r.error&&r.data===true); },function(){ return false; }):Promise.resolve(true);
+  var _claim=(supa&&typeof supa.rpc==='function')?supa.rpc('pricedb_sync_claim',{p_minutes:15}).then(function(r){ return (r&&r.error)?true:!!(r&&r.data===true); },function(){ return true; }):Promise.resolve(true);
   _claim.then(function(mine){
     if(!mine){ console.log('[pricedb] another person\u2019s browser is already re-syncing the price list'); return; }
     return supaMigratePriceDb().then(function(r){
@@ -40855,8 +40902,9 @@ function gSaveQuotation(opts){
 // only, and the Project List row's Last Updated (the small shared four-column read). Only when
 // one of them says someone else saved in between is the full copy downloaded, to show what they
 // changed (2026-11-28). Not connected to the fast database: the full read, as before.
-function _saveConflictProbe(serial,cb){
-  var full=function(){ loadQuotationJson(serial,cb,{quiet:true}); };
+function _saveConflictProbe(serial,cb0){
+  var answered=false, cb=function(x){ if(answered) return; answered=true; cb0(x); };
+  var full=function(){ if(!answered) loadQuotationJson(serial,cb,{quiet:true}); };
   if(typeof supaReady!=='function'||!supaReady()||!supa) return full();
   try{
     supa.from('quotation_states').select('savedAt:state->>savedAt,updated_at').eq('serial',serial).maybeSingle().then(function(r){
@@ -55767,6 +55815,7 @@ window.sendChat=function(){
       var e=findEl(step);
       if(e){ try{ e.scrollIntoView({block:'center',behavior:'auto'}); }catch(x){} }
       setTimeout(function(){
+        if(!demo) return;   // the demo was closed while this step was on its way
         clearCoach();
         var bl=document.createElement('div'); bl.id='trn-block'; document.body.appendChild(bl);
         var sp=document.createElement('div'); sp.id='trn-spot'; document.body.appendChild(sp);
