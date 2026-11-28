@@ -79,6 +79,9 @@ const PROFILES = {
         check('big quotation opens in two parts, saves wait for the second',
               () => /\{light:true\}/.test(String(window.openQuotationFromDir)) && typeof window._qRestBusy === 'function'
                  && /_qRestBusy\(\)/.test(String(window.gSaveQuotation)) && /_qRestBusy\(\)/.test(String(window.saveQuotationJson)), true);
+      /* 2026-11-28: slow-connection notice in the top bar (full test: node tools/sim_slow_net.mjs). */
+      check('slow-connection notice is wired',
+            () => typeof window._netWaiting === 'function' && !!document.getElementById('net-slow-pill'), true);
       /* 2026-10-14: a second cutting list reflected into the same quotation used to REPLACE the
          first in the analysis the Job Order is built from. Lists now add up; a cabinet name both
          lists use is told apart so drilling cannot cross-attach; the board layout covers every piece.

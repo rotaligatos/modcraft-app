@@ -14152,3 +14152,10 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
 - Found, not changed: signature images are copied into every saved quotation — 19.5 MB of the 37 MB of all
   saved quotations (median quotation ~55 KB, mostly signatures). Storing each image once (by its hash) would
   roughly halve every quotation open; needs care because issued quotations must keep the image they were signed with.
+- **Step 4 DONE (same session): slow-connection notice.** An early `<script>` (before supabase-js loads, which
+  captures `fetch` when the client is created; after the training guard, so it wraps that) wraps `window.fetch`
+  for Supabase rest/storage/auth and googleapis only — never `/functions/v1/` (AI streams on purpose). A request
+  open longer than `NET_SLOW_MS` (5 s) shows `#net-slow-pill` in the top bar: "Saving… slow connection, please
+  wait (Ns)" for writes (POST/PUT/PATCH/DELETE, not /rpc/ or :batchGet), "Slow connection — loading (Ns)" for
+  reads, "Offline — changes will not save…" when `navigator.onLine` is false. Watch only; requests untouched.
+  Test: `node tools/sim_slow_net.mjs` (8/8). The four agreed steps are all done.
