@@ -14170,3 +14170,7 @@ summary first, 4 "slow connection" notice. Offline saving / reserved numbers def
   `node tools/sim_sig_store.mjs` (7/7). ⚠ Any new code that reads `quotation_states.state` and SHOWS or PRINTS a
   signature must go through `_sigUnpackState` (or loadQuotationJson). A tab on an old build opens these
   quotations without the picture until it reloads.
+- 2026-11-29: Rommel printed a signed quotation after the move — signature shows. Confirmed working live.
+- 2026-11-29: 16–18 Nov 2026 (ASEAN Summit, Metro Manila only) added by Rommel as local holidays for WCL and MSSI
+  (not CWL). Special non-working days declared by proclamation are NOT in the monthly national feed — add them
+  per company in Settings → Orders & SLA. Response times recompute from dates, so past figures correct themselves.
