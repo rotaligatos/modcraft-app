@@ -172,6 +172,10 @@
         [{bg:G('#1e3a8a','#b91c1c'),hat:'📜',ic:'📖'},{bg:G('#14532d','#1e3a8a'),hat:'✒️',ic:'🇵🇭'}],
         ['Ang hindi marunong lumingon sa pinanggalingan… — Rizal','Honouring Dr. José Rizal.','The pen, the novel, the nation.']]
     ];
+    // A holiday inside Black Friday week ends Black Friday for good (Rommel, 2026-11-30: "go straight
+    // to christmas after bonifacio") — the week is cut to the day before the holiday.
+    L.forEach(function(o){ if(o.k!=='blackfri') return;
+      PH.forEach(function(h){ if(h[1]>=o.from&&h[1]<=o.to) o.to=add(h[1],-1); }); });
     var PHday=[], PHweek=[];
     PH.forEach(function(h){
       var dd=h[1], nm=h[2], ex={msg:function(d){ var n=days(d,dd); return this.ic+' '+(n?nm+' in '+pl(n,'day')+'. ':'Happy '+nm+'! ')+this.line; }};
