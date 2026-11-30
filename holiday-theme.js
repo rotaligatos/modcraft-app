@@ -63,7 +63,12 @@
       {msg:function(){ return this.ic+' '+this.line; }}));
 
     var th=nthWeekday(y,11,4,4), bf=add(th,1);
-    L.push(mk('blackfri',y,bf,add(bf,3),
+    var bon=D(y,11,30); // Bonifacio Day — on the day itself it wins over Black Friday week (pushed first)
+    var bonLook=[{bg:G('#1e3a8a','#b91c1c'),hat:'🇵🇭',ic:'🇵🇭'},{bg:G('#7f1d1d','#1e40af'),hat:'🗡️',ic:'⭐'},{bg:G('#172554','#b91c1c'),hat:'☀️',ic:'🇵🇭'}],
+        bonLine=['Para kay Andres Bonifacio, ang Supremo.','Saluting the Supremo of the Katipunan.','Remembering Bonifacio — the courage to start something.'],
+        bonMsg={msg:function(d){ var n=days(d,bon); return this.ic+' '+(n?'Bonifacio Day in '+pl(n,'day')+'. ':'Happy Bonifacio Day! ')+this.line; }};
+    L.push(mk('bonifacio',y,bon,bon,bonLook,bonLine,bonMsg));
+    L.push(mk('blackfri',y,bf,add(bf,6), // a week; a real holiday on one of these days takes the strip that day (see bonifacio)
       [{bg:G('#000000','#7f1d1d'),hat:'🕶️',ic:'🛍️'},{bg:G('#111827','#a16207'),hat:'💸',ic:'🏷️'},{bg:G('#0f172a','#be123c'),hat:'🛒',ic:'🛍️'}],
       ['Black Friday in the States. Over here, a discount still needs a PIN.',
        'Black Friday sale: 0% off approvals. Still worth every peso.',
@@ -74,6 +79,10 @@
       [{bg:G('#9a3412','#b45309'),hat:'🍂',ic:'🦃'},{bg:G('#78350f','#a16207'),hat:'🥧',ic:'🍁'},{bg:G('#7c2d12','#4d7c0f'),hat:'🌽',ic:'🦃'}],
       ['Thankful for clients who approve on the first try.','Thankful for teammates who reply before lunch.','Thankful for cutting lists that add up the first time.'],
       {msg:function(d){ var n=days(d,th); return this.ic+' '+(n?'Thanksgiving in '+pl(n,'day')+'. ':'Happy Thanksgiving! ')+this.line; }}));
+
+    // 30 November — Bonifacio Day (regular holiday). After Thanksgiving and Black Friday in the list,
+    // so it shows from the day after Black Friday weekend at the latest (Rommel, 2026-11-30).
+    L.push(mk('bonifacio',y,add(bon,-6),bon,bonLook,bonLine,bonMsg)); // countdown, only where no other occasion is on
 
     L.push(mk('souls',y,D(y,11,1),D(y,11,2),[{bg:'#374151',hat:'',ic:'🕯️'},{bg:'#3f3f46',hat:'',ic:'🌼'},{bg:'#334155',hat:'',ic:'🕯️'}],
       ['All Saints\' and All Souls\' Day — remembering those before us.','Undas — a time to remember and to give thanks.','All Souls\' Day — keeping our loved ones in mind today.'],
@@ -166,6 +175,7 @@
     holyweek:{g:['🕊️'],lights:[]},
     easter:{g:['🐣','🌷','🥚','🐰','🌸'],lights:['#f9a8d4','#a5f3fc','#fde68a','#c4b5fd']},
     independence:{g:['☀️','⭐','🌟','🎆'],lights:['#3b82f6','#ef4444','#facc15','#ffffff']},
+    bonifacio:{g:['🇵🇭','⭐','☀️','🗡️'],lights:['#3b82f6','#ef4444','#facc15']},
     heroes:{g:['🎖️','🏅','🫡','⭐'],lights:['#3b82f6','#ef4444','#facc15']},
     halloween:{g:['🎃','🦇','👻','🕸️','🕷️','🍬'],lights:['#f97316','#a855f7','#84cc16']},
     souls:{g:['🕯️','🌼'],lights:[]},
