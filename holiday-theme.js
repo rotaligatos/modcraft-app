@@ -63,12 +63,7 @@
       {msg:function(){ return this.ic+' '+this.line; }}));
 
     var th=nthWeekday(y,11,4,4), bf=add(th,1);
-    var bon=D(y,11,30); // Bonifacio Day — on the day itself it wins over Black Friday week (pushed first)
-    var bonLook=[{bg:G('#1e3a8a','#b91c1c'),hat:'🇵🇭',ic:'🇵🇭'},{bg:G('#7f1d1d','#1e40af'),hat:'🗡️',ic:'⭐'},{bg:G('#172554','#b91c1c'),hat:'☀️',ic:'🇵🇭'}],
-        bonLine=['Para kay Andres Bonifacio, ang Supremo.','Saluting the Supremo of the Katipunan.','Remembering Bonifacio — the courage to start something.'],
-        bonMsg={msg:function(d){ var n=days(d,bon); return this.ic+' '+(n?'Bonifacio Day in '+pl(n,'day')+'. ':'Happy Bonifacio Day! ')+this.line; }};
-    L.push(mk('bonifacio',y,bon,bon,bonLook,bonLine,bonMsg));
-    L.push(mk('blackfri',y,bf,add(bf,6), // a week; a real holiday on one of these days takes the strip that day (see bonifacio)
+    L.push(mk('blackfri',y,bf,add(bf,6), // a week; a real holiday on one of these days takes the strip that day (PH holidays below)
       [{bg:G('#000000','#7f1d1d'),hat:'🕶️',ic:'🛍️'},{bg:G('#111827','#a16207'),hat:'💸',ic:'🏷️'},{bg:G('#0f172a','#be123c'),hat:'🛒',ic:'🛍️'}],
       ['Black Friday in the States. Over here, a discount still needs a PIN.',
        'Black Friday sale: 0% off approvals. Still worth every peso.',
@@ -80,9 +75,6 @@
       ['Thankful for clients who approve on the first try.','Thankful for teammates who reply before lunch.','Thankful for cutting lists that add up the first time.'],
       {msg:function(d){ var n=days(d,th); return this.ic+' '+(n?'Thanksgiving in '+pl(n,'day')+'. ':'Happy Thanksgiving! ')+this.line; }}));
 
-    // 30 November — Bonifacio Day (regular holiday). After Thanksgiving and Black Friday in the list,
-    // so it shows from the day after Black Friday weekend at the latest (Rommel, 2026-11-30).
-    L.push(mk('bonifacio',y,add(bon,-6),bon,bonLook,bonLine,bonMsg)); // countdown, only where no other occasion is on
 
     L.push(mk('souls',y,D(y,11,1),D(y,11,2),[{bg:'#374151',hat:'',ic:'🕯️'},{bg:'#3f3f46',hat:'',ic:'🌼'},{bg:'#334155',hat:'',ic:'🕯️'}],
       ['All Saints\' and All Souls\' Day — remembering those before us.','Undas — a time to remember and to give thanks.','All Souls\' Day — keeping our loved ones in mind today.'],
@@ -152,6 +144,42 @@
         if(n<0) return '🎁 Happy Boxing Day — hope Santa approved your wish list.';
         return this.ic+' '+pl(n,'day')+' to Christmas. '+(n>60?early:this.line); }}));
 
+    // Philippine holidays with a fixed date (Rommel, 2026-11-30: "add the other PH holidays").
+    // On the day itself a holiday takes the strip from any season; in the week before it shows a
+    // countdown only when no other occasion is on. Eid'l Fitr / Eid'l Adha are left out: their dates
+    // are proclaimed each year, so a guessed date would be wrong. No weapons in any look ("it looks
+    // like I'm being stabbed" — the photo badge is the look's hat).
+    var PH=[
+      ['edsa',D(y,2,25),'EDSA People Power Anniversary',
+        [{bg:G('#ca8a04','#1d4ed8'),hat:'✌️',ic:'💛'},{bg:G('#a16207','#1e3a8a'),hat:'🎗️',ic:'✌️'}],
+        ['Remembering EDSA — change without a single shot.','Laban! A yellow ribbon for 1986.','People Power — the day ordinary people stood together.']],
+      ['valor',D(y,4,9),'Araw ng Kagitingan',
+        [{bg:G('#1e3a8a','#b91c1c'),hat:'🎖️',ic:'🎖️'},{bg:G('#14532d','#1e3a8a'),hat:'🇵🇭',ic:'🕊️'}],
+        ['Day of Valor — honouring the defenders of Bataan.','Salamat sa mga bayani ng Bataan at Corregidor.','Courage remembered, peace kept.']],
+      ['labor',D(y,5,1),'Labor Day',
+        [{bg:G('#b91c1c','#ca8a04'),hat:'👷',ic:'🛠️'},{bg:G('#1e40af','#b45309'),hat:'🔧',ic:'👷'}],
+        ['Salute to every hand that builds, cuts, bands and installs.','Happy Labor Day to the people who make the cabinets real.','A day off for the team that never stops.']],
+      ['ninoy',D(y,8,21),'Ninoy Aquino Day',
+        [{bg:G('#a16207','#1e3a8a'),hat:'🎗️',ic:'🎗️'},{bg:G('#ca8a04','#374151'),hat:'💛',ic:'🕊️'}],
+        ['"The Filipino is worth dying for."','Remembering Ninoy.','A yellow ribbon for courage.']],
+      ['bonifacio',D(y,11,30),'Bonifacio Day',
+        [{bg:G('#1e3a8a','#b91c1c'),hat:'🇵🇭',ic:'🇵🇭'},{bg:G('#7f1d1d','#1e40af'),hat:'⭐',ic:'⭐'},{bg:G('#172554','#b91c1c'),hat:'☀️',ic:'🇵🇭'}],
+        ['Para kay Andres Bonifacio, ang Supremo.','Saluting the Supremo of the Katipunan.','Remembering Bonifacio — the courage to start something.']],
+      ['immaculate',D(y,12,8),'Feast of the Immaculate Conception',
+        [{bg:G('#1d4ed8','#6366f1'),hat:'🌹',ic:'🙏'},{bg:G('#1e3a8a','#3b82f6'),hat:'⭐',ic:'🌹'}],
+        ['A quiet day in the middle of the Christmas rush.','Patroness of the Philippines — a day of thanks.','Rest, pray, then back to the parols.']],
+      ['rizal',D(y,12,30),'Rizal Day',
+        [{bg:G('#1e3a8a','#b91c1c'),hat:'📜',ic:'📖'},{bg:G('#14532d','#1e3a8a'),hat:'✒️',ic:'🇵🇭'}],
+        ['Ang hindi marunong lumingon sa pinanggalingan… — Rizal','Honouring Dr. José Rizal.','The pen, the novel, the nation.']]
+    ];
+    var PHday=[], PHweek=[];
+    PH.forEach(function(h){
+      var dd=h[1], nm=h[2], ex={msg:function(d){ var n=days(d,dd); return this.ic+' '+(n?nm+' in '+pl(n,'day')+'. ':'Happy '+nm+'! ')+this.line; }};
+      PHday.push(mk(h[0],y,dd,dd,h[3],h[4],ex));
+      PHweek.push(mk(h[0],y,add(dd,-6),add(dd,-1),h[3],h[4],ex));
+    });
+    L=PHday.concat(L,PHweek);
+
     for(var i=0;i<L.length;i++) if(t>=L[i].from&&t<=L[i].to) return L[i];
     return null;
   }
@@ -175,7 +203,13 @@
     holyweek:{g:['🕊️'],lights:[]},
     easter:{g:['🐣','🌷','🥚','🐰','🌸'],lights:['#f9a8d4','#a5f3fc','#fde68a','#c4b5fd']},
     independence:{g:['☀️','⭐','🌟','🎆'],lights:['#3b82f6','#ef4444','#facc15','#ffffff']},
-    bonifacio:{g:['🇵🇭','⭐','☀️','🗡️'],lights:['#3b82f6','#ef4444','#facc15']},
+    bonifacio:{g:['🇵🇭','⭐','☀️'],lights:['#3b82f6','#ef4444','#facc15']},
+    edsa:{g:['💛','✌️','🎗️','🕊️'],lights:['#facc15','#3b82f6','#ffffff']},
+    valor:{g:['🎖️','🇵🇭','🕊️','⭐'],lights:['#3b82f6','#ef4444','#facc15']},
+    labor:{g:['🛠️','👷','🔧','📏'],lights:['#ef4444','#facc15','#3b82f6']},
+    ninoy:{g:['🎗️','💛','🕊️'],lights:['#facc15','#ffffff']},
+    immaculate:{g:['🌹','⭐','🙏','🕊️'],lights:['#3b82f6','#ffffff','#93c5fd']},
+    rizal:{g:['📖','✒️','🇵🇭','⭐'],lights:['#3b82f6','#ef4444','#facc15']},
     heroes:{g:['🎖️','🏅','🫡','⭐'],lights:['#3b82f6','#ef4444','#facc15']},
     halloween:{g:['🎃','🦇','👻','🕸️','🕷️','🍬'],lights:['#f97316','#a855f7','#84cc16']},
     souls:{g:['🕯️','🌼'],lights:[]},
