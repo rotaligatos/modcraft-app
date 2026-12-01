@@ -14238,3 +14238,15 @@ the monthly national feed, so the response clock counted them. Built:
 - Narrowed the same day (holiday-watch v4): only nationwide, Metro Manila/NCR cities and Cebu province/cities are
   kept (prompt + server regex `AREAS`); suggestions are unique per (date, area). First broad run found 24 (mostly
   town festivals in other provinces, deleted); the narrowed run found 5 relevant, all already on the lists → 0 new.
+
+## What was changed on 2026-11-30/12-01 (session — holiday theme: Black Friday end, PH holidays)
+Commits `bde0793`, `1929f4e`, `2f1cb9b` — `holiday-theme.js` only, live in every app.
+- Black Friday lasts a week (`bf`..`bf+6`) but a PH holiday inside that week ENDS it for good (Rommel: "go straight
+  to christmas after bonifacio"): after Bonifacio Day (30 Nov) the Christmas countdown shows. Same rule every year.
+- Fixed-date PH holidays added via the `PH` list in `occasionFor`: EDSA (25 Feb), Araw ng Kagitingan (9 Apr),
+  Labor Day (1 May), Ninoy Aquino Day (21 Aug), Bonifacio Day (30 Nov), Immaculate Conception (8 Dec), Rizal Day
+  (30 Dec). On the day the holiday beats any season (prepended to L); the 6-day countdown shows only when nothing
+  else is on (appended). Each has DECO garland/lights. Eid'l Fitr/Adha left out (dates proclaimed yearly).
+- No weapons in any look — the look's `hat` is the badge on profile-photo frames (Bonifacio 🗡️ removed).
+- Themes refresh by themselves every 10 min; a code change needs one reload (the new-version banner offers it).
+- Test: run the file in a node vm and print `HolidayTheme.occasionFor(date)` per date (scratch script, not committed).
