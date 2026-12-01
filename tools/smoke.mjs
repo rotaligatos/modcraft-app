@@ -7273,6 +7273,19 @@ const PROFILES = {
          _sigPendingFor() saw nothing and the bar offered the button again. Proven live as Raven:
          1 row through RLS, 2 through the new sig_pending_on() RPC. The same pattern sits in the data
          three times from 2026-10-20. Four guards, checked against the real functions. */
+      /* 2026-12-01: a routed cost-factor override could only be approved — its window had no Reject. */
+      check('Override window: Reject shows for a routed request and rejects it through doApprovalAction', () => {
+        const w = window, keepD = w.doApprovalAction, keepI = w._pendingOverrideNotifIdx, keepN = w.NOTIFS;
+        let got = null;
+        try {
+          w.NOTIFS = [{ reqId: 'r1', type: 'override', status: 'pending' }];
+          w._pendingOverrideNotifIdx = 0;
+          w.doApprovalAction = (i, a, src) => { got = { i, a, modal: src && src.modal }; };
+          w.rejectOverrideFromModal();
+          const btn = document.getElementById('ccf-reject-btn');
+          return !!btn && !!got && got.i === 0 && got.a === 'rejected' && got.modal === 'ccf';
+        } finally { w.doApprovalAction = keepD; w._pendingOverrideNotifIdx = keepI; w.NOTIFS = keepN; }
+      }, true);
       if (typeof window._sigRefreshRemotePending === 'function') {
         const w = window;
         check('_sigPendingFor: falls back to the server\'s list when this person cannot read the pending request', () => {
