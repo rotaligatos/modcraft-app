@@ -1423,13 +1423,15 @@ async function loadRefData(){
   try { materials = (await sb.from('material_weights').select('*').order('sort_order')).data || []; } catch {}
   let boardWeights = [];
   try { boardWeights = (await sb.from('board_weights').select('*').order('gauge_mm')).data || []; } catch {}
+  let providers = [], provOk = false;
+  try { const r = await sb.from('rate_providers').select('*').order('name'); if (!r.error){ providers = r.data || []; provOk = true; } } catch {}
   if (isDispatcher()){
     try { [agents, notify] = await Promise.all([fetchAll('Loading agents', () => sb.from('job_agents').select('*').order('name')),
       sb.from('job_notify_settings').select('*').eq('id', true).maybeSingle().then(r => r.data)]); } catch {}
   }
   const byId = a => Object.fromEntries(a.map(x => [x.id, x]));
   state.ref = { pools, groups, zones, dests, rates, brackets, gauges, trucks, calendar, avail, notices, agents, notify, courier, materials, boardWeights, agentById: byId(agents),
-    poolById: byId(pools), groupById: byId(groups), zoneById: byId(zones), destById: byId(dests), truckById: byId(trucks) };
+    providers, provOk, providerById: byId(providers), poolById: byId(pools), groupById: byId(groups), zoneById: byId(zones), destById: byId(dests), truckById: byId(trucks) };
   drawHoldBar();
 }
 function poolsForCompany(company){ return state.ref.pools.filter(p => p.companies.includes(company)); }
@@ -1454,10 +1456,31 @@ function destOptions(company, selected){
   }
   return html;
 }
-/* Trip rate in force on a date for destination × truck class */
-function rateFor(destId, truckClass, date){
-  const d = date || localDate();
-  return state.ref.rates.find(r => r.destination_id === destId && r.truck_class === truckClass && r.effective_from <= d) || null;
+/* ----- Rate cards (Rommel 2026-12-01): each outside trucker has its own rates. A truck belongs to a trucker
+   (trucks.provider_id) and is costed from that trucker's card ONLY — never another trucker's price. A pool can also
+   keep one shared card (provider_id null): MSSI-WCLI's truckers all charge the same. Drop / backload fees are the
+   trucker's own when set, else the pool's. The database does the same (job_set_derived, job_trip_costs). */
+const provKey = p => p || '';
+function truckProv(t){ if (!t) return null; const full = state.ref.truckById?.[t.truck_id || t.id]; return (full || t).provider_id || null; }
+/* Trip rate in force on a date for destination × truck class, on one rate card (trucker id, or null = shared card) */
+function rateFor(destId, truckClass, date, prov){
+  const d = date || localDate(), k = provKey(prov);
+  return state.ref.rates.find(r => r.destination_id === destId && r.truck_class === truckClass && provKey(r.provider_id) === k && r.effective_from <= d) || null;
+}
+const truckRate = (destId, truck, date) => truck && destId ? rateFor(destId, truck.truck_class, date, truckProv(truck)) : null;
+/* Rate cards of a pool: its truckers, plus the shared card when it has rates or the pool has no truckers */
+function poolCards(poolId){
+  const provs = (state.ref.providers || []).filter(p => p.pool_id === poolId);
+  const ids = new Set(state.ref.dests.filter(d => state.ref.zoneById[d.zone_id]?.pool_id === poolId).map(d => d.id));
+  const shared = state.ref.rates.some(r => !r.provider_id && ids.has(r.destination_id));
+  return [...(shared || !provs.length ? [{ id: '', name: provs.length ? 'Shared rate card' : 'Rate card', shared: true }] : []), ...provs.map(p => ({ id: p.id, name: p.name, active: p.active, p }))];
+}
+const cardName = prov => prov ? (state.ref.providerById?.[prov]?.name || 'Trucker') : 'Shared rate card';
+/* Drop and backload fees for a truck or a card: the trucker's own when set, else the pool's */
+function feesFor(poolId, prov){
+  const pool = state.ref.poolById?.[poolId] || {}, p = prov ? state.ref.providerById?.[prov] : null, f = {};
+  for (const k of ['second_drop_fee', 'third_drop_fee', 'succeeding_drop_fee', 'backload_fee']) f[k] = p && p[k] != null ? p[k] : pool[k];
+  return f;
 }
 /* CWLI customer delivery charge (reference only) by order value */
 function bracketCharge(destId, orderValue, fullTruck){
@@ -1670,7 +1693,7 @@ function ruleWarnings({ job, date, destId, truck, tripLoad }){
     if (kgAfter > Number(truck.max_weight_kg)) w.push(`Trip ${tripLoad.trip_no} would carry ${Math.round(kgAfter).toLocaleString('en-PH')} kg — over ${truck.plate_no || truck.label}'s ${Number(truck.max_weight_kg).toLocaleString('en-PH')} kg limit.`);
     if (truck.max_pieces && pcsAfter > truck.max_pieces) w.push(`Trip ${tripLoad.trip_no} would carry ${pcsAfter} boards — over the ${truck.max_pieces}-piece load for this truck.`);
   }
-  if (truck?.uses_trip_rates && destId && !rateFor(destId, truck.truck_class, date)) w.push(`No ${TRUCK_CLASS[truck.truck_class] || truck.truck_class} trip rate for ${info?.dest.name || 'this destination'} — cost will be blank.`);
+  if (truck?.uses_trip_rates && destId && !truckRate(destId, truck, date)) w.push(`No ${TRUCK_CLASS[truck.truck_class] || truck.truck_class} trip rate${truckProv(truck) ? ' from ' + cardName(truckProv(truck)) : ''} for ${info?.dest.name || 'this destination'} — cost will be blank.`);
   return w;
 }
 
@@ -4799,7 +4822,7 @@ async function dayPlanCtx(date){
   (jobsRes.data || []).filter(j => j.truck_id && LIVE_ON_TRUCK.includes(j.status)).forEach(j => { (fixed[`${j.truck_id}|${j.trip_no || 1}`] ??= []).push(j); });
   return { date, load, fixed };
 }
-function rateAmt(destId, cls, date){ const r = destId && (rateFor(destId, cls || 'standard', date) || rateFor(destId, 'standard', date)); return r ? Number(r.rate) : null; }
+function rateAmt(destId, cls, date, prov){ const r = destId && (rateFor(destId, cls || 'standard', date, prov) || rateFor(destId, 'standard', date, prov)); return r ? Number(r.rate) : null; }
 /* ----- One drop = one stop (Rommel 2026-10-05): jobs for the same client at the same address, on the same truck trip,
    are ONE drop — one drop number, one drop fee — even when they are several SOs. Dispatch can separate a job into its own
    drop (jobs.drop_split). Must match the database's job_drop_key() exactly, or the planner and the trip cost disagree. */
@@ -4828,8 +4851,8 @@ function binStops(b, add, withoutId){
 function tripCost(truck, destIds, date, stops){
   const n = stops ?? destIds.length;
   if (!destIds.length || !n) return 0;
-  const rates = destIds.map(d => rateAmt(d, truck.truck_class, date)).filter(x => x != null);
-  const pool = state.ref.poolById[truck.pool_id] || {};
+  const rates = destIds.map(d => rateAmt(d, truck.truck_class, date, truckProv(truck))).filter(x => x != null);
+  const pool = feesFor(truck.pool_id, truckProv(truck));
   let c = rates.length ? Math.max(...rates) : 0;
   for (let i = 2; i <= n; i++) c += Number(i === 2 ? pool.second_drop_fee : i === 3 ? pool.third_drop_fee : pool.succeeding_drop_fee) || 0;
   return c;
@@ -5470,18 +5493,24 @@ function renderDrawer(job, events, costs = [], rep = {}){
       const date = $('cf-date').value, destId = $('cf-dest').value, box = $('cf-trucks');
       const pool = load.filter(t => (t.pool_companies || []).includes(job.company));
       if (!pool.length){ box.innerHTML = `<div class="muted">No active trucks serve ${esc(job.company)}.</div>`; return; }
+      /* Several truckers serve the same size: the cheapest rate for this destination is marked (Rommel: best value first) */
+      const rateOf = t => { const tr = state.ref.truckById[t.truck_id] || t; return tr.uses_trip_rates ? truckRate(destId, tr, date) : null; };
+      const cheapest = {};
+      if (destId && canSeeCosts()) pool.forEach(t => { const tr = state.ref.truckById[t.truck_id] || t, r = rateOf(t); if (!r || availFor(t.truck_id, date)) return;
+        const c = cheapest[tr.truck_class]; if (!c || Number(r.rate) < c.rate) cheapest[tr.truck_class] = { rate: Number(r.rate), id: t.truck_id, n: (c?.n || 0) + 1 }; else c.n++; });
       box.innerHTML = pool.map(t => {
         const truck = state.ref.truckById[t.truck_id] || t;
         const coded = codingWarning(truck, date, destId);
-        const rate = truck.uses_trip_rates && destId ? rateFor(destId, truck.truck_class, date) : null;
-        const pool_ = state.ref.poolById[truck.pool_id] || {};
+        const rate = rateOf(t);
+        const pool_ = feesFor(truck.pool_id, truckProv(truck));
+        const ch = cheapest[truck.truck_class], isCheap = ch && ch.n > 1 && ch.id === t.truck_id;
         const costLine = !canSeeCosts() ? (truck.uses_trip_rates ? '3PL / trip-rate truck' : 'Company-run truck')
           : !truck.uses_trip_rates ? 'Company-run — costed from fuel, maintenance & trip expenses'
           : !destId ? 'Pick a destination to see the trip rate'
-          : rate ? `Trip rate ${peso(rate.rate)} if this is the farthest drop; otherwise adds ${peso(pool_.second_drop_fee)} (2nd) / ${peso(pool_.third_drop_fee)} (3rd+)`
-          : `No ${esc(TRUCK_CLASS[truck.truck_class] || truck.truck_class)} rate for this destination`;
+          : rate ? `Trip rate ${peso(rate.rate)}${truckProv(truck) ? ' (' + esc(cardName(truckProv(truck))) + ')' : ''} if this is the farthest drop; otherwise adds ${peso(pool_.second_drop_fee)} (2nd) / ${peso(pool_.third_drop_fee)} (3rd+)`
+          : `No ${esc(TRUCK_CLASS[truck.truck_class] || truck.truck_class)} rate${truckProv(truck) ? ' from ' + esc(cardName(truckProv(truck))) : ''} for this destination`;
         return `<div class="tk">
-          <div class="tk-h"><b>${esc(t.label)}</b> ${truckBadges(truck, date, t)}</div>
+          <div class="tk-h"><b>${esc(t.label)}</b> ${truckBadges(truck, date, t)}${isCheap ? ' <span class="tag ok" title="Lowest rate among the available trucks of this size">Cheapest</span>' : ''}</div>
           <div class="ft">${esc(truck.operator_name || '')}${truck.operator_name ? ' · ' : ''}${esc(FLEET_LABEL[t.fleet_type] || '')} · ${Number(t.max_weight_kg).toLocaleString('en-PH')} kg${t.max_pieces ? ` / ${t.max_pieces} pcs` : ''} per trip</div>
           <div class="ft">${costLine}</div>
           <div class="trips">${tripLoads(t).map(x0 => { const x = tripOf(t, x0.trip_no, date);
@@ -6952,7 +6981,7 @@ async function openAddressChange(j, after){
     if (changed && nd && j.scheduled_date && !(nd.group.schedule_days || []).includes(isoDow(j.scheduled_date)))
       out.push(`⚠ ${esc(nd.group.name)} is normally delivered ${esc((nd.group.schedule_days || []).map(x => DAY_SHORT[x]).join(', ') || '—')}, not ${esc(DAY_SHORT[isoDow(j.scheduled_date)])}.`);
     if (changed && truck?.uses_trip_rates && canSeeCosts()){
-      const a = rateFor(j.destination_id, truck.truck_class, j.scheduled_date), b = rateFor(d, truck.truck_class, j.scheduled_date);
+      const a = truckRate(j.destination_id, truck, j.scheduled_date), b = truckRate(d, truck, j.scheduled_date);
       out.push(`Trip rate on ${esc(truck.label)}: ${a ? peso(a.rate) : '—'} → ${b ? peso(b.rate) : '<b>no rate for this destination</b>'}.`);
     } else if (changed && j.truck_id) out.push('The trip cost may change.');
     if (changed && j.courier_vehicle_id) out.push('⚠ Grab / Lalamove: the fare was for the old address — check the booking.');
@@ -9019,9 +9048,9 @@ function renderTrucks(){
   document.querySelectorAll('[data-tracker]').forEach(b => b.addEventListener('click', () => openTracker(state.ref.truckById[b.dataset.tracker] || state.trucks.find(t => t.id === b.dataset.tracker))));
   document.querySelectorAll('[data-edit-pool]').forEach(b => b.addEventListener('click', () => openPoolForm(state.pools.find(p => p.id === b.dataset.editPool))));
 }
-function classesForPool(poolId){
+function classesForPool(poolId, prov){
   const destIds = new Set(state.ref.dests.filter(d => state.ref.zoneById[d.zone_id]?.pool_id === poolId).map(d => d.id));
-  const cls = [...new Set(state.ref.rates.filter(r => destIds.has(r.destination_id)).map(r => r.truck_class))];
+  const cls = [...new Set(state.ref.rates.filter(r => destIds.has(r.destination_id) && (prov === undefined || provKey(r.provider_id) === provKey(prov))).map(r => r.truck_class))];
   return cls.length ? cls : ['standard'];
 }
 function openTruckForm(t){
@@ -9043,6 +9072,7 @@ function openTruckForm(t){
       </div>
       <div class="grid2">
         <label class="f">Operator / trucker<input class="i" name="operator_name" value="${esc(v.operator_name || '')}"></label>
+        <label class="f hidden" id="tf-prov-wrap">Rate card <span class="ft">— whose rates cost this truck</span><select class="i" name="provider_id" id="tf-prov"></select></label>
         <label class="f">Model<input class="i" name="model" value="${esc(v.model || '')}" placeholder="e.g. Isuzu Elf Dropside 14ft"></label>
       </div>
       <div class="grid2">
@@ -9092,7 +9122,15 @@ function openTruckForm(t){
   const f = $('tf');
   const codingNote = () => { const p = state.ref.poolById[f.pool_id.value], cd = codingDayOf(f.plate_no.value);
     $('tf-coding').textContent = p?.coding_enabled ? (cd ? `Number coding: ${DAY_SHORT[cd]}days in Metro Manila (7–10 AM & 5–8 PM)` : 'Add the plate to check number coding') : ''; };
-  f.plate_no.addEventListener('input', codingNote); f.pool_id.addEventListener('change', () => { $('tf-class').innerHTML = classOpts(f.pool_id.value); codingNote(); }); codingNote();
+  f.plate_no.addEventListener('input', codingNote); f.pool_id.addEventListener('change', () => { $('tf-class').innerHTML = classOpts(f.pool_id.value); provOpts(); codingNote(); }); codingNote();
+  /* Trucker: only when the pool has trucker rate cards. A truck is costed from its own trucker's card only. */
+  function provOpts(){
+    const ps = (state.ref.providers || []).filter(p => p.pool_id === f.pool_id.value);
+    $('tf-prov-wrap').classList.toggle('hidden', !state.ref.provOk || !ps.length);
+    const shared = poolCards(f.pool_id.value).some(c => c.shared);
+    $('tf-prov').innerHTML = `<option value="">${shared ? 'Shared rate card' : '— choose the trucker —'}</option>` + ps.map(p => `<option value="${esc(p.id)}" ${p.id === v.provider_id ? 'selected' : ''}>${esc(p.name)}${p.active === false ? ' (inactive)' : ''}</option>`).join('');
+  }
+  provOpts();
   f.fleet_type.addEventListener('change', () => { f.uses_trip_rates.checked = ['internal','3pl'].includes(f.fleet_type.value); });
   const evNote = () => { const pt = f.powertrain.value; $('tf-range-wrap').classList.toggle('hidden', pt !== 'electric');
     $('tf-ev').textContent = pt === 'electric' ? 'Electric: exempt from number coding (EVIDA). Drivers get charging-station links, and long round trips are flagged against the range.'
@@ -9114,6 +9152,11 @@ function openTruckForm(t){
       battery_range_km: fd.powertrain === 'electric' && fd.battery_range_km ? Number(fd.battery_range_km) : null,
       wheels: fd.wheels ? Number(fd.wheels) : null, rated_capacity_kg: fd.rated_capacity_kg ? Number(fd.rated_capacity_kg) : null,
       default_driver: fd.default_driver.trim() || null, default_helper: fd.default_helper.trim() || null, contact_no: fd.contact_no.trim() || null };
+    if (state.ref.provOk){
+      row.provider_id = $('tf-prov-wrap').classList.contains('hidden') ? null : (fd.provider_id || null);
+      if (row.uses_trip_rates && !row.provider_id && !$('tf-prov-wrap').classList.contains('hidden') && !poolCards(row.pool_id).some(c => c.shared)){
+        f.querySelector('[type=submit]').disabled = false; return toast('Choose the trucker whose rates cost this truck', 'error'); }
+    }
     const btn = f.querySelector('[type=submit]'); btn.disabled = true;
     try {
       let id = t?.id;
@@ -9230,7 +9273,14 @@ function renderAreas(){
   setFleetHead('Delivery groups and their days, areas, destinations and trip rates. Rate changes keep history by effective date.',
     `${state.ref.dests.some(d => d.lat == null && d.active !== false) ? `<button class="btn" id="btn-pins" title="Look up map pins for destinations that don't have one yet, so the Day planner can group drops by route">📍 Find missing map pins (${state.ref.dests.filter(d => d.lat == null && d.active !== false).length})</button>` : ''}<button class="btn" id="btn-rate-tpl">⬇ Excel template</button><button class="btn" id="btn-rate-up">⬆ Upload rate file</button><button class="btn primary" id="btn-new-dest">+ Add destination</button>`);
   const groups = state.ref.groups.filter(g => g.pool_id === pool.id);
-  const classes = classesForPool(pool.id);
+  /* Rate cards: one per trucker (plus a shared card). Pick one to see/edit, or compare them side by side. */
+  const cards = poolCards(pool.id);
+  state.areasCard ??= {};
+  let card = state.areasCard[pool.id];
+  if (card !== '*' && !cards.some(c => c.id === card)) card = state.areasCard[pool.id] = cards[0]?.id ?? '';
+  const comparing = card === '*';
+  const classes = comparing ? classesForPool(pool.id) : classesForPool(pool.id, card || null);
+  const fees = feesFor(pool.id, comparing ? null : (card || null));
   const hasBrackets = poolHasBrackets(pool.id);
   $('fleet-body').innerHTML = `
     ${pools.length > 1 ? `<div class="row-btns" style="margin:0 0 12px">${pools.map(p => `<button class="btn ${p.id === pool.id ? 'primary' : ''}" data-apool="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>` : ''}
@@ -9245,7 +9295,8 @@ function renderAreas(){
       <div class="row-btns"><button class="btn" id="btn-save-days">Save delivery days</button></div>
     </div>
     <div class="card pad rp-sec">
-      <div class="chart-h"><div><h3>Destinations &amp; trip rates</h3><div class="ft">From ${esc(pool.origin_name || 'plant')}. Trip cost = farthest drop's rate + ${peso(pool.second_drop_fee)} for the 2nd drop, ${peso(pool.third_drop_fee)} for the 3rd, ${peso(pool.succeeding_drop_fee)} each after; backload ${peso(pool.backload_fee)}.</div></div>
+      ${cards.length > 1 ? `<div class="row-btns" style="margin:0 0 10px;align-items:center"><span class="ft">Rate card:</span>${cards.map(c => `<button class="btn ${!comparing && c.id === card ? 'primary' : ''}" data-acard="${esc(c.id)}">${esc(c.name)}${c.active === false ? ' (inactive)' : ''}</button>`).join('')}<button class="btn ${comparing ? 'primary' : ''}" data-acard="*" title="Every trucker's rate side by side; the cheapest is in bold">Compare</button></div>` : ''}
+      <div class="chart-h"><div><h3>Destinations &amp; trip rates${cards.length > 1 && !comparing ? ' — ' + esc(cardName(card || null)) : ''}</h3><div class="ft">From ${esc(pool.origin_name || 'plant')}. ${comparing ? 'Each trucker\'s rate; the cheapest is in bold. A truck is always costed from its own trucker\'s card.' : `Trip cost = farthest drop's rate + ${peso(fees.second_drop_fee)} for the 2nd drop, ${peso(fees.third_drop_fee)} for the 3rd, ${peso(fees.succeeding_drop_fee)} each after; backload ${peso(fees.backload_fee)}.`}</div></div>
         <label class="f">Search<input class="i" id="ar-q" placeholder="Destination, province or area" value="${esc(state.areasQ || '')}"></label></div>
       <div class="tbl-wrap"><table class="rt ut" id="ar-table"><thead><tr><th>Destination</th><th>Group › area</th><th>km</th>${classes.map(c => `<th style="text-align:right">${esc(c === 'standard' ? 'Trip rate' : TRUCK_CLASS[c] || c)}</th>`).join('')}${hasBrackets ? '<th style="text-align:right">Customer charge*</th>' : ''}<th></th></tr></thead><tbody id="ar-body"></tbody></table></div>
       ${hasBrackets ? '<div class="ft" style="margin-top:6px">* Customer delivery charge proposal by order value: ₱50K+ / ₱30K–49,999 / below ₱30K (reference only).</div>' : ''}
@@ -9258,17 +9309,23 @@ function renderAreas(){
     $('ar-body').innerHTML = rows.slice(0, 400).map(({ d, i }) => { const b = state.ref.brackets.find(x => x.destination_id === d.id);
       return `<tr class="${d.active ? '' : 'off'}"><td><b>${esc(d.name)}</b>${d.province ? `<div class="ft">${esc(d.province)}</div>` : ''}${d.notes ? `<div class="flag">⚠ ${esc(d.notes)}</div>` : ''}</td>
         <td>${esc(i.group.name)} › ${esc(i.zone.name)}</td><td>${d.km_from_plant ?? ''}</td>
-        ${classes.map(c => { const r = rateFor(d.id, c); return `<td style="text-align:right">${r ? peso(r.rate) : '—'}</td>`; }).join('')}
+        ${classes.map(c => {
+          if (!comparing){ const r = rateFor(d.id, c, undefined, card || null); return `<td style="text-align:right">${r ? peso(r.rate) : '—'}</td>`; }
+          const rs = cards.map(k => ({ k, r: rateFor(d.id, c, undefined, k.id || null) })).filter(x => x.r);
+          const lo = rs.length ? Math.min(...rs.map(x => Number(x.r.rate))) : null;
+          return `<td style="text-align:right;white-space:nowrap">${rs.map(x => `<div class="ft" style="${Number(x.r.rate) === lo && rs.length > 1 ? 'font-weight:700;color:var(--ink)' : ''}">${esc(x.k.name)} ${peso(x.r.rate)}</div>`).join('') || '—'}</td>`; }).join('')}
         ${hasBrackets ? `<td style="text-align:right">${b ? `${peso(b.from_50k)} / ${peso(b.from_30k)} / ${peso(b.below_30k)}` : '—'}</td>` : ''}
         <td><button class="btn" data-edit-dest="${esc(d.id)}">Edit</button></td></tr>`; }).join('') || `<tr><td colspan="9" class="muted">No destinations match.</td></tr>`;
-    document.querySelectorAll('[data-edit-dest]').forEach(b => b.addEventListener('click', () => openDestForm(pool, b.dataset.editDest)));
+    document.querySelectorAll('[data-edit-dest]').forEach(b => b.addEventListener('click', () => openDestForm(pool, b.dataset.editDest, comparing ? (cards[0]?.id || null) : (card || null))));
   };
   drawRows();
   $('ar-q').addEventListener('input', drawRows);
   document.querySelectorAll('[data-apool]').forEach(b => b.addEventListener('click', () => { state.areasPool = b.dataset.apool; renderAreas(); }));
-  $('btn-new-dest').addEventListener('click', () => openDestForm(pool, null));
-  $('btn-rate-tpl').addEventListener('click', () => downloadRateTemplate(pool));
-  $('btn-rate-up').addEventListener('click', () => openRateImport(pool));
+  document.querySelectorAll('[data-acard]').forEach(b => b.addEventListener('click', () => { state.areasCard[pool.id] = b.dataset.acard; renderAreas(); }));
+  const cardNow = comparing ? (cards[0]?.id || null) : (card || null);
+  $('btn-new-dest').addEventListener('click', () => openDestForm(pool, null, cardNow));
+  $('btn-rate-tpl').addEventListener('click', () => downloadRateTemplate(pool, cardNow));
+  $('btn-rate-up').addEventListener('click', () => openRateImport(pool, null, cardNow));
   $('btn-pins')?.addEventListener('click', e => findMissingPins(e.currentTarget));
   $('btn-save-days').addEventListener('click', async e => {
     e.currentTarget.disabled = true;
@@ -9282,13 +9339,15 @@ function renderAreas(){
     } catch { e.currentTarget.disabled = false; }
   });
 }
-function openDestForm(pool, destId){
+function openDestForm(pool, destId, prov){
+  prov = prov || null;
   const d = destId ? state.ref.destById[destId] : { name: '', province: '', active: true };
-  const classes = classesForPool(pool.id);
+  const multi = poolCards(pool.id).length > 1;
+  const classes = (() => { const c = classesForPool(pool.id, prov); return c.length ? c : classesForPool(pool.id); })();
   const zones = state.ref.zones.filter(z => z.pool_id === pool.id);
   const b = destId && state.ref.brackets.find(x => x.destination_id === destId);
   const hasBrackets = !!b || state.ref.brackets.some(x => state.ref.zoneById[state.ref.destById[x.destination_id]?.zone_id]?.pool_id === pool.id);
-  const hist = c => state.ref.rates.filter(r => r.destination_id === destId && r.truck_class === c);
+  const hist = c => state.ref.rates.filter(r => r.destination_id === destId && r.truck_class === c && provKey(r.provider_id) === provKey(prov));
   openOverlay(`<div class="scrim" data-close></div>
   <div class="modal" role="dialog" aria-modal="true">
     <h2>${destId ? 'Edit destination' : 'Add destination'}</h2>
@@ -9301,8 +9360,8 @@ function openDestForm(pool, destId){
       <label class="f">Group › area *<select class="i" name="zone_id" required>${state.ref.groups.filter(g => g.pool_id === pool.id).map(g =>
         `<optgroup label="${esc(g.name)}">${zones.filter(z => z.group_id === g.id).map(z => `<option value="${esc(z.id)}" ${z.id === d.zone_id ? 'selected' : ''}>${esc(z.name)}</option>`).join('')}<option value="new:${esc(g.id)}">+ New area in ${esc(g.name)}…</option></optgroup>`).join('')}</select></label>
       <label class="f hidden" id="df-newarea-wrap">New area name<input class="i" id="df-newarea"></label>
-      <div class="f">Trip rates (₱ per trip)</div>
-      ${classes.map(c => { const cur = rateFor(destId, c), h = hist(c);
+      <div class="f">Trip rates (₱ per trip)${multi ? ` — ${esc(cardName(prov))}'s rate card <span class="ft">(pick another card on the Areas page to edit its rates)</span>` : ''}</div>
+      ${classes.map(c => { const cur = rateFor(destId, c, undefined, prov), h = hist(c);
         return `<div class="grid2"><label class="f">${esc(c === 'standard' ? 'Trip rate' : TRUCK_CLASS[c] || c)}<input class="i" type="number" min="0" step="1" data-rate="${esc(c)}" value="${cur ? esc(cur.rate) : ''}"></label>
           <div class="ft" style="align-self:end">${h.length ? h.map(r => `${peso(r.rate)} from ${esc(r.effective_from)}`).join('<br>') : 'No rate yet'}</div></div>`; }).join('')}
       <label class="f">New or changed rates take effect from<input class="i" type="date" id="df-eff" value="${localDate()}"></label>
@@ -9337,10 +9396,17 @@ function openDestForm(pool, destId){
       const eff = $('df-eff').value || localDate();
       for (const inp of f.querySelectorAll('[data-rate]')){
         if (inp.value === '') continue;
-        const cur = rateFor(id, inp.dataset.rate, eff);
+        const cur = rateFor(id, inp.dataset.rate, eff, prov);
         if (cur && Number(cur.rate) === Number(inp.value)) continue;           // unchanged
-        await withRetry('Saving rate', () => sb.from('trip_rates').upsert({ destination_id: id, truck_class: inp.dataset.rate, rate: Number(inp.value), effective_from: eff, source: 'Edited in HATID' },
-          { onConflict: 'destination_id,truck_class,effective_from' }));
+        const rr = { destination_id: id, truck_class: inp.dataset.rate, rate: Number(inp.value), effective_from: eff, source: 'Edited in HATID' };
+        if (state.ref.provOk){
+          /* upsert can't use a NULLS NOT DISTINCT key reliably for the shared card: update an existing same-day row, else insert */
+          rr.provider_id = prov;
+          let q = sb.from('trip_rates').select('id').eq('destination_id', id).eq('truck_class', rr.truck_class).eq('effective_from', eff);
+          q = prov ? q.eq('provider_id', prov) : q.is('provider_id', null);
+          const { data: ex } = await withRetry('Saving rate', () => q.maybeSingle());
+          await withRetry('Saving rate', () => ex ? sb.from('trip_rates').update({ rate: rr.rate, source: rr.source }).eq('id', ex.id) : sb.from('trip_rates').insert(rr));
+        } else await withRetry('Saving rate', () => sb.from('trip_rates').upsert(rr, { onConflict: 'destination_id,truck_class,effective_from' }));
       }
       const brInputs = [...f.querySelectorAll('[data-br]')];
       if (brInputs.some(i => i.value !== '')){
@@ -13717,26 +13783,29 @@ function classFromHeader(h){
     .replace(/\b(per|trip|php|amount|pesos?|rate)\b/g, ' ').trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
   if (!n || n === 'standard') return 'standard';
   if (/^(10_?wheeler|ten_?wheeler|10w)$/.test(n)) return 'ten_wheeler';
+  if (/^bon+g+o$/.test(n)) return 'bongo';                                   // "Bonggo" on FM Global's letter
   return n;
 }
 /* a rate column headed with just the truck class (BONGO, ELF, FORWARD, 10 WHEELER) — the truckers' own rate letters do this */
-function isClassHeader(h){ return /^(standard|bongo|elf|forward|(10|ten)[\s-]?wheeler)$/.test(normTxt(String(h ?? '').replace(/\(.*?\)/g, ' '))); }
+function isClassHeader(h){ return /^(standard|bon+g+o|elf|forward|(10|ten)[\s-]?wheeler)$/.test(normTxt(String(h ?? '').replace(/\(.*?\)/g, ' '))); }
 function poolHasBrackets(poolId){ return state.ref.brackets.some(b => state.ref.zoneById[state.ref.destById[b.destination_id]?.zone_id]?.pool_id === poolId); }
 function poolDests(poolId){ return state.ref.dests.filter(d => state.ref.zoneById[d.zone_id]?.pool_id === poolId); }
-function rateSheetAoa(pool){
-  const classes = classesForPool(pool.id), hasBr = poolHasBrackets(pool.id);
+function rateSheetAoa(pool, prov){
+  prov = prov || null;
+  const classes = (() => { const c = classesForPool(pool.id, prov); return c.length ? c : classesForPool(pool.id); })(), hasBr = poolHasBrackets(pool.id);
   const head = ['Delivery group', 'Area', 'Destination', 'Province', 'km', ...classes.map(classHeader), ...(hasBr ? BRACKET_COLS.map(c => c[1]) : []), 'Note'];
   const rows = poolDests(pool.id).filter(d => d.active).map(d => { const i = destInfo(d.id), b = state.ref.brackets.find(x => x.destination_id === d.id);
-    return [i.group.name, i.zone.name, d.name, d.province || '', d.km_from_plant ?? '', ...classes.map(c => rateFor(d.id, c)?.rate ?? ''),
+    return [i.group.name, i.zone.name, d.name, d.province || '', d.km_from_plant ?? '', ...classes.map(c => rateFor(d.id, c, undefined, prov)?.rate ?? ''),
       ...(hasBr ? BRACKET_COLS.map(([k]) => b?.[k] ?? '') : []), d.notes || '']; });
   return [head, ...rows];
 }
-async function downloadRateTemplate(pool){
+async function downloadRateTemplate(pool, prov){
+  prov = prov || null;
   let X; try { X = await loadXlsx(); } catch (e){ return toast(e.message, 'error'); }
-  const wb = X.utils.book_new(), aoa = rateSheetAoa(pool), ws = X.utils.aoa_to_sheet(aoa);
+  const wb = X.utils.book_new(), aoa = rateSheetAoa(pool, prov), ws = X.utils.aoa_to_sheet(aoa), fees = feesFor(pool.id, prov);
   ws['!cols'] = aoa[0].map((h, i) => ({ wch: i === 2 ? 34 : i < 2 ? 20 : Math.max(12, String(h).length + 2) }));
   X.utils.book_append_sheet(wb, ws, 'Rates');
-  X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Fee', 'Amount (₱)'], ...FEE_ROWS.map(([k, l]) => [l, Number(pool[k] || 0)])]), 'Fees');
+  X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([['Fee', 'Amount (₱)'], ...FEE_ROWS.map(([k, l]) => [l, Number(fees[k] || 0)])]), 'Fees');
   X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet([
     ['How to update rates'], [''],
     ['You can upload either this file or the trucker\'s own rate letter as it arrives (province headings, a "Rate per Trip" column and the drop fees at the bottom are all understood).'], [''],
@@ -13749,7 +13818,8 @@ async function downloadRateTemplate(pool){
     ['7. In HATID: Settings › Trucking rates (or Fleet › Areas & rates) › Upload rate file. Pick the company, check the preview, then apply.'],
     ['   Older rates are kept, so past jobs keep the rate that applied on their date.'],
     ['8. No file? Copy the rows from Excel or Google Sheets (header row included) and paste them into the same window.']]), 'Instructions');
-  X.writeFile(wb, `HATID-rates_${pool.name.replace(/[^\w-]+/g, '-')}_${localDate()}.xlsx`);
+  const multi = poolCards(pool.id).length > 1;
+  X.writeFile(wb, `HATID-rates_${(pool.name + (multi ? ' ' + cardName(prov) : '')).replace(/[^\w-]+/g, '-')}_${localDate()}.xlsx`);
 }
 function parseNum(v){ if (v == null || String(v).trim() === '') return null; const n = Number(String(v).replace(/[₱,\s]|php/gi, '')); return isNaN(n) ? NaN : n; }
 const isNumCell = v => { const n = parseNum(v); return n != null && !Number.isNaN(n); };
@@ -13774,26 +13844,32 @@ function effectiveFromText(t){
    and a terms block at the bottom with the drop/backload fees. */
 function parseRateTable(aoa){
   const out = { rows: [], errors: [], classes: [], fees: null, effective: null, terms: [], headings: 0 };
-  const hi = aoa.findIndex(r => (r || []).some(c => normTxt(c) === 'destination'));
+  const isDestHead = c => ['destination', 'location', 'destinations', 'locations'].includes(normTxt(c));
+  const hi = aoa.findIndex(r => (r || []).some(isDestHead));
   for (const r of aoa.slice(0, hi < 0 ? 15 : hi)) for (const c of r || []) out.effective ??= effectiveFromText(c);
   if (hi < 0){ out.errors.push('No header row with a “Destination” column. Keep the template’s header row.'); return out; }
   const head = aoa[hi].map(h => String(h ?? '').trim()), col = {};
   head.forEach((h, i) => {
     const n = normTxt(h);
-    if (/^(delivery )?group$/.test(n)) col.group = i; else if (n === 'area') col.area = i; else if (n === 'destination') col.destination = i;
+    if (/^(delivery )?group$/.test(n)) col.group = i; else if (n === 'area') col.area = i; else if (isDestHead(h)) col.destination = i;
+    else if (/^(truck )?(type|class|size)$/.test(n)) col.ttype = i;             // one row per destination × truck type (FM Global's letter)
     else if (n === 'province') col.province = i; else if (/^km/.test(n)) col.km = i; else if (/^notes?$/.test(n)) col.note = i;
     else if (/^rate\b/.test(n) || isClassHeader(h)){ (col.rates ??= []).push([i, classFromHeader(h)]); }
     else if (/^charge\b/.test(n)){ const k = /full/.test(n) ? 'full_truckload' : /below|under/.test(n) ? 'below_30k' : /50/.test(n) ? 'from_50k' : /30/.test(n) ? 'from_30k' : null; if (k) (col.br ??= []).push([i, k]); }
   });
+  if (col.ttype == null && !col.rates?.length){       // a single "TRUCKING RATE" / "AMOUNT" column
+    head.forEach((h, i) => { if (col.ttype == null && /rate|amount|price/.test(normTxt(h)) && i !== col.destination) (col.rates ??= []).push([i, 'standard']); }); }
+  if (col.ttype != null && !col.rates?.length) head.forEach((h, i) => { if (!col.rates?.length && /rate|amount|price/.test(normTxt(h))) col.rates = [[i, 'standard']]; });
   if (!col.rates?.length) out.errors.push('No rate columns found — rate columns must start with “Rate:” (e.g. Rate: Standard) or be named after the truck class.');
-  out.classes = [...new Set((col.rates || []).map(r => r[1]))];
+  out.classes = col.ttype != null ? [] : [...new Set((col.rates || []).map(r => r[1]))];
+  const longRows = {};
   const cell = (r, i) => i == null ? '' : String(r[i] ?? '').trim();
   const fees = {};
   let heading = '';
   aoa.slice(hi + 1).forEach((r, k) => {
     if (!r || r.every(c => String(c ?? '').trim() === '')) return;
     const line = hi + k + 2, dest = cell(r, col.destination);
-    if (normTxt(dest) === 'destination') return;                              // header repeated under a heading
+    if (isDestHead(dest)) return;                                             // header repeated under a heading
     if (!dest){
       const texts = r.map(c => String(c ?? '').trim()).filter(Boolean);
       const label = texts.find(t => !isNumCell(t)) || '', num = [...r].reverse().find(isNumCell), fk = feeKey(label);
@@ -13803,6 +13879,16 @@ function parseRateTable(aoa){
         return;
       }
       out.terms.push(`${label.replace(/[:\s]+$/, '')}: ${peso(parseNum(num))}`);   // e.g. Board Transfer — not something HATID stores
+      return;
+    }
+    if (col.ttype != null){                                                    // long format: merge the truck types of one destination
+      const tt = cell(r, col.ttype), c = classFromHeader(tt), v = parseNum(r[col.rates?.[0]?.[0]]);
+      if (!tt){ out.errors.push(`Row ${line} (${dest}): no truck type — skipped.`); return; }
+      const key = normTxt(dest) + '|' + normTxt(heading), was = longRows[key];
+      const row = was || { line, group: cell(r, col.group), area: cell(r, col.area), destination: dest, province: cell(r, col.province), heading, km: '', note: cell(r, col.note), rates: {} };
+      if (Number.isNaN(v)) out.errors.push(`Row ${line} (${dest}): ${tt} rate “${r[col.rates[0][0]]}” isn't a number — skipped.`);
+      else if (v != null){ row.rates[c] = String(v); if (!out.classes.includes(c)) out.classes.push(c); }
+      if (!was){ longRows[key] = row; out.rows.push(row); }
       return;
     }
     const row = { line, group: cell(r, col.group), area: cell(r, col.area), destination: dest, province: cell(r, col.province), heading, km: '', note: cell(r, col.note), rates: {}, brackets: {} };
@@ -13881,7 +13967,7 @@ function resolveRateRows(pool, parsed){
     return { row: r, d: m.d, how: m.how, send };
   });
 }
-function ratePreview(pool, parsed, eff, resolved){
+function ratePreview(pool, parsed, eff, resolved, prov){
   const res = { newDest: 0, updDest: 0, changed: [], same: 0, newClasses: [], newAreas: new Set(), newGroups: new Set(), respelt: [], newDests: [] };
   const known = new Set([...classesForPool(pool.id), ...state.ref.trucks.map(t => t.truck_class)]);
   res.newClasses = parsed.classes.filter(c => !known.has(c));
@@ -13894,7 +13980,7 @@ function ratePreview(pool, parsed, eff, resolved){
     if (!groups.some(z => normTxt(z.name) === normTxt(g))) res.newGroups.add(g);
     if (!zones.some(z => normTxt(z.name) === normTxt(a))) res.newAreas.add(a);
     for (const [c, v] of Object.entries(s.rates)){
-      const cur = d ? rateFor(d.id, c, eff) : null, nv = Number(v);
+      const cur = d ? rateFor(d.id, c, eff, prov || null) : null, nv = Number(v);
       if (cur && Number(cur.rate) === nv){ res.same++; continue; }
       const pct = cur ? (nv - Number(cur.rate)) / Number(cur.rate) : null;
       res.changed.push({ dest: s.destination + (s.province ? ', ' + s.province : ''), cls: c, cur: cur ? Number(cur.rate) : null, nv, pct, isNew: !d, flag: pct != null && Math.abs(pct) > 0.2 });
@@ -13904,7 +13990,7 @@ function ratePreview(pool, parsed, eff, resolved){
 }
 /* Pools this person can update (each pool's rate card serves one or more companies) */
 function ratePools(){ return (state.ref.pools || []).filter(p => coversAny(p.companies)); }
-function openRateImport(pool, onDone){
+function openRateImport(pool, onDone, prov){
   const pools = ratePools();
   if (!pools.length) return toast('No rate pools for your company', 'error');
   if (!pools.some(p => p.id === pool?.id)) pool = pools[0];
@@ -13916,6 +14002,7 @@ function openRateImport(pool, onDone){
         <label class="f">Company / rate pool *<select class="i" id="ri-pool">${pools.map(p => `<option value="${esc(p.id)}" ${p.id === pool.id ? 'selected' : ''}>${esc(p.name)} — ${esc((p.companies || []).join(', '))}</option>`).join('')}</select></label>
         <label class="f">New rates take effect from *<input class="i" type="date" id="ri-eff" value="${localDate()}"></label>
       </div>
+      <label class="f hidden" id="ri-card-wrap">Whose rates are these? *<select class="i" id="ri-card"></select><span class="ft">Each trucker keeps its own rate card. A truck is costed only from its own trucker's card.</span></label>
       <div class="grid2">
         <label class="f">Excel or CSV file<input class="i" type="file" id="ri-file" accept=".xlsx,.xls,.csv"></label>
         <div class="ft" id="ri-effnote" style="align-self:end"></div>
@@ -13929,8 +14016,21 @@ function openRateImport(pool, onDone){
   bindClose();
   let parsed = null, fees = null, resolved = null, effByUser = false;
   const curPool = () => state.ref.poolById[$('ri-pool').value];
+  const curCard = () => $('ri-card-wrap').classList.contains('hidden') ? null : ($('ri-card').value || null);
   const reset = () => { parsed = null; resolved = null; $('ri-apply').classList.add('hidden'); };
-  $('ri-tpl').addEventListener('click', () => downloadRateTemplate(curPool()));
+  const fillCards = () => {
+    const cards = state.ref.provOk ? poolCards(curPool().id) : [];
+    $('ri-card-wrap').classList.toggle('hidden', cards.length < 2 && !(cards.length === 1 && !cards[0].shared));
+    $('ri-card').innerHTML = cards.map(c => `<option value="${esc(c.id)}" ${provKey(prov) === c.id ? 'selected' : ''}>${esc(c.name)}${c.active === false ? ' (inactive)' : ''}</option>`).join('');
+    deactNote();
+  };
+  /* "switch off missing destinations" is about the pool's whole destination list — only from the shared card */
+  const deactNote = () => { const t = !!curCard(); $('ri-deact').disabled = t; if (t) $('ri-deact').checked = false;
+    $('ri-deact').parentElement.title = t ? "Not available for one trucker's card — a destination missing from this trucker's list may still be served by another trucker" : ''; };
+  fillCards();
+  $('ri-pool').addEventListener('change', () => { prov = null; fillCards(); });
+  $('ri-card').addEventListener('change', () => { reset(); $('ri-prev').innerHTML = ''; deactNote(); });
+  $('ri-tpl').addEventListener('click', () => downloadRateTemplate(curPool(), curCard()));
   ['ri-file','ri-paste'].forEach(id => $(id).addEventListener('input', reset));
   ['ri-file','ri-pool'].forEach(id => $(id).addEventListener('change', () => { reset(); $('ri-prev').innerHTML = ''; }));
   $('ri-eff').addEventListener('input', () => { effByUser = true; reset(); $('ri-effnote').textContent = ''; });
@@ -13952,10 +14052,12 @@ function openRateImport(pool, onDone){
     const eff = $('ri-eff').value;
     if (!eff){ $('ri-prev').innerHTML = ''; return toast('Pick the date the rates take effect', 'error'); }
     resolved = resolveRateRows(pool, parsed);
-    const p = ratePreview(pool, parsed, eff, resolved);
-    const feeChanges = fees ? FEE_ROWS.filter(([k]) => fees[k] != null && Number(fees[k]) !== Number(pool[k])).map(([k, l]) => `${l}: ${peso(pool[k])} → ${peso(Number(fees[k]))}`) : [];
+    const card = curCard(), cf = feesFor(pool.id, card);
+    const p = ratePreview(pool, parsed, eff, resolved, card);
+    const feeChanges = fees ? FEE_ROWS.filter(([k]) => fees[k] != null && Number(fees[k]) !== Number(cf[k])).map(([k, l]) => `${l}: ${peso(cf[k])} → ${peso(Number(fees[k]))}`) : [];
     const flagged = p.changed.filter(x => x.flag).length;
     $('ri-prev').innerHTML = `
+      ${!$('ri-card-wrap').classList.contains('hidden') ? `<div class="note" style="margin-top:4px">Rate card: <b>${esc(cardName(card))}</b>${card ? ' — fees in the file are saved as this trucker\'s own drop/backload fees' : ''}</div>` : ''}
       <div class="kpis" style="margin-top:4px">
         ${kpi('Destinations in file', parsed.rows.length, `${p.updDest} matched · ${p.newDest} new`)}
         ${kpi('Rates changing', p.changed.filter(x => !x.isNew).length, `${p.same} unchanged`)}
@@ -13982,36 +14084,78 @@ function openRateImport(pool, onDone){
     if (deact && !confirm('Destinations not in this file will be switched off (hidden when creating jobs). Continue?')) return;
     const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spin"></span> Applying…';
     try {
-      const { data } = await withRetry('Applying rates', () => sb.rpc('job_import_rates', { p_pool: pool.id, p_effective: $('ri-eff').value,
-        p_rows: resolved.map(x => x.send), p_fees: isFleetAdmin() ? fees : null, p_deactivate_missing: deact,
-        p_source: `${($('ri-file').files[0]?.name || 'Pasted rows').slice(0, 80)} — uploaded ${localDate()} by ${state.me.name || state.me.email}` }));
+      const card = curCard();
+      const args = { p_pool: pool.id, p_effective: $('ri-eff').value,
+        p_rows: resolved.map(x => x.send), p_fees: isFleetAdmin() ? fees : null, p_deactivate_missing: deact && !card,
+        p_source: `${($('ri-file').files[0]?.name || 'Pasted rows').slice(0, 80)} — uploaded ${localDate()} by ${state.me.name || state.me.email}` };
+      if (state.ref.provOk) args.p_provider = card;
+      const { data } = await withRetry('Applying rates', () => sb.rpc('job_import_rates', args));
       closeOverlay();
-      toast(`${pool.name}: ${data.rates_changed} rates changed, ${data.rates_unchanged} unchanged, ${data.destinations_created} new destinations${data.fees_updated ? ', fees updated' : ''}${data.deactivated ? `, ${data.deactivated} switched off` : ''}`, 'ok');
+      toast(`${pool.name}${card ? ' · ' + cardName(card) : ''}: ${data.rates_changed} rates changed, ${data.rates_unchanged} unchanged, ${data.destinations_created} new destinations${data.fees_updated ? ', fees updated' : ''}${data.deactivated ? `, ${data.deactivated} switched off` : ''}`, 'ok');
       if (onDone){ try { await loadRefData(); } catch {} onDone(); } else loadFleet();
     } catch { b.disabled = false; b.textContent = 'Apply changes'; }
   });
 }
-/* Settings › Trucking rates — one card per rate pool: what's in force now, and the upload */
+/* Settings › Trucking rates — one block per rate pool, one row per rate card (each trucker, plus a shared card) */
 function renderRateSettings(){
-  setSetHead('Trucking rate cards per company. Upload the trucker’s rate file and HATID updates the trip rates from the effectivity date; older rates stay for past deliveries.');
+  setSetHead('Trucking rate cards per company. Each outside trucker has its own rate card; the planner costs a truck from its own trucker’s rates and prefers the cheapest. Upload the trucker’s rate file and HATID updates the trip rates from the effectivity date; older rates stay for past deliveries.');
   const pools = ratePools();
   if (!pools.length){ $('set-body').innerHTML = '<div class="card empty">No rate pools for your company.</div>'; return; }
+  const adm = isFleetAdmin() && state.ref.provOk;
   $('set-body').innerHTML = pools.map(p => {
     const ds = poolDests(p.id).filter(d => d.active), ids = new Set(ds.map(d => d.id));
-    const rs = state.ref.rates.filter(r => ids.has(r.destination_id));
-    const latest = rs.reduce((a, r) => !a || r.effective_from > a.effective_from ? r : a, null);
-    const priced = ds.filter(d => classesForPool(p.id).some(c => rateFor(d.id, c))).length;
+    const cards = poolCards(p.id);
+    const row = c => {
+      const prov = c.id || null, rs = state.ref.rates.filter(r => ids.has(r.destination_id) && provKey(r.provider_id) === provKey(prov));
+      const latest = rs.reduce((a, r) => !a || r.effective_from > a.effective_from ? r : a, null);
+      const cls = classesForPool(p.id, prov), priced = ds.filter(d => cls.some(k => rateFor(d.id, k, undefined, prov))).length;
+      const f = feesFor(p.id, prov), nTrucks = state.ref.trucks.filter(t => t.pool_id === p.id && provKey(t.provider_id) === provKey(prov) && t.status !== 'retired').length;
+      return `<tr class="${c.active === false ? 'off' : ''}"><td><b>${esc(c.name)}</b>${c.active === false ? ' <span class="tag">inactive</span>' : ''}${c.p?.notes ? `<div class="ft">${esc(c.p.notes)}</div>` : ''}<div class="ft">${nTrucks} truck${nTrucks === 1 ? '' : 's'}</div></td>
+        <td>${priced} / ${ds.length}<div class="ft">${esc(cls.map(k => k === 'standard' ? 'Standard' : TRUCK_CLASS[k] || k).join(', '))}</div></td>
+        <td>${latest ? esc(fmtDate(latest.effective_from)) : '—'}${latest?.source ? `<div class="ft">${esc(String(latest.source).replace(/\s+by\s*$/, '').slice(0, 70))}</div>` : ''}</td>
+        <td style="white-space:nowrap">${[f.second_drop_fee, f.third_drop_fee, f.succeeding_drop_fee].map(v => peso(v)).join(' / ')}<div class="ft">backload ${peso(f.backload_fee)}</div></td>
+        <td style="white-space:nowrap"><button class="btn" data-rs-tpl="${esc(p.id)}" data-rs-card="${esc(c.id)}">⬇ Current</button> <button class="btn primary" data-rs-up="${esc(p.id)}" data-rs-card="${esc(c.id)}">⬆ Upload</button>${adm && c.id ? ` <button class="btn" data-rs-edit="${esc(c.id)}">Edit</button>` : ''}</td></tr>`;
+    };
     return `<div class="card pad rp-sec"><div class="chart-h"><div><h3>${esc(p.name)}</h3><div class="ft">Companies: ${esc((p.companies || []).join(', '))} · from ${esc(p.origin_name || 'plant')}</div></div>
-      <div class="row-btns" style="margin:0"><button class="btn" data-rs-tpl="${esc(p.id)}">⬇ Current rates</button><button class="btn primary" data-rs-up="${esc(p.id)}">⬆ Upload rate file</button></div></div>
-      <div class="kpis rs-kpis">
-        ${kpi('Destinations priced', `${priced} / ${ds.length}`, esc(classesForPool(p.id).map(c => c === 'standard' ? 'Standard' : TRUCK_CLASS[c] || c).join(', ')))}
-        ${kpi('Latest rates from', latest ? fmtDate(latest.effective_from) : '—', latest?.source ? esc(String(latest.source).replace(/\s+by\s*$/, '')) : '')}
-        ${kpi('2nd / 3rd / after', [p.second_drop_fee, p.third_drop_fee, p.succeeding_drop_fee].map(v => `<span style="white-space:nowrap">${peso(v)}</span>`).join(' / '), 'drop fees')}
-        ${kpi('Backload', peso(p.backload_fee), 'per trip')}
-      </div></div>`;
-  }).join('') + `<div class="ft" style="margin:4px 2px">To see or edit single destinations, go to Fleet › Areas &amp; rates.</div>`;
-  document.querySelectorAll('[data-rs-up]').forEach(b => b.addEventListener('click', () => openRateImport(state.ref.poolById[b.dataset.rsUp], renderRateSettings)));
-  document.querySelectorAll('[data-rs-tpl]').forEach(b => b.addEventListener('click', () => downloadRateTemplate(state.ref.poolById[b.dataset.rsTpl])));
+      ${adm ? `<div class="row-btns" style="margin:0"><button class="btn" data-rs-add="${esc(p.id)}">+ Add trucker</button></div>` : ''}</div>
+      <div class="tbl-wrap"><table class="rt ut"><thead><tr><th>Rate card</th><th>Destinations priced</th><th>Latest rates from</th><th>2nd / 3rd / after</th><th></th></tr></thead><tbody>${cards.map(row).join('')}</tbody></table></div>
+      ${cards.length > 1 ? '<div class="ft" style="margin-top:6px">Fleet › Areas &amp; rates › Compare shows every trucker’s rate per destination side by side.</div>' : ''}</div>`;
+  }).join('') + `<div class="ft" style="margin:4px 2px">To see or edit single destinations, go to Fleet › Areas &amp; rates. A truck’s trucker is set in Fleet › Trucks › Edit (Rate card).</div>`;
+  document.querySelectorAll('[data-rs-up]').forEach(b => b.addEventListener('click', () => openRateImport(state.ref.poolById[b.dataset.rsUp], renderRateSettings, b.dataset.rsCard || null)));
+  document.querySelectorAll('[data-rs-tpl]').forEach(b => b.addEventListener('click', () => downloadRateTemplate(state.ref.poolById[b.dataset.rsTpl], b.dataset.rsCard || null)));
+  document.querySelectorAll('[data-rs-add]').forEach(b => b.addEventListener('click', () => openProviderForm(state.ref.poolById[b.dataset.rsAdd], null)));
+  document.querySelectorAll('[data-rs-edit]').forEach(b => b.addEventListener('click', () => { const pv = state.ref.providerById[b.dataset.rsEdit]; openProviderForm(state.ref.poolById[pv.pool_id], pv); }));
+}
+/* Add / edit a trucker (rate provider). Fees left blank use the pool's. */
+function openProviderForm(pool, pv){
+  const v = pv || { name: '', active: true };
+  const feeIn = ([k, l]) => `<label class="f">${esc(l)}<input class="i" type="number" min="0" step="0.01" data-fee="${k}" value="${esc(v[k] ?? '')}" placeholder="Pool: ${esc(String(pool[k] ?? 0))}"></label>`;
+  openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true">
+    <h2>${pv ? 'Edit trucker' : 'Add trucker'} — ${esc(pool.name)}</h2>
+    <form class="form" id="pvf">
+      <label class="f">Trucker name *<input class="i" name="name" required value="${esc(v.name)}" placeholder="e.g. FM Global Trucking"></label>
+      <div class="f">Drop and backload fees <span class="ft">— leave blank to use the pool's</span></div>
+      <div class="grid2">${FEE_ROWS.map(feeIn).join('')}</div>
+      <label class="f">Note<input class="i" name="notes" value="${esc(v.notes || '')}" placeholder="e.g. used when Pinay has no truck"></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" name="active" ${v.active !== false ? 'checked' : ''}> Active</label>
+      <div class="step-note">After adding, upload the trucker's rate file (choose this trucker as the rate card), then set the trucker on each of its trucks in Fleet › Trucks.</div>
+      <div class="row-btns" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn primary">Save</button></div>
+    </form></div>`);
+  bindClose();
+  const f = $('pvf');
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+    const row = { pool_id: pool.id, name: f.name.value.trim(), notes: f.notes.value.trim() || null, active: f.active.checked };
+    f.querySelectorAll('[data-fee]').forEach(i => row[i.dataset.fee] = i.value === '' ? null : Number(i.value));
+    try {
+      if (pv) await withRetry('Saving trucker', () => sb.from('rate_providers').update(row).eq('id', pv.id));
+      else await withRetry('Adding trucker', () => sb.from('rate_providers').insert(row));
+      toast('Trucker saved', 'ok'); closeOverlay();
+      try { await loadRefData(); } catch {}
+      renderRateSettings();
+    } catch { btn.disabled = false; }
+  });
 }
 
 /* ===== Delivery schedule (form FO-LGTS-02) and its approval chain =====
@@ -14779,6 +14923,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-01-rate-cards', date: '1 Dec 2026', items: [
+    { icon: '🚚', title: 'Each trucker has its own rate card', show: 'office',
+      text: 'CWLI now uses Pinay Transport Services and FM Global Trucking. Each trucker keeps its own rates; a truck is costed only from its own trucker’s card, and the Day planner prefers the cheapest truck that is free. The truck picker marks the cheapest. Fleet › Areas & rates › Compare shows every trucker’s rate side by side. Add a trucker and upload its rate file in Settings › Trucking rates; set a truck’s trucker in Fleet › Trucks › Edit.' }] },
   { id: '2026-12-01-cwli', date: '1 Dec 2026', items: [
     { icon: '🏭', title: 'CWLI Plant is a pick-up site', show: 'pickup',
       text: 'CWLI clients collect at the CWLI Plant in Cebu. CWLI tickets go there automatically, queue numbers start with CW, and the waiting-area TV is ?tv=cwli. You only see the sites your companies use.' },

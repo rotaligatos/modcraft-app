@@ -14268,3 +14268,25 @@ WCL, fewer people. Erma and Mira are WCLI/MSSI only. CWLI clients pick up at the
   remembered per box in data-all), `pkSiteCode`. TV `?tv=cwli`. job-staff-sync v13 accepts 'cwli'; Command Center option.
 - Hannah, Rodelio, Julius set to CWLI Plant in BOTH jobboard_users and job_staff (Julius: job_staff after first login sync).
 - Test `tools/sim_hatid_cwli.mjs` (14 checks). Hannah has no signature/passcode yet — she sets them on her first schedule.
+
+## What was changed on 2026-12-01 (session 2 — HATID: one rate card per trucker, FM Global added for CWLI)
+Rommel: FM Global Trucking is an ADDITIONAL CWLI trucker beside Pinay Transport Services; staff pick whoever is free and
+prefer the cheapest. More truckers may come, so it is built for any number. FM Global used since early 2026, start unknown
+→ its rates loaded effective 2026-01-01 (from CWLI_FM_Global_Trucking_Rates.xlsx).
+- **Database** (`supabase_hatid_rate_providers.sql`, SCM project nssviuuagtlvxjvvvagt): `rate_providers` (pool, name,
+  active, notes, own drop/backload fees; RLS via job_can_access_pool); `trucks.provider_id`, `trip_rates.provider_id`
+  (null = pool's shared card — MSSI-WCLI keeps its one card); unique `trip_rates_card_key` (dest, class, effective_from,
+  provider) NULLS NOT DISTINCT; guard trigger (trucker in same pool). `job_set_derived` and `job_trip_costs` read the truck's
+  own card and the trucker's fees (else pool's); `job_import_rates` gained `p_provider` (7 args; old 6-arg dropped).
+  Data: both CWLI truckers, existing CWLI rates + Pinay trucks → Pinay, FM's 63 rates, 8 new Metro Cebu destinations, FM
+  Bongo/Elf trucks (capacities copied from Pinay's — to check). Tested on a local PG16 copy. ⚠ The MCP migration tool asks
+  a confirmation for DROP statements that a remote session cannot answer → run the file in the Supabase SQL editor.
+- **Rule:** a truck is costed ONLY from its own trucker's card — no fallback to another trucker. No rate = rule warning,
+  planner avoids it. `rateFor(dest, class, date, prov)`, `truckProv`, `truckRate`, `poolCards`, `cardName`, `feesFor`.
+- **App (hatid.html):** works before the DB change (`state.ref.provOk` false → old behaviour). Truck picker names the trucker
+  and marks "Cheapest" among free trucks of a size; truck form has Rate card (trucker); Areas & rates: card picker + Compare
+  (cheapest bold); destination form edits the chosen card; upload/template per card, reads FM's long layout (TRUCK TYPE /
+  DESTINATION / TRUCKING RATE) and "Location" headers, "Bonggo" = bongo; "switch off missing destinations" only from the
+  shared card; Settings › Trucking rates = one row per card, + Add trucker / Edit (fees blank = pool's).
+- Test `tools/sim_hatid_rate_cards.mjs` (12/12). `sim_hatid_pk_two_jobs.mjs` "released as Logistics" fails with or
+  without this change (pre-existing).
