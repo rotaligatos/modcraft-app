@@ -14290,3 +14290,8 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   shared card; Settings › Trucking rates = one row per card, + Add trucker / Edit (fees blank = pool's).
 - Test `tools/sim_hatid_rate_cards.mjs` (12/12). `sim_hatid_pk_two_jobs.mjs` "released as Logistics" fails with or
   without this change (pre-existing).
+- **Same session — Dashboard company box** (Rommel: see dashboard/report per company). `#dash-co` in the delivery
+  Dashboard header (hidden for one-company people, remembered per computer `hatid_dash_co`); `dashCo()` filters the jobs,
+  and trucks by pool (`tOk`: a shared MSSI-WCLI truck counts under both) for maintenance, fuel, unavailable, fleet load,
+  schedules, next-day counts and failed updates. The scorecard's own box is hidden and follows it. Reports and the
+  pick-up Dashboard (Today/Report) already had Company (+ Site) boxes. Test `tools/sim_hatid_dash_co.mjs`.

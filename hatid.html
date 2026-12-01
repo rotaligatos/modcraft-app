@@ -1075,7 +1075,7 @@ body.practice::after{content:'';position:fixed;inset:0;border:4px solid #f59e0b;
   <main>
     <div class="fleet-head">
       <div><h2 style="margin:0">Today</h2><div class="muted" style="font-size:14px" id="dash-date"></div></div>
-      <div class="row-btns" style="margin:0"><button class="btn hidden" id="dash-notify">🔔 Pop-up alerts on this computer</button><button class="btn" id="dash-trips">🚚 Trips today</button><button class="btn" id="dash-daily">📋 Daily summary</button><button class="btn" id="dash-refresh">↻ Refresh</button></div>
+      <div class="row-btns" style="margin:0"><select class="i" id="dash-co" aria-label="Company" title="Show one company on the whole Dashboard" style="width:auto"><option value="">All companies</option><option>MSSI</option><option>WCLI</option><option>CWLI</option></select><button class="btn hidden" id="dash-notify">🔔 Pop-up alerts on this computer</button><button class="btn" id="dash-trips">🚚 Trips today</button><button class="btn" id="dash-daily">📋 Daily summary</button><button class="btn" id="dash-refresh">↻ Refresh</button></div>
     </div>
     <div class="dash-top">
       <div class="card hero-card">
@@ -3656,7 +3656,8 @@ function initFilters(){
   $('f-from').value = addDays(today, -7);
   $('f-to').value = addDays(today, 30);
   $('fd-date').value = today;
-  limitCoSelect('f-company', 'f-company-wrap'); limitCoSelect('d-sc-co'); limitCoSelect('rp-company', 'rp-company-wrap');
+  limitCoSelect('f-company', 'f-company-wrap'); limitCoSelect('d-sc-co'); limitCoSelect('dash-co');
+  try { const v = localStorage.getItem('hatid_dash_co'); if (v && [...$('dash-co').options].some(o => o.value === v)) $('dash-co').value = v; } catch {} limitCoSelect('rp-company', 'rp-company-wrap');
 }
 ['f-status','f-company','f-from','f-to'].forEach(id => $(id).addEventListener('change', loadBoard));
 $('f-q').addEventListener('input', renderJobs);
@@ -9880,6 +9881,11 @@ async function loadDash(){
     const m = new Map(); [...(a.data || []), ...(b.data || [])].forEach(r => m.set(r.id, r)); rows = [...m.values()];
   } catch { document.querySelector('#screen-dash main').style.opacity = 1; return; }
   document.querySelector('#screen-dash main').style.opacity = 1;
+  /* One company for the whole page (Rommel 2026-12-01). Trucks count when their pool serves that company — a shared
+     MSSI-WCLI truck shows under both. The scorecard below follows the same choice. */
+  const dco = dashCo();
+  if (dco) rows = rows.filter(r => r.company === dco);
+  const tOk = id => !dco || (state.ref.poolById[state.ref.truckById[id]?.pool_id]?.companies || []).includes(dco);
 
   // Today
   const live = r => !['rejected','proposed'].includes(r.status);
@@ -9926,12 +9932,12 @@ async function loadDash(){
   // Maintenance due and odd fuel entries
   try {
     const [md, fuel] = await Promise.all([maintData(), fetchAll('Loading fuel', () => sb.from('truck_fuel_v').select('*').gte('fuel_date', addDays(today, -60)))]);
-    maintDue(md).forEach(x => items.push({ c: x.over ? 'bad' : 'warn', i:'🔧', t: state.ref.truckById[x.r.truck_id]?.label || 'Truck', s: x.text, go:'fleet', sub:'maint' }));
+    maintDue(md).filter(x => tOk(x.r.truck_id)).forEach(x => items.push({ c: x.over ? 'bad' : 'warn', i:'🔧', t: state.ref.truckById[x.r.truck_id]?.label || 'Truck', s: x.text, go:'fleet', sub:'maint' }));
     const fr = fuel.map(r => ({ ...r, km_since_prev: r.km_since_prev == null ? null : Number(r.km_since_prev), km_per_l: r.km_per_l == null ? null : Number(r.km_per_l), price_per_l: Number(r.price_per_l) }));
     const st = fuelStats(fr);
-    fr.filter(r => r.fuel_date >= addDays(today, -14)).forEach(r => { const fl = fuelFlags(r, st); if (fl.length) items.push({ c:'warn', i:'⛽', t:`${r.truck_label} · ${r.fuel_date}`, s: fl.join('; '), go:'fleet', sub:'fuel' }); });
+    fr.filter(r => r.fuel_date >= addDays(today, -14) && tOk(r.truck_id)).forEach(r => { const fl = fuelFlags(r, st); if (fl.length) items.push({ c:'warn', i:'⛽', t:`${r.truck_label} · ${r.fuel_date}`, s: fl.join('; '), go:'fleet', sub:'fuel' }); });
   } catch {}
-  state.ref.trucks.filter(t => t.status === 'maintenance').forEach(t => items.push({ c:'info', i:'🔧', t:t.label, s:'In maintenance — not counted as capacity', go:'fleet' }));
+  state.ref.trucks.filter(t => t.status === 'maintenance' && tOk(t.id)).forEach(t => items.push({ c:'info', i:'🔧', t:t.label, s:'In maintenance — not counted as capacity', go:'fleet' }));
   // Partial deliveries and backloads not yet rebooked
   const rebooked = new Set(rows.filter(r => r.redelivery_of).map(r => r.redelivery_of));
   rows.filter(r => r.status === 'completed' && ['partial','returned'].includes(r.delivery_outcome) && !rebooked.has(r.id) && r.completed_at && ago(r.completed_at) <= 30)
@@ -9973,7 +9979,7 @@ async function loadDash(){
     }
   } catch {}
   // Unavailable today, with jobs on them
-  (state.ref.avail || []).filter(a => today >= a.date_from && today <= a.date_to).forEach(a => {
+  (state.ref.avail || []).filter(a => today >= a.date_from && today <= a.date_to && tOk(a.truck_id)).forEach(a => {
     const t = state.ref.truckById[a.truck_id]; if (!t) return;
     const n = rows.filter(r => r.truck_id === t.id && r.scheduled_date === today && ['scheduled','dispatched'].includes(r.status)).length;
     items.push({ c: n ? 'bad' : 'warn', i:'⛔', t:`${t.label} · ${AVAIL_REASON[a.reason]}`, s: n ? `${n} job${n > 1 ? 's' : ''} still assigned today — move them to another truck` : `Unavailable${a.date_to > today ? ' until ' + a.date_to : ' today'}${a.note ? ' — ' + a.note : ''}`, go:'fleet' });
@@ -9982,7 +9988,7 @@ async function loadDash(){
   try {
     const { data: sch } = await sb.from('delivery_schedules').select(SCHED_COLS).in('delivery_date', [today, tomorrow]);
     const needMe = new Set((await schedulesNeedingMe(sch || [])).map(x => x.id));
-    for (const p of myPools()) for (const d of [today, tomorrow]){
+    for (const p of myPools().filter(p => !dco || (p.companies || []).includes(dco))) for (const d of [today, tomorrow]){
       if (!rows.some(r => r.truck_pool_id === p.id && r.scheduled_date === d && CAPACITY_STATUSES.includes(r.status))) continue;
       const sc = (sch || []).find(x => x.pool_id === p.id && x.delivery_date === d);
       const mineToSign = sc && needMe.has(sc.id);
@@ -10001,7 +10007,7 @@ async function loadDash(){
     const seen = new Set();
     (dl.data || []).forEach(e => { const r = rows.find(x => x.id === e.job_id); if (!r || seen.has(e.job_id) || ['completed','rejected'].includes(r.status)) return; seen.add(e.job_id);
       items.push({ c:'bad', i:'⏱', t:`${r.quotation_serial} · ${r.client_name || ''}`, s:`Delayed — ${DELAY_REASON[e.delay_reason] || 'on site'}${e.notes ? ': ' + e.notes.slice(0, 90) : ''} (${fmtTime(e.created_at)}${e.actor_name ? ', ' + e.actor_name : ''})`, job:e.job_id }); });
-    const fj = [...new Map((ob.data || []).map(o => [o.job_id || o.id, o])).values()];
+    const fj = [...new Map((ob.data || []).filter(o => !dco || (o.job_id && rows.some(r => r.id === o.job_id))).map(o => [o.job_id || o.id, o])).values()];
     fj.slice(0, 3).forEach(o => items.push({ c:'bad', i:'✉', t:`Update not delivered — ${o.recipient_label || CH_LABEL[o.channel]}`, s:`${OB_KIND[o.kind] || o.kind} via ${CH_LABEL[o.channel]}: ${(o.last_error || 'failed').slice(0, 110)}`, ...(o.job_id ? { job:o.job_id } : { go:'settings', setSub:'messaging' }) }));
     if (fj.length > 3) items.push({ c:'bad', i:'✉', t:`${fj.length - 3} more updates not delivered`, s:'Open the jobs to retry, or check Settings › Messaging', go:'settings', setSub:'messaging' });
   } catch {}
@@ -10020,7 +10026,7 @@ async function loadDash(){
   if ($('d-next')) (async () => {
     const nd = nextWorkDay();
     try {
-      const [p, s] = await Promise.all(['proposed', 'scheduled'].map(st => withRetry('Counting the next day', () => sb.from('jobs').select('id', { count: 'exact', head: true }).eq('status', st).eq('scheduled_date', nd)).then(r => r.count ?? 0)));
+      const [p, s] = await Promise.all(['proposed', 'scheduled'].map(st => withRetry('Counting the next day', () => { let q = sb.from('jobs').select('id', { count: 'exact', head: true }).eq('status', st).eq('scheduled_date', nd); if (dco) q = q.eq('company', dco); return q; }).then(r => r.count ?? 0)));
       $('d-next').innerHTML = `<div><b>${fmtDate(nd)}</b><div class="ft">${p ? `<b style="color:var(--warn)">${p} for scheduling</b>` : 'Nothing waiting'} · ${s} on trucks</div></div>
         ${isDispatcher() ? `<button class="btn ${p ? 'primary' : ''}" id="d-plan">📋 Plan ${p ? 'it' : 'the day'}</button>` : ''}`;
       $('d-plan')?.addEventListener('click', () => openPlanTrucks(nd));
@@ -10029,7 +10035,7 @@ async function loadDash(){
 
   // Fleet load today
   try {
-    const load = await fetchLoad(today);
+    const load = (await fetchLoad(today)).filter(r => tOk(r.truck_id));
     const pools = {}; load.forEach(r => (pools[r.pool_name] ??= []).push(r));
     $('d-cap').innerHTML = load.length ? Object.entries(pools).map(([n, ts]) => `<div class="cap-pool">${esc(n)}</div>${ts.map(t => truckMeter(t, today)).join('')}`).join('') : '<div class="muted">No active trucks.</div>';
   } catch { $('d-cap').innerHTML = '<div class="muted">Could not load capacity.</div>'; }
@@ -10057,6 +10063,9 @@ async function loadDash(){
 
 /* ===== Dashboard: logistics scorecard (same measures as Reports), period vs same period last year ===== */
 ['d-sc-per', 'd-sc-co', 'd-sc-cat'].forEach(id => $(id).addEventListener('change', () => renderDashScorecard()));
+/* Dashboard company: remembered per person on this computer; the scorecard's own company box follows it */
+function dashCo(){ const v = soleCo() ? '' : ($('dash-co')?.value || ''); return v && coversCo(v) ? v : ''; }
+$('dash-co').addEventListener('change', () => { try { localStorage.setItem('hatid_dash_co', $('dash-co').value); } catch {} loadDash(); });
 $('d-sc-open').addEventListener('click', () => {
   $('rp-preset').value = $('d-sc-per').value; applyPreset(); $('rp-cmp').value = 'ly';
   if (!soleCo()) $('rp-company').value = $('d-sc-co').value;
@@ -10064,7 +10073,7 @@ $('d-sc-open').addEventListener('click', () => {
 });
 async function renderDashScorecard(){
   if (!state.me || state.me.role === 'field') return;
-  $('d-sc-co').classList.toggle('hidden', !!soleCo());
+  $('d-sc-co').classList.add('hidden'); $('d-sc-co').value = dashCo();
   $('d-sc-open').classList.toggle('hidden', !canSeeCosts());
   const today = localDate(), per = $('d-sc-per').value, first = today.slice(0, 8) + '01';
   const latest = await latestDataDate() || today;
