@@ -14299,3 +14299,8 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   2026-11-05 (every step by him, test/simulation) set true. Left out of: Pick-up Report + Today dashboard (`.eq('is_test', false)`),
   DB `pk_tc`, `pk_sales_daily`, `job_ks_pickup` (KEYSTONE). Practice-mode mock `eq(k,false)` also matches a missing field.
   Also fixed: `job_staff_pk_home_check` now allows 'pk-dash' (Default screen = Dashboard failed to save).
+- **2026-12-01 — Pick-up Report split by type.** Tabs on the Report: All pick-ups · Scheduled · Same-day · Walk-in
+  (walk-in only when there is one). A visit's type = its tickets' kind (most common if mixed); courier riders count under
+  their ticket's type. Every figure, the detail table, balances and no-shows follow the tab; TC % and pick-up sales show
+  only under All (no per-type cost split). Under All a "Scheduled vs same-day" table compares the types side by side
+  (also an Excel sheet). `state.pkrType`, `vKind`, `mkRows`, `state.pkRep.type/cmpTable`. Test `tools/sim_hatid_pk_types.mjs`.

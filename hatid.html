@@ -8061,18 +8061,31 @@ async function loadPkReport(){
     const ids = [...new Set(visits.flatMap(v => v.pk_visit_orders.map(x => x.order_id)))];
     orders = [];
     for (let i = 0; i < ids.length; i += 200){ const { data } = await withRetry('Loading tickets', () => sb.from('pk_orders').select('id, kind, so_no, company, ticket_no').in('id', ids.slice(i, i + 200))); orders.push(...(data || [])); }
-    let qn = sb.from('pk_orders').select('id', { count: 'exact', head: true }).eq('status', 'no_show').gte('pickup_date', from).lte('pickup_date', to); if (co) qn = qn.eq('company', co); if (site) qn = qn.eq('site', site);
-    let qb = sb.from('pk_orders').select('so_no, client_name, updated_at, site, company').eq('status', 'balance').order('updated_at'); if (co) qb = qb.eq('company', co); if (site) qb = qb.eq('site', site);
-    const [{ count }, { data: bal }] = await Promise.all([qn, qb]); noshow = count || 0; balances = bal || [];
+    let qn = sb.from('pk_orders').select('kind').eq('status', 'no_show').gte('pickup_date', from).lte('pickup_date', to).limit(5000); if (co) qn = qn.eq('company', co); if (site) qn = qn.eq('site', site);
+    let qb = sb.from('pk_orders').select('so_no, client_name, updated_at, site, company, kind').eq('status', 'balance').order('updated_at'); if (co) qb = qb.eq('company', co); if (site) qb = qb.eq('site', site);
+    const [{ data: ns }, { data: bal }] = await Promise.all([qn, qb]); noshow = ns || []; balances = bal || [];
     if (canSeeCosts()) { try { const { data } = await sb.rpc('pk_tc', { p_from: from, p_to: to, p_company: co || null }); tc = data; } catch {} }
   } catch { $('pkr-body').innerHTML = '<div class="card empty">Could not load the pick-up report.</div>'; return; }
   const oBy = Object.fromEntries(orders.map(o => [o.id, o]));
+  // Scheduled, same-day and walk-in pick-ups are analysed separately (Rommel 2026-12-01).
+  // A visit's type = the type of its tickets (the most common one if mixed). Courier riders keep their ticket's type.
+  const vKind = v => { const c = {}; (v.pk_visit_orders || []).forEach(x => { const k = oBy[x.order_id]?.kind; if (k) c[k] = (c[k] || 0) + 1; });
+    return Object.keys(c).sort((a, b) => c[b] - c[a])[0] || ''; };
+  const allDone = visits.filter(v => v.status === 'done');
+  const typeCount = {}; allDone.forEach(v => { const k = vKind(v); if (k) typeCount[k] = (typeCount[k] || 0) + 1; });
+  let T = state.pkrType || ''; if (T && !typeCount[T] && T !== 'scheduled' && T !== 'same_day') T = state.pkrType = '';
+  const nsBy = {}; noshow.forEach(o => { nsBy[o.kind] = (nsBy[o.kind] || 0) + 1; });
+  const noshowAll = noshow.length;
+  if (T){ visits = visits.filter(v => vKind(v) === T); balances = balances.filter(b => b.kind === T); }
+  noshow = T ? (nsBy[T] || 0) : noshowAll;
   const done = visits.filter(v => v.status === 'done');
   // one row per SO served and timed (visit time ÷ SOs)
-  const rows = done.filter(v => v.counted && !v.is_balance).flatMap(v => v.pk_visit_orders.filter(x => x.counted).map(x => ({ v, o: oBy[x.order_id] || {},
+  const mkRows = vs => vs.filter(v => v.counted && !v.is_balance).flatMap(v => v.pk_visit_orders.filter(x => x.counted).map(x => ({ v, o: oBy[x.order_id] || {},
+    base: oBy[x.order_id]?.kind || vKind(v) || 'scheduled',
     kind: v.courier ? 'courier' : (oBy[x.order_id]?.kind || 'scheduled'), min: Number(v.per_so), ok: !!v.within,
     si: v.notified_at ? pkMins(v.arrived_at, v.notified_at) / v.so_count : null, acc: v.accepted_at && v.notified_at ? pkMins(v.notified_at, v.accepted_at) / v.so_count : null,
     prep: v.ready_at && v.accepted_at ? pkMins(v.accepted_at, v.ready_at) / v.so_count : null, load: v.loaded_at && v.ready_at ? pkMins(v.ready_at, v.loaded_at) / v.so_count : null })));
+  const rows = mkRows(done);
   const n = rows.length, ok = rows.filter(r => r.ok).length;
   const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
   const av = (xs) => { const a = xs.filter(x => x != null && !isNaN(x)); return a.length ? fmtN1(a.reduce((s, x) => s + x, 0) / a.length) : '—'; };
@@ -8087,10 +8100,25 @@ async function loadPkReport(){
   const days = grp(r => r.v.queue_day).sort((a, b) => a[0] < b[0] ? -1 : 1);
   const notCounted = done.filter(v => !v.counted || v.is_balance).length;
   rows.forEach(r => { r.kindLabel = KL[r.kind] || r.kind; r.why = r.v.over_reason ? (PK_OVER[r.v.over_reason] || r.v.over_reason) + (r.v.over_note ? ' — ' + r.v.over_note : '') : ''; });
-  state.pkRep = { from, to, co, site, rows, balances, days: days.map(([k, rs]) => { const l = line(k, rs); return l; }),
+  const TL = { '': 'All pick-ups', scheduled: 'Scheduled', same_day: 'Same-day', walkin: 'Walk-in' };
+  const tgt = co ? pkTarget(co) : pkTarget('WCLI');
+  const cmpTypes = ['scheduled', 'same_day', 'walkin'].filter(k => k !== 'walkin' || typeCount.walkin);
+  const allRows = T ? mkRows(allDone) : rows;
+  const cmp = cmpTypes.map(k => { const rs = allRows.filter(r => r.base === k), w = rs.filter(r => r.ok).length;
+    const vs = allDone.filter(v => vKind(v) === k);
+    return { k, label: TL[k], visits: vs.length, n: rs.length, ok: w, pct: pct(w, rs.length), avg: av(rs.map(r => r.min)),
+      si: av(rs.map(r => r.si)), acc: av(rs.map(r => r.acc)), prep: av(rs.map(r => r.prep)), load: av(rs.map(r => r.load)),
+      courier: rs.length ? Math.round(rs.filter(r => r.kind === 'courier').length / rs.length * 100) + '%' : '—',
+      notTimed: vs.filter(v => !v.counted || v.is_balance).length, noshow: nsBy[k] || 0 }; });
+  const cmpHead = ['', ...cmp.map(c => c.label)];
+  const cmpTable = [['Visits served', ...cmp.map(c => c.visits)], ['SOs timed', ...cmp.map(c => c.n)], ['Within target', ...cmp.map(c => `${c.pct} (${c.ok} of ${c.n})`)],
+    ['Average minutes per SO', ...cmp.map(c => c.avg)], ['Arrival → SI sent', ...cmp.map(c => c.si)], ['SI sent → accepted', ...cmp.map(c => c.acc)],
+    ['Accepted → ready', ...cmp.map(c => c.prep)], ['Ready → loaded', ...cmp.map(c => c.load)], ['Picked up by courier rider', ...cmp.map(c => c.courier)],
+    ['Not timed (late / balance)', ...cmp.map(c => c.notTimed)], ['No-shows', ...cmp.map(c => c.noshow)]];
+  state.pkRep = { from, to, co, site, type: T, typeLabel: TL[T] || T, cmpHead, cmpTable, rows, balances, days: days.map(([k, rs]) => { const l = line(k, rs); return l; }),
     kpis: [['Served within target', pct(ok, n), `${ok} of ${n} SOs`], ['Over target', n - ok], ['Average minutes per SO', av(rows.map(r => r.min))],
       ['Not timed (late / balance)', notCounted], ['No-shows', noshow], ['Balances open', balances.length],
-      ...(tc ? [['TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'], ['TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—'],
+      ...(tc && !T ? [['TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'], ['TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—'],
         ['Pick-up sales', Number(tc.pickup_sales || 0)]] : [])] };
   // One row per client visit — queue numbers timed together are one row (Rommel 2026-11-25)
   const vg = new Map(); done.forEach(v => { const k = v.grp_id || v.id; if (!vg.has(k)) vg.set(k, []); vg.get(k).push(v); });
@@ -8110,16 +8138,21 @@ async function loadPkReport(){
   state.pkRep.reasons = (() => { const g = {}; rows.filter(r => !r.ok).forEach(r => { const k = r.v.over_reason ? (PK_OVER[r.v.over_reason] || r.v.over_reason) : 'No reason given'; g[k] = (g[k] || 0) + 1; }); return Object.entries(g).sort((a, b) => b[1] - a[1]); })();
   state.pkRep.target = co ? pkTarget(co) : pkTarget('WCLI');
   if (state.view !== 'pk-report') return;
+  const tabs = ['', 'scheduled', 'same_day', ...(typeCount.walkin ? ['walkin'] : [])];
   $('pkr-body').innerHTML = `
+    <div class="chart-h" style="margin-bottom:10px"><div class="seg" role="group" aria-label="Type of pick-up">${tabs.map(k => `<button type="button" data-pkrt="${k}" class="${T === k ? 'on ok' : ''}">${esc(TL[k])}${k ? ` <span class="ft">${typeCount[k] || 0}</span>` : ''}</button>`).join('')}</div>
+      <div class="ft">${T ? `Only ${esc(TL[T].toLowerCase())} pick-ups — every figure below. Courier riders are counted under their ticket's type.` : 'Every pick-up together. Pick a type to analyse it on its own.'}</div></div>
+    ${!T ? `<div class="card pad" style="margin-bottom:14px"><h3 style="margin-top:0">Scheduled vs same-day</h3><div class="ft" style="margin-bottom:8px">Minutes are per SO, target ${tgt} min. Click a type above for its own report.</div>
+      <div class="tbl-wrap">${simpleTable(cmpHead, cmpTable)}</div></div>` : ''}
     <div class="kpis" style="margin-bottom:14px">
       ${kpi('Served within target', pct(ok, n), `${ok} of ${n} SOs · target ${co ? pkTarget(co) : pkTarget('WCLI')} min`, n && ok / n < .9 ? 'warn' : '')}
       ${kpi('Over target', n - ok, 'SOs that took longer', n - ok ? 'warn' : '')}
       ${kpi('Average time', av(rows.map(r => r.min)) + ' min', 'per SO, arrival → loaded')}
       ${kpi('Not timed', notCounted, 'late tickets and balance pick-ups (recorded only)')}
-      ${kpi('No-shows', noshow, 'scheduled / same-day')}
+      ${kpi('No-shows', noshow, T ? TL[T].toLowerCase() + ' tickets not collected' : 'scheduled / same-day')}
       ${kpi('Balances open', balances.length, 'waiting for the client to come back')}
-      ${tc ? kpi('TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—', 'delivery cost ÷ delivered sales') : ''}
-      ${tc ? kpi('TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—', `pick-up sales ${peso(tc.pickup_sales)} · no delivery cost`) : ''}
+      ${tc && !T ? kpi('TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—', 'delivery cost ÷ delivered sales') : ''}
+      ${tc && !T ? kpi('TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—', `pick-up sales ${peso(tc.pickup_sales)} · no delivery cost`) : ''}
     </div>
     <div class="card pad viz" style="margin-bottom:14px">
       <div class="chart-h"><div><h3>Served within target, by day</h3><div class="ft">SOs timed each day</div></div>${legendHtml([['Within target', 's3'], ['Over target', 's2']])}</div>
@@ -8128,7 +8161,7 @@ async function loadPkReport(){
       <div class="chart" id="pkr-c-min"></div>
       <details class="tblview"><summary>Show as table</summary>${simpleTable(['Day', 'SOs', 'Within', '%', 'Avg min'], days.map(([k, rs]) => line(fmtDay(k), rs)))}</details>` : ''}
     </div>
-    ${canSeeCosts() ? '<div class="card pad viz" id="pkdb-sales" style="margin-bottom:14px"><span class="spin"></span></div>' : ''}
+    ${canSeeCosts() && !T ? '<div class="card pad viz" id="pkdb-sales" style="margin-bottom:14px"><span class="spin"></span></div>' : ''}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start">
       <div class="card pad viz"><h3 style="margin-top:0">Where the time goes</h3><div class="ft" style="margin-bottom:8px">Average minutes per SO at each step</div>
         ${n ? hbarsHtml(STEPS.map(st => ({ name: st.name, v: avN(rows.map(r => r[st.k])) || 0, c: st.c, note: st.who })), { fmt: v => fmtN1(v) + ' min' }) : '<div class="muted">No timed pick-ups in this period.</div>'}
@@ -8139,17 +8172,18 @@ async function loadPkReport(){
         <div class="ft" style="margin-top:8px">Green bar = share served within ${co ? pkTarget(co) : pkTarget('WCLI')} min.</div></div>
       <div class="card pad viz"><h3 style="margin-top:0">Why over target</h3>${pkOverReport(rows)}</div>
       <div class="card pad"><h3 style="margin-top:0">Balances waiting for pick-up</h3>${balances.length ? simpleTable(['SO', 'Client', 'Site', 'Since'], balances.map(b => [b.so_no, b.client_name || '', PK_SITE[b.site] || b.site, b.updated_at ? fmtDay(b.updated_at.slice(0, 10)) : '—'])) : '<div class="muted">None.</div>'}
-        ${tc ? `<h3>TC %, two ways</h3><div class="ft">Delivery cost ${peso(tc.delivery_cost)} ÷ delivered sales ${peso(tc.delivery_sales)} = <b>${tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'}</b>.<br>
+        ${tc && !T ? `<h3>TC %, two ways</h3><div class="ft">Delivery cost ${peso(tc.delivery_cost)} ÷ delivered sales ${peso(tc.delivery_sales)} = <b>${tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'}</b>.<br>
           Adding pick-up sales ${peso(tc.pickup_sales)} (no delivery cost) = <b>${tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—'}</b>. HATID deliveries only.</div>` : ''}</div>
     </div>
     <div class="card pad" id="pkr-detail" style="margin-top:14px"></div>`;
+  $('pkr-body').querySelectorAll('[data-pkrt]').forEach(b => b.addEventListener('click', () => { state.pkrType = b.dataset.pkrt; loadPkReport(); }));
   pkrDetailInit();
   if (days.length){
     const dl = days.map(([k]) => new Date(k + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric' }));
     stackChart($('pkr-c-day'), dl, [{ name: 'Within target', slot: 3, values: days.map(([, rs]) => rs.filter(r => r.ok).length) }, { name: 'Over target', slot: 2, values: days.map(([, rs]) => rs.filter(r => !r.ok).length) }], v => fmtN(v));
     lineChart($('pkr-c-min'), dl, [{ name: 'Average', values: days.map(([, rs]) => avN(rs.map(r => r.min))) }, { name: 'Target', dash: true, values: days.map(() => co ? pkTarget(co) : pkTarget('WCLI')) }], v => fmtN1(v) + ' min');
   }
-  if (canSeeCosts()) pkdbSalesLoad(localDate(), site, co);
+  if (canSeeCosts() && !T) pkdbSalesLoad(localDate(), site, co);
 }
 
 /* ---------- Pick-up dashboard: today, live (Rommel 2026-11-22, concern #1) ----------
@@ -8365,8 +8399,9 @@ async function exportPkReport(){
   const R = state.pkRep; if (!R) return toast('Load the report first', 'error');
   let X; try { X = await loadXlsx(); } catch (e) { return toast(e.message, 'error'); }
   const wb = X.utils.book_new(), sheet = (name, rows) => X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(rows), name);
-  sheet('Summary', [['Pick-up promptness'], ['From', R.from], ['To', R.to], ['Company', R.co || 'All'], ['Site', R.site ? (PK_SITE[R.site] || R.site) : 'Both'], [],
+  sheet('Summary', [['Pick-up promptness'], ['From', R.from], ['To', R.to], ['Company', R.co || 'All'], ['Site', R.site ? (PK_SITE[R.site] || R.site) : 'Both'], ['Type', R.typeLabel || 'All pick-ups'], [],
     ...R.kpis.map(k => [k[0], k[1], k[2] || ''])]);
+  if (!R.type && R.cmpTable) sheet('Scheduled vs same-day', [R.cmpHead, ...R.cmpTable]);
   sheet('SOs', [['Day', 'Queue no.', 'Client', 'SO', 'Type', 'Site', 'Minutes per SO', 'Within target', 'Arrival→SI', 'SI→accepted', 'Accepted→ready', 'Ready→loaded', 'Sales Support', 'Warehouse', 'Logistics', 'Why over target'],
     ...R.rows.map(r => [r.v.queue_day, r.v.label, r.v.client_name || '', r.o.so_no || '', r.kindLabel, PK_SITE[r.v.site] || r.v.site, r.min, r.ok ? 'Yes' : 'No',
       ...[r.si, r.acc, r.prep, r.load].map(x => x == null || isNaN(x) ? '' : Math.round(x * 10) / 10), r.v.arrived_name || '', r.v.ready_name || '', r.v.loaded_name || '', r.ok ? '' : (r.why || '')])]);
@@ -8374,7 +8409,7 @@ async function exportPkReport(){
   sheet('Pick-ups in detail', [[`One row per client visit${f.q || f.res || f.reason ? ' — filtered as on screen' : ''}`], ...pkrDetailSheet(det)]);
   sheet('By day', [['Day', 'SOs', 'Within', '% within', 'Avg min'], ...R.days]);
   sheet('Balances', [['SO', 'Client', 'Site', 'Since'], ...R.balances.map(b => [b.so_no, b.client_name || '', PK_SITE[b.site] || b.site, b.updated_at ? b.updated_at.slice(0, 10) : ''])]);
-  X.writeFile(wb, `HATID-pickup-promptness_${R.from}_${R.to}.xlsx`);
+  X.writeFile(wb, `HATID-pickup-promptness${R.type ? '-' + R.type.replace('_', '-') : ''}_${R.from}_${R.to}.xlsx`);
 }
 $('pkr-xls').addEventListener('click', exportPkReport);
 $('pkr-ppt').addEventListener('click', () => { if (!state.pkRep) return toast('Load the report first', 'error'); openPptDialog('pk'); });
@@ -11663,7 +11698,7 @@ function pptDelivery(pptx, K){
 function pptPickup(pptx, K){
   const R = state.pkRep; if (!R) return;
   const vr = R.visitRows || [], kp = Object.fromEntries(R.kpis.map(k => [k[0], k]));
-  const s1 = K.slide('Pick-up — promptness', `${R.co || 'All companies'} · ${R.site ? PK_SITE[R.site] || R.site : 'Both sites'} · target ${R.target} min per SO · a client’s queue numbers in at the same time are timed together`);
+  const s1 = K.slide('Pick-up — promptness' + (R.type ? ' (' + R.typeLabel + ')' : ''), `${R.co || 'All companies'} · ${R.site ? PK_SITE[R.site] || R.site : 'Both sites'} · target ${R.target} min per SO · a client’s queue numbers in at the same time are timed together`);
   const w = kp['Served within target'];
   K.tiles(s1, [['Served within target', w?.[1], w?.[2], parseInt(w?.[1]) >= 90 ? 'ok' : 'bad'], ['Over target', kp['Over target']?.[1], 'SOs that took longer', kp['Over target']?.[1] ? 'bad' : 'ok'],
     ['Average time', (kp['Average minutes per SO']?.[1] ?? '—') + ' min', 'per SO, arrival → released'], ['Client visits', vr.length, `${vr.filter(r => r.n > 1).length} timed as a group`],
