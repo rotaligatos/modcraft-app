@@ -14295,3 +14295,7 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   and trucks by pool (`tOk`: a shared MSSI-WCLI truck counts under both) for maintenance, fuel, unavailable, fleet load,
   schedules, next-day counts and failed updates. The scorecard's own box is hidden and follows it. Reports and the
   pick-up Dashboard (Today/Report) already had Company (+ Site) boxes. Test `tools/sim_hatid_dash_co.mjs`.
+- **2026-12-01 — pick-up test visits out of the reports.** `pk_visits.is_test` (default false). Rommel's 5 visits of
+  2026-11-05 (every step by him, test/simulation) set true. Left out of: Pick-up Report + Today dashboard (`.eq('is_test', false)`),
+  DB `pk_tc`, `pk_sales_daily`, `job_ks_pickup` (KEYSTONE). Practice-mode mock `eq(k,false)` also matches a missing field.
+  Also fixed: `job_staff_pk_home_check` now allows 'pk-dash' (Default screen = Dashboard failed to save).
