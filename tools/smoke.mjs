@@ -3703,6 +3703,19 @@ const PROFILES = {
           ])[0];
           return { won: !!j.won, wonRevenue: j.wonRevenue, members: (j.wonMembers || []).length };
         }, { won: true, wonRevenue: 300, members: 1 });
+      /* Rommel, 2026-12-01: revenue AND win rate count in the period a job was DECIDED. A job made in
+         October and approved in November counts in November; lost = declined or 30 days no reply. */
+      if (typeof window._decidedInPeriod === 'function')
+        check('_decidedInPeriod: won/lost/revenue counted on the decision date, not the created date', () => {
+          const d = window._decidedInPeriod([
+            { id: 'QT-TEST-D1', status: 'FQ Approved', clientApproved: true, clientApprovedAt: '2026-11-10T00:00:00Z', value: 500, created: '2026-10-01T00:00:00Z' },
+            { id: 'QT-TEST-D2', status: 'Declined', value: 200, created: '2026-10-02T00:00:00Z', updatedAt: '2026-11-12T00:00:00Z' },
+            { id: 'QT-TEST-D3', status: 'FQ Approved', clientApproved: true, clientApprovedAt: '2026-10-20T00:00:00Z', value: 900, created: '2026-10-03T00:00:00Z' },
+            { id: 'QT-TEST-D4', status: 'IQ Awaiting Client Approval', value: 50, created: '2026-11-01T00:00:00Z', updatedAt: new Date().toISOString() },
+            { id: 'QT-TEST-D5', status: 'Draft', value: 70, created: '2026-11-02T00:00:00Z', updatedAt: '2026-11-02T00:00:00Z' }
+          ], '2026-11-01', '2026-11-30');
+          return { won: d.won, lost: d.lost, declined: d.declined, wonRevenue: d.wonRevenue, rate: d.rate };
+        }, { won: 1, lost: 1, declined: 1, wonRevenue: 500, rate: 50 });
       /* Rommel, 2026-08-21: "check if the time counter of order actually consider holiday...
          today is holiday" -- PH_HOL is a hand-typed, static list of fixed 2026 dates; the
          mechanism that reads it (calcWorkingMinutes, the fabrication/installation holiday-premium

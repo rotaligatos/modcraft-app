@@ -3158,16 +3158,14 @@ var _seenNotifIds   = {};  // {reqId_status: true} — tracks which notification
 var KPI_DEFS = {
   totalQuotes:{label:'Total quotations',icon:'ti-receipt-2',color:'navy',fmt:'number',calc:function(){return _reportEntries().length;}},
   winRate:{label:'Win rate',icon:'ti-target',color:'teal',fmt:'pct',calc:function(){
-    var jobs=_rollupJobs(_reportEntries());
-    var won=jobs.filter(function(j){return j.won;}).length;
-    return jobs.length?Math.round(won/jobs.length*100):0;
+    return _decidedInPeriod(_reportCompanyEntries(),_repFrom(),_repTo()).rate;
   }},
   revenueYTD:{label:'Revenue YTD',icon:'ti-currency-peso',color:'amber',fmt:'money',calc:function(){return _reportRevenueYTD();}},
   archived:{label:'Archived quotations',icon:'ti-archive',color:'muted',fmt:'number',calc:function(){return _repAgeCount('archived');}},
   // The one worth acting on: quotations sitting with a client past the follow-up
   // mark. These are sent proposals nobody has chased, not housekeeping.
   followUp:{label:'Need follow-up',icon:'ti-bell-ringing',color:'coral',fmt:'number',calc:function(){return _repAgeCount('alert');}},
-  avgDeal:{label:'Avg. deal value',icon:'ti-chart-bar',color:'navy',fmt:'money',calc:function(){return Math.round((typeof _dashMetrics==='function'?_dashMetrics(_reportEntries()).avgDeal:0)||0);}},
+  avgDeal:{label:'Avg. deal value',icon:'ti-chart-bar',color:'navy',fmt:'money',calc:function(){return Math.round((typeof _dashMetrics==='function'?_dashMetrics(_reportEntries(),_repRange()).avgDeal:0)||0);}},
   openPipeline:{label:'Open pipeline',icon:'ti-git-branch',color:'teal',fmt:'money',calc:function(){return Math.round((typeof _dashMetrics==='function'?_dashMetrics(_reportEntries()).openPipeline:0)||0);}},
   avgResponse:{label:'Avg. response time',icon:'ti-clock',color:'teal',fmt:'hours',calc:function(){return _reportAvgResponseHours();}},
   topPerformer:{label:'Top performer',icon:'ti-trophy',color:'amber',fmt:'text',calc:function(){
@@ -4349,7 +4347,7 @@ function dashEnsureLayout(){
 // same sources the old KPIs use — dirData + sessionQuotations + pendingOrders.
 // Nothing here reads a quotation's state JSON: that would mean one fetch per
 // quotation, which is exactly what made the app slow before.
-function _dashMetrics(entries){
+function _dashMetrics(entries,range){
   // Scoped, not all — the dashboard's company selector AND date range are applied once, in one
   // place, so every widget built from this agrees with the KPI tiles above it. (The date range
   // used to stop at the tiles — see _dashDateFilter's own comment.)
@@ -4398,6 +4396,11 @@ function _dashMetrics(entries){
     byCo[co]=(byCo[co]||0)+v;
     var cl=(e.client||'').trim(); if(cl) byClient[cl]=(byClient[cl]||0)+v;
   });
+  // Won figures count in the period they were decided, like the headline tiles. Reports pass their
+  // own period; the dashboard's own call (no arguments) uses its company scope and dates.
+  var _rg=range||(entries?null:{base:(typeof _dashScopedEntries==='function')?_dashScopedEntries():all,
+    from:(el('dash-from')||{}).value||'',to:(el('dash-to')||{}).value||''});
+  if(_rg){ var _d=_decidedInPeriod(_rg.base,_rg.from,_rg.to); m.wonCount=_d.won; m.wonRevenue=_d.wonRevenue; }
   m.avgDeal=m.wonCount?m.wonRevenue/m.wonCount:0;
 
   function top(obj,n){
@@ -14800,6 +14803,56 @@ function _rollupJobs(entries){
   });
   return order.map(function(k){ return jobs[k]; });
 }
+// ── Decided in a period (Rommel, 2026-12-01) ─────────────────────────────────────────────
+// Revenue AND win rate both count in the period a job was DECIDED, never the period it was made:
+// "revenue for November" is what the client approved in November, and a project can take months
+// to approve, so a created-date win rate never lined up with the revenue beside it.
+//   Won  = the client approved a quotation in the period (a job counts once, on its first approval;
+//          revenue counts each approved quotation on its own approval date).
+//   Lost = declined in the period, OR went 30 days with no reply (archived) in the period.
+//   Win rate = won / (won + lost). Quotations still waiting count in neither until they are decided.
+// Dates: approval = column Y (falls back to final lock / last update for old rows with no date);
+// decline = the row's last update (there is no separate decline column); no reply = last update + 30 days.
+function _wonDateOf(x){
+  return String((x&&(x.clientApprovedAt||x.finalLockedAt||x.updatedAt||x.created))||'').substring(0,10);
+}
+function _dateInRange(d,from,to){
+  if(!from&&!to) return true;
+  if(!d) return false;
+  if(from&&d<from) return false;
+  if(to&&d>to) return false;
+  return true;
+}
+function _jobOutcome(j){
+  if(j.won){
+    var first=j.wonMembers.map(_wonDateOf).filter(Boolean).sort()[0]||'';
+    return {kind:'won',at:first};
+  }
+  var r=j.root, st=_normalizeStatusLabel(r.status||'');
+  if(st==='Draft') return {kind:'open'};                       // never sent — nobody could say no
+  if(st==='Declined') return {kind:'lost',why:'declined',at:String(r.updatedAt||r.created||'').substring(0,10)};
+  if(typeof quotAgeStage==='function'&&quotAgeStage(r)==='archived'){
+    var a=_quotAgeAnchor(r);
+    if(a) return {kind:'lost',why:'noreply',at:new Date(a.getTime()+QUOT_AGE.archive*864e5).toISOString().substring(0,10)};
+  }
+  return {kind:'open'};
+}
+// entries: company-scoped but NOT date-filtered (the period is applied here, on decision dates).
+function _decidedInPeriod(entries,from,to){
+  var out={won:0,lost:0,declined:0,noReply:0,wonRevenue:0,lostValue:0,wonJobs:[],lostJobs:[],rate:0,rateByValue:0};
+  _rollupJobs(entries).forEach(function(j){
+    j.wonMembers.forEach(function(x){ if(_dateInRange(_wonDateOf(x),from,to)) out.wonRevenue+=(x.value||0); });
+    var o=_jobOutcome(j);
+    if(o.kind==='won'&&_dateInRange(o.at,from,to)){ out.won++; out.wonJobs.push(j); }
+    else if(o.kind==='lost'&&_dateInRange(o.at,from,to)){
+      out.lost++; if(o.why==='declined') out.declined++; else out.noReply++;
+      out.lostValue+=j.revenue; out.lostJobs.push(j);
+    }
+  });
+  out.rate=(out.won+out.lost)?Math.round(out.won/(out.won+out.lost)*100):0;
+  out.rateByValue=(out.wonRevenue+out.lostValue)?Math.round(out.wonRevenue/(out.wonRevenue+out.lostValue)*100):0;
+  return out;
+}
 // ── Team performance, one definition (2026-11-05) ─────────────────────────────────────
 // The Dashboard card and Reports > User KPI used to count this separately, and it drifted: when the
 // shared wait of unclaimed orders went into everyone's average (2026-08-13) only the Dashboard got it,
@@ -14815,7 +14868,7 @@ function _teamStats(opt){
   });
   var byUser={};
   kpiPeople.forEach(function(u){
-    byUser[u.name.trim().toLowerCase()]={name:u.name,pos:u.pos||'',quotes:0,drafts:0,won:0,revenue:0,respMins:[],answered:0};
+    byUser[u.name.trim().toLowerCase()]={name:u.name,pos:u.pos||'',quotes:0,drafts:0,won:0,lost:0,revenue:0,respMins:[],answered:0};
   });
   var quotBySerial={};
   (opt.lookup||[]).forEach(function(e){ if(e&&e.id) quotBySerial[String(e.id)]=e; });
@@ -14857,7 +14910,17 @@ function _teamStats(opt){
     // status label — that label is only reachable from Stage 2, so a job the client approved at
     // Stage 1 and never took further counted as unwon. Revenue is the whole job, additional
     // orders included.
-    if(j.won){ u.won++; u.revenue+=j.wonRevenue; }
+  });
+  // Won, lost and revenue count in the period they were DECIDED (see _decidedInPeriod), over every
+  // quotation of the scope — not only those created in the period, or a job made in October and
+  // approved in November would never reach November.
+  var _dp=_decidedInPeriod(opt.lookup||teamAll,opt.from||'',opt.to||'');
+  function _ownerOf(j){ return byUser[String(j.root.user||'').trim().toLowerCase()]; }
+  _dp.wonJobs.forEach(function(j){ var u=_ownerOf(j); if(u) u.won++; });
+  _dp.lostJobs.forEach(function(j){ var u=_ownerOf(j); if(u) u.lost++; });
+  _rollupJobs(opt.lookup||teamAll).forEach(function(j){
+    var u=_ownerOf(j); if(!u) return;
+    j.wonMembers.forEach(function(x){ if(_dateInRange(_wonDateOf(x),opt.from||'',opt.to||'')) u.revenue+=(x.value||0); });
   });
   // The response clock lives on the ORDER, not the quotation: received -> sent.
   (typeof pendingOrders!=='undefined'?pendingOrders:[]).forEach(function(o){
@@ -15023,16 +15086,16 @@ function _dashUpdateKPIs(){
   var totalValue=jobs.reduce(function(s,j){return s+j.revenue;},0);
   // Conversion = quotation reached Final Quotation locked (Stage 2 locked)
   // Same test as Team performance and every report — one definition of a win.
-  var wonJobs=jobs.filter(function(j){ return j.won; });
-  var closedN=wonJobs.length;
-  var rev=wonJobs.reduce(function(s,j){return s+j.wonRevenue;},0);
-  var convRate=total?Math.round(closedN/total*100):0;
+  var _dec=_decidedInPeriod(all,fromVal,toVal);
+  var closedN=_dec.won;
+  var rev=_dec.wonRevenue;
+  var convRate=_dec.rate;
   // Win rate by project cost, requested alongside the count-based rate: total value of
   // client-approved final quotations / total value of all quotations in the period. A handful
   // of small wins and one lost large job can read as a healthy rate by count while being a
   // losing rate by money — same population (jobs/totalValue above) as the count-based rate,
   // just weighted by peso instead of by job.
-  var convRateByValue=totalValue?Math.round(rev/totalValue*100):0;
+  var convRateByValue=_dec.rateByValue;
 
   // Avg response time
   // Wufoo orders: receivedAt → sentAt (Done) or receivedAt → now (still running)
@@ -15086,11 +15149,12 @@ function _dashUpdateKPIs(){
   // reads lower than the number of quotations in the list with nothing to explain the gap.
   setText('kpi-total-sub', (total===all.length?total+' total':total+' of '+all.length+' total')
     +(extrasRolled?' · '+extrasRolled+' additional order'+(extrasRolled!==1?'s':'')+' rolled up':''));
-  setText('kpi-conv', total?convRate+'%':'—');
-  setText('kpi-conv-sub', total?closedN+' closed of '+total+' · '+convRateByValue+'% by value':'No data');
+  setText('kpi-conv', (_dec.won+_dec.lost)?convRate+'%':'—');
+  setText('kpi-conv-sub', (_dec.won+_dec.lost)
+    ?_dec.won+' won · '+_dec.lost+' lost ('+_dec.declined+' declined, '+_dec.noReply+' no reply) · '+convRateByValue+'% by value'
+    :'Nothing decided in this period');
   setText('kpi-rev', rev?fmtK(rev):'₱0');
-  setText('kpi-rev-sub', closedN+' won · client-approved final quotation'+(closedN!==1?'s':'')
-    +((fromVal||toVal)?' · selected period':' · all time'));
+  setText('kpi-rev-sub', 'Approved by the client'+((fromVal||toVal)?' in the selected period':', all time'));
   setText('kpi-resp', avgResp!=null?(avgResp<24?avgResp.toFixed(1)+'h':Math.round(avgResp/24)+'d'):'—');
   setText('kpi-resp-sub', avgResp!=null?'Avg of '+respTimes.length+' quotations':'No locked quotations yet');
   setText('kpi-exp', expiring);
@@ -15161,9 +15225,9 @@ function _dashUpdateKPIs(){
   // already scoped, so a second pass would find nothing and the note would silently vanish.
   var noPrefixHidden=_dashCoHidden;
   // Team performance follows the date range as well as the company.
-  var _ts=_teamStats({entries:filtered,lookup:all,teamCo:teamCo,teamUserCo:teamUserCo,orderInScope:_dashOrderInScope});
+  var _ts=_teamStats({entries:filtered,lookup:all,from:fromVal,to:toVal,teamCo:teamCo,teamUserCo:teamUserCo,orderInScope:_dashOrderInScope});
   var users=_ts.users;
-  var teamHtml='<thead><tr><th>User</th><th title="Quotations actually issued to a client. Drafts are counted separately — a draft was never sent, so it cannot be won or lost.">Quotations Sent</th><th title="Started but never issued. Not counted in the rate.">Drafts</th><th>Won</th><th>Rate</th><th title="How many jobs had a measurable response time — the sample size behind the average beside it. Not every quotation has one.">Timed Quotations</th><th>Avg. response</th><th>Revenue</th></tr></thead><tbody>';
+  var teamHtml='<thead><tr><th>User</th><th title="Quotations actually issued to a client. Drafts are counted separately — a draft was never sent, so it cannot be won or lost.">Quotations Sent</th><th title="Started but never issued. Not counted in the rate.">Drafts</th><th title="Approved by the client in this period">Won</th><th title="Won ÷ (won + lost), both counted in the period they were decided. Lost = declined or 30 days with no reply.">Rate</th><th title="How many jobs had a measurable response time — the sample size behind the average beside it. Not every quotation has one.">Timed Quotations</th><th>Avg. response</th><th>Revenue</th></tr></thead><tbody>';
   if(!users.length){
     // Blaming the tick box when it is actually a filter sends people to change a setting that
     // was never wrong. Say which one emptied it.
@@ -15175,7 +15239,7 @@ function _dashUpdateKPIs(){
     teamHtml+='<tr><td colspan="8" style="text-align:center;color:var(--text2);padding:16px">'+_why+'</td></tr>';
   }
   users.forEach(function(u){
-    var rate=u.quotes?Math.round(u.won/u.quotes*100):0;
+    var rate=(u.won+u.lost)?Math.round(u.won/(u.won+u.lost)*100):0;
     var avg=u.respMins.length?u.respMins.reduce(function(s,v){return s+v;},0)/u.respMins.length:null;
     var rateColor=rate>=75?'var(--teal)':rate>=50?'var(--amber)':'var(--coral)';
     var init=u.name.split(/\s+/).map(function(n){return n[0]||'';}).join('').substring(0,2).toUpperCase();
@@ -15198,9 +15262,9 @@ function _dashUpdateKPIs(){
   // pipeline, not revenue — and ignored the date range, so it disagreed with the Revenue tile.
   var monthly=[0,0,0,0,0,0,0,0,0,0,0,0];
   var chartYear=(toVal||fromVal||'').substring(0,4)||yearStr;
-  jobs.forEach(function(j){ j.wonMembers.forEach(function(x){
-    var d=String(x.clientApprovedAt||x.created||'');
-    if(d.substring(0,4)!==chartYear) return;
+  _rollupJobs(all).forEach(function(j){ j.wonMembers.forEach(function(x){
+    var d=_wonDateOf(x);
+    if(d.substring(0,4)!==chartYear||!_dateInRange(d,fromVal,toVal)) return;
     var mo=parseInt(d.substring(5,7),10)-1;
     if(mo>=0&&mo<=11) monthly[mo]+=(x.value||0);
   }); });
@@ -17487,6 +17551,7 @@ function _reportCompanyEntries(){
   return out;
 }
 function _reportEntries(){ return _entriesInDates(_reportCompanyEntries(),_repFrom(),_repTo()); }
+function _repRange(){ return {base:_reportCompanyEntries(),from:_repFrom(),to:_repTo()}; }
 function _repAgeCount(stage){
   return _reportEntries().filter(function(e){ return quotAgeStage(e)===stage; }).length;
 }
@@ -17509,10 +17574,10 @@ function _repFilterClear(){
 function renderRepOverview(){
   var w=el('rep-ov-kpis'); if(!w) return;
   var jobs=_rollupJobs(_reportEntries());
-  var won=jobs.filter(function(j){return j.won;}).length;
+  var _rd=_decidedInPeriod(_reportCompanyEntries(),_repFrom(),_repTo()), won=_rd.won;
   var tiles=[
     {lbl:'Total quotations', val:String(KPI_DEFS.totalQuotes.calc()), col:'navy', sub:jobs.length+' job'+(jobs.length===1?'':'s')+' once additional orders roll up'},
-    {lbl:'Win rate', val:KPI_DEFS.winRate.calc()+'%', col:'teal', sub:won+' won (client approved the Final Quotation)'},
+    {lbl:'Win rate', val:KPI_DEFS.winRate.calc()+'%', col:'teal', sub:won+' won · '+_rd.lost+' lost ('+_rd.declined+' declined, '+_rd.noReply+' no reply), decided in the period'},
     {lbl:'Archived', val:String(_repAgeCount('archived')), col:'muted', sub:'no update in '+QUOT_AGE.archive+' days'},
     {lbl:(_repFrom()||_repTo())?'Won revenue':'Revenue YTD', val:fmtK(_reportRevenueYTD()), col:'amber', sub:(_repFrom()||_repTo())?'won, selected dates':'won, '+new Date().getFullYear()}
   ];
@@ -17593,13 +17658,13 @@ function _ttData(){
   if(out.tooMany) return out;
   var byName={};
   bks.forEach(function(b,i){
-    var ts=_teamStats({entries:_entriesInDates(base,b.from,b.to),lookup:base,teamCo:co,teamUserCo:_ttF.team,noUnclaimed:true,
+    var ts=_teamStats({entries:_entriesInDates(base,b.from,b.to),lookup:base,from:b.from,to:b.to,teamCo:co,teamUserCo:_ttF.team,noUnclaimed:true,
       orderInScope:function(o){ return _orderInFilter(o,co,b.from,b.to); }});
     ts.users.forEach(function(u){
       var p=byName[u.name];
       if(!p){ p=byName[u.name]={name:u.name,cells:[]}; out.people.push(p); }
       var sum=0; u.respMins.forEach(function(v){ sum+=v; });
-      p.cells[i]={issued:u.quotes,drafts:u.drafts,won:u.won,revenue:u.revenue,respSum:sum,respN:u.respMins.length};
+      p.cells[i]={issued:u.quotes,drafts:u.drafts,won:u.won,lost:u.lost,revenue:u.revenue,respSum:sum,respN:u.respMins.length};
     });
   });
   out.people.sort(function(a,b){ return a.name<b.name?-1:a.name>b.name?1:0; });
@@ -17607,7 +17672,7 @@ function _ttData(){
 }
 // Adds up cells (one person over several periods, or several people in one period).
 function _ttSum(cells){
-  var s={issued:0,drafts:0,won:0,revenue:0,respSum:0,respN:0};
+  var s={issued:0,drafts:0,won:0,lost:0,revenue:0,respSum:0,respN:0};
   (cells||[]).forEach(function(c){ if(!c) return; for(var k in s) s[k]+=c[k]||0; });
   return s;
 }
@@ -17615,7 +17680,7 @@ function _ttSum(cells){
 function _ttVal(c,m){
   if(!c) return null;
   if(m==='resp') return c.respN?c.respSum/c.respN:null;         // minutes
-  if(m==='rate') return c.issued?c.won/c.issued*100:null;
+  if(m==='rate') return (c.won+c.lost)?c.won/(c.won+c.lost)*100:null;
   if(m==='timed') return c.respN;
   return c[m]||0;
 }
@@ -18086,14 +18151,9 @@ function removeCustomKPI(i) {
 function _reportRevenueYTD(){
   // With dates chosen, the dates decide; the current-year rule is only the no-dates default.
   var year=String(new Date().getFullYear()), dated=!!(_repFrom()||_repTo());
-  var jobs=_rollupJobs(_reportEntries());
-  var total=0;
-  jobs.forEach(function(j){ j.wonMembers.forEach(function(x){
-    var d=x.clientApprovedAt||x.created||'';
-    if(!dated&&String(d).indexOf(year)!==0) return;
-    total+=(x.value||0);
-  }); });
-  return Math.round(total);
+  // Counted on the APPROVAL date, over the whole scope (not only quotations made in the period).
+  var f=dated?_repFrom():year+'-01-01', t=dated?_repTo():year+'-12-31';
+  return Math.round(_decidedInPeriod(_reportCompanyEntries(),f,t).wonRevenue);
 }
 
 // Completed response cycles only (order received->sent, or created->initial lock for
@@ -18126,14 +18186,14 @@ function _reportAvgResponseHours(){
 // under the job they came from, via _rollupJobs), same as everywhere else in the app.
 function _reportTeamNumbers(){
   var co=_repCoKey(), f=_repFrom(), t=_repTo();
-  return _teamStats({entries:_reportEntries(),lookup:_reportCompanyEntries(),teamCo:co,
+  return _teamStats({entries:_reportEntries(),lookup:_reportCompanyEntries(),from:f,to:t,teamCo:co,
     orderInScope:function(o){ return _orderInFilter(o,co,f,t); }});
 }
 function _reportTeamStats(ts){
   return (ts||_reportTeamNumbers()).users.map(function(u){
-    var rate=u.quotes?Math.round(u.won/u.quotes*100):0;
+    var rate=(u.won+u.lost)?Math.round(u.won/(u.won+u.lost)*100):0;
     var avgMins=u.respMins.length?u.respMins.reduce(function(s,v){return s+v;},0)/u.respMins.length:null;
-    return {name:u.name,pos:u.pos,quotes:u.quotes,drafts:u.drafts,won:u.won,rate:rate,answered:u.answered,
+    return {name:u.name,pos:u.pos,quotes:u.quotes,drafts:u.drafts,won:u.won,lost:u.lost,rate:rate,answered:u.answered,
       avgMins:avgMins,avgHrs:avgMins!=null?Math.round(avgMins/60*10)/10:null,revenue:u.revenue};
   });
 }
@@ -18171,9 +18231,9 @@ function _reportRevenueTrend(){
   var year=_reportTrendYear();
   var monthNames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var monthly=[0,0,0,0,0,0,0,0,0,0,0,0];
-  _rollupJobs(_reportEntries()).forEach(function(j){ j.wonMembers.forEach(function(x){
-    var d=x.clientApprovedAt||x.created||'';
-    if(String(d).indexOf(String(year))!==0) return;
+  _rollupJobs(_reportCompanyEntries()).forEach(function(j){ j.wonMembers.forEach(function(x){
+    var d=_wonDateOf(x);
+    if(String(d).indexOf(String(year))!==0||!_dateInRange(d,_repFrom(),_repTo())) return;
     var mo=parseInt(String(d).substring(5,7),10)-1;
     if(mo>=0&&mo<=11) monthly[mo]+=(x.value||0);
   }); });
