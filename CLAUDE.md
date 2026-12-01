@@ -14304,3 +14304,8 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   their ticket's type. Every figure, the detail table, balances and no-shows follow the tab; TC % and pick-up sales show
   only under All (no per-type cost split). Under All a "Scheduled vs same-day" table compares the types side by side
   (also an Excel sheet). `state.pkrType`, `vKind`, `mkRows`, `state.pkRep.type/cmpTable`. Test `tools/sim_hatid_pk_types.mjs`.
+- **2026-12-01 — Pick-up Dashboard (Today) shows scheduled vs same-day.** Card "Scheduled vs same-day — today" under
+  Served today: per type, within target % (by SO), avg minutes per SO, released, in queue, over target now, expected not
+  arrived, missed today, by courier; walk-in card only when there is one. Clicking a card opens that type in the Report
+  (`state.pkrType`). Released today table gained a Type column. Same type rule as the Report (`vKindD` = tickets' most
+  common kind). Test added to `tools/sim_hatid_pk_types.mjs` (11 checks).

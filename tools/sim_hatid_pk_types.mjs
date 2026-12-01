@@ -76,5 +76,21 @@ ok(r.scheduled.n === 3 && r.scheduled.ok === 2 && r.scheduled.kpis['No-shows'] =
 ok(r.same_day.n === 2 && r.same_day.ok === 1 && r.same_day.kpis['No-shows'] === 2 && r.same_day.bal === 0 && r.same_day.visits === 2, 'Same-day tab: only same-day, its 2 no-shows');
 ok(r.walkin.n === 1, 'Walk-in tab: the walk-in alone');
 ok(r.click === 'same_day', 'clicking a tab switches the report');
+
+const d = await page.evaluate(async () => {
+  const day = localDate();
+  __db.pk_visits.push({ id: 'q1', queue_day: day, site: 'plant1', company: 'WCLI', status: 'waiting', is_test: false, counted: true, so_count: 1, label: 'q1', client_name: 'Q', arrived_at: new Date(Date.now() - 600000).toISOString(), pk_visit_orders: [{ order_id: 'oq1', counted: true }] });
+  __db.pk_orders.push({ id: 'oq1', kind: 'same_day', status: 'in_queue', pickup_date: day, so_no: 'SQ', company: 'WCLI' }, { id: 'e1', kind: 'scheduled', status: 'open', pickup_date: day, so_no: 'SE', company: 'WCLI', lines: [] });
+  state.view = 'pk-dash'; await loadPkDash(); await new Promise(r => setTimeout(r, 200));
+  const cards = [...document.querySelectorAll('[data-pkdb-type]')].map(e => ({ k: e.dataset.pkdbType, t: e.textContent.replace(/\s+/g, ' ') }));
+  const hasType = document.querySelector('#pkdb-body').innerHTML.includes('<th>Type</th>');
+  document.querySelector('[data-pkdb-type="same_day"]').click(); await new Promise(r => setTimeout(r, 300));
+  return { cards, hasType, view: state.view, t: state.pkrType };
+});
+const C = Object.fromEntries(d.cards.map(x => [x.k, x.t]));
+ok(d.cards.length === 3 && /67%/.test(C.scheduled) && /2 of 3 SOs/.test(C.scheduled) && /1 expected/.test(C.scheduled) && /1 by courier/.test(C.scheduled), 'Dashboard: scheduled card 67% (2 of 3), 1 expected, 1 by courier');
+ok(/50%/.test(C.same_day) && /1 in queue/.test(C.same_day) && /2 missed/.test(C.same_day), 'Dashboard: same-day card 50%, 1 in queue, 2 missed');
+ok(/100%/.test(C.walkin) && d.hasType, 'Dashboard: walk-in card shown; Released today has a Type column');
+ok(d.view === 'pk-report' && d.t === 'same_day', 'Dashboard: clicking a card opens that type in the Report');
 ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' / ') : ''));
 await browser.close(); console.log(fails ? `\n${fails} FAILED` : '\nAll passed'); process.exit(fails ? 1 : 0);
