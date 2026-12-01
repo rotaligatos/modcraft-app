@@ -88,7 +88,8 @@ const d = await page.evaluate(async () => {
   return { cards, hasType, view: state.view, t: state.pkrType };
 });
 const C = Object.fromEntries(d.cards.map(x => [x.k, x.t]));
-ok(d.cards.length === 3 && /67%/.test(C.scheduled) && /2 of 3 SOs/.test(C.scheduled) && /1 expected/.test(C.scheduled) && /1 by courier/.test(C.scheduled), 'Dashboard: scheduled card 67% (2 of 3), 1 expected, 1 by courier');
+ok(d.cards.length === 4 && d.cards[0].k === '' && /Overall/.test(C['']) && /4 of 6 SOs/.test(C['']) && /1 in queue/.test(C['']) && /2 missed/.test(C['']), 'Dashboard: Overall box first, 4 of 6 SOs, 1 in queue, 2 missed');
+ok( /67%/.test(C.scheduled) && /2 of 3 SOs/.test(C.scheduled) && /1 expected/.test(C.scheduled) && /1 by courier/.test(C.scheduled), 'Dashboard: scheduled card 67% (2 of 3), 1 expected, 1 by courier');
 ok(/50%/.test(C.same_day) && /1 in queue/.test(C.same_day) && /2 missed/.test(C.same_day), 'Dashboard: same-day card 50%, 1 in queue, 2 missed');
 ok(/100%/.test(C.walkin) && d.hasType, 'Dashboard: walk-in card shown; Released today has a Type column');
 ok(d.view === 'pk-report' && d.t === 'same_day', 'Dashboard: clicking a card opens that type in the Report');

@@ -14309,3 +14309,6 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   arrived, missed today, by courier; walk-in card only when there is one. Clicking a card opens that type in the Report
   (`state.pkrType`). Released today table gained a Type column. Same type rule as the Report (`vKindD` = tickets' most
   common kind). Test added to `tools/sim_hatid_pk_types.mjs` (11 checks).
+- **2026-12-01 — Dashboard Overall box + full-width pages.** The Today card's first box is now **Overall** (all
+  types, same figures; click opens the Report's All tab). HATID `main` and the day bar no longer cap at 1200px —
+  every page uses the full screen width (padding 24px).
