@@ -14250,3 +14250,21 @@ Commits `bde0793`, `1929f4e`, `2f1cb9b` — `holiday-theme.js` only, live in eve
 - No weapons in any look — the look's `hat` is the badge on profile-photo frames (Bonifacio 🗡️ removed).
 - Themes refresh by themselves every 10 min; a code change needs one reload (the new-version banner offers it).
 - Test: run the file in a node vm and print `HolidayTheme.occasionFor(date)` per date (scratch script, not committed).
+
+## What was changed on 2026-12-01 (session — CWLI starts on HATID)
+CWLI team (Rommel): Michael Delos Reyes approves; Hannah Rabo = scheduler + Sales Support + Logistics (temporary);
+Rodelio Genesis verifies loads (Logistics, = Roy of WCL); Julius Labra (warehouse supervisor) = Warehouse. Same process as
+WCL, fewer people. Erma and Mira are WCLI/MSSI only. CWLI clients pick up at the Cebu plant. Cost visibility: manager decides.
+- **Signing steps per pool** (`supabase_hatid_pool_sign_steps.sql`, migration `hatid_pool_sign_steps`, SCM project):
+  `logistics_pools.schedule_steps` (subset of review/confirm/approve, approve required, default all three); CWLI = ['approve'].
+  `job_sched_status_after(pool, after)` / `job_sched_step_of(status)`; `job_schedule_action` follows the pool's list.
+  App: `poolSchedSteps`, `schedStatusAfter`; submit label follows the first step; stepper shows "not needed for <pool>";
+  printed form leaves out unused steps; Fleet › Pools › Edit pool has the two checkboxes. Practice `d-sign-short`
+  (`PR.stepsOv` makes the practice pool one-step; cleared on start/exit).
+- **CWLI Plant pick-up site** (`supabase_hatid_cwli_site.sql`, migrations `hatid_cwli_site` (SCM) + `jobboard_users_cwli_site`
+  (Modcraft)): site 'cwli' allowed on job_staff/pk_orders/pk_visits/pk_tv_slides, prefix CW, trigger `pk_site_guard` (CWLI →
+  cwli; non-CWLI on cwli → plant1; update mismatch raises). App: `PK_SITE_CO` (plant1 MSSI/WCLI, annex WCLI, cwli CWLI),
+  `pkMySites`, `pkSiteForCo`, `pkSiteOpts`, `pkFillSiteSelects` (site boxes show only the person's sites; "All sites"
+  remembered per box in data-all), `pkSiteCode`. TV `?tv=cwli`. job-staff-sync v13 accepts 'cwli'; Command Center option.
+- Hannah, Rodelio, Julius set to CWLI Plant in BOTH jobboard_users and job_staff (Julius: job_staff after first login sync).
+- Test `tools/sim_hatid_cwli.mjs` (14 checks). Hannah has no signature/passcode yet — she sets them on her first schedule.
