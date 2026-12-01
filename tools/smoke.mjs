@@ -3691,6 +3691,18 @@ const PROFILES = {
             if (co) co.value = saved.co;
           }
         }, { openCount: 1, openPipeline: 1500, additional: 1 });
+      /* RCW, 2026-12-01: four Final Quotations approved 28 Nov (P2.78M) were filed as additional
+         orders of QT-W00000284, which is still awaiting the client. Won was decided by the ROOT only,
+         so none of it counted. Each approved quotation now counts; unapproved ones never do. */
+      if (typeof window._rollupJobs === 'function')
+        check('_rollupJobs: an approved additional order counts as won even when its root is not', () => {
+          const j = window._rollupJobs([
+            { id: 'QT-TEST-A1', status: 'IQ Awaiting Client Approval', value: 1000 },
+            { id: 'QT-TEST-A2', status: 'FQ Approved', clientApproved: true, clientApprovedAt: '2026-11-28', value: 300, additionalFrom: 'QT-TEST-A1' },
+            { id: 'QT-TEST-A3', status: 'IQ Locked', value: 50, additionalFrom: 'QT-TEST-A1' }
+          ])[0];
+          return { won: !!j.won, wonRevenue: j.wonRevenue, members: (j.wonMembers || []).length };
+        }, { won: true, wonRevenue: 300, members: 1 });
       /* Rommel, 2026-08-21: "check if the time counter of order actually consider holiday...
          today is holiday" -- PH_HOL is a hand-typed, static list of fixed 2026 dates; the
          mechanism that reads it (calcWorkingMinutes, the fabrication/installation holiday-premium

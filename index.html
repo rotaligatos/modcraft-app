@@ -3159,7 +3159,7 @@ var KPI_DEFS = {
   totalQuotes:{label:'Total quotations',icon:'ti-receipt-2',color:'navy',fmt:'number',calc:function(){return _reportEntries().length;}},
   winRate:{label:'Win rate',icon:'ti-target',color:'teal',fmt:'pct',calc:function(){
     var jobs=_rollupJobs(_reportEntries());
-    var won=jobs.filter(function(j){return _isClientApprovedEntry(j.root);}).length;
+    var won=jobs.filter(function(j){return j.won;}).length;
     return jobs.length?Math.round(won/jobs.length*100):0;
   }},
   revenueYTD:{label:'Revenue YTD',icon:'ti-currency-peso',color:'amber',fmt:'money',calc:function(){return _reportRevenueYTD();}},
@@ -4367,15 +4367,16 @@ function _dashMetrics(entries){
   // own separate quotation — otherwise a tile total and this widget's total differ by one for
   // every additional order that exists (e.g. QT-W00000095, an additional order from QT-W00000058).
   var jobs=(typeof _rollupJobs==='function')?_rollupJobs(all)
-    :all.map(function(e){return {root:e,members:e?[e]:[],revenue:parseFloat(e&&e.value)||0,extras:0};});
+    :all.map(function(e){var v=parseFloat(e&&e.value)||0,w=_isClientApprovedEntry(e);return {root:e,members:e?[e]:[],revenue:v,extras:0,won:w,wonRevenue:w?v:0,wonMembers:w?[e]:[]};});
   m.additional=jobs.reduce(function(s,j){return s+j.extras;},0);
   jobs.forEach(function(j){
     var e=j.root, v=j.revenue;
     var st=_normalizeStatusLabel(e.status||'');
     statusCount[st]=(statusCount[st]||0)+1;
-    var won=_isClientApprovedEntry(e);
+    var won=j.won;
     var dead=(st==='Declined');
-    if(won){ m.wonCount++; m.wonRevenue+=v; }
+    if(won){ m.wonCount++; m.wonRevenue+=j.wonRevenue;
+      if(!dead&&st!=='Draft'&&v>j.wonRevenue) m.openPipeline+=v-j.wonRevenue; }   // its unapproved parts are still open
     else if(!dead&&st!=='Draft'){ m.openCount++; m.openPipeline+=v; }
     if(st!=='Draft'&&!dead) m.issued++;
     if(st==='IQ Awaiting Client Approval'||st==='FQ Awaiting Client Approval'){
@@ -14786,10 +14787,15 @@ function _rollupJobs(entries){
   (entries||[]).forEach(function(e){
     if(!e||!e.id) return;
     var r=rootOf(e), rid=String(r.id);
-    if(!jobs[rid]){ jobs[rid]={root:r, members:[], revenue:0, extras:0}; order.push(rid); }
+    if(!jobs[rid]){ jobs[rid]={root:r, members:[], revenue:0, extras:0, won:false, wonRevenue:0, wonMembers:[]}; order.push(rid); }
     var j=jobs[rid];
     j.members.push(e);
     j.revenue+=(e.value||0);
+    // Won is per QUOTATION, then summed for the job. It used to be decided by the ROOT alone, so
+    // approved additional orders on an unapproved root counted for nothing (RCW: W318/320/321/322,
+    // P2.78M approved 28 Nov, all hanging off W284, which is still awaiting the client). Only the
+    // approved quotations' values are won revenue — nothing counts before the client says yes.
+    if(_isClientApprovedEntry(e)){ j.won=true; j.wonRevenue+=(e.value||0); j.wonMembers.push(e); }
     if(e!==r) j.extras++;
   });
   return order.map(function(k){ return jobs[k]; });
@@ -14851,7 +14857,7 @@ function _teamStats(opt){
     // status label — that label is only reachable from Stage 2, so a job the client approved at
     // Stage 1 and never took further counted as unwon. Revenue is the whole job, additional
     // orders included.
-    if(_isClientApprovedEntry(e)){ u.won++; u.revenue+=j.revenue; }
+    if(j.won){ u.won++; u.revenue+=j.wonRevenue; }
   });
   // The response clock lives on the ORDER, not the quotation: received -> sent.
   (typeof pendingOrders!=='undefined'?pendingOrders:[]).forEach(function(o){
@@ -15017,9 +15023,9 @@ function _dashUpdateKPIs(){
   var totalValue=jobs.reduce(function(s,j){return s+j.revenue;},0);
   // Conversion = quotation reached Final Quotation locked (Stage 2 locked)
   // Same test as Team performance and every report — one definition of a win.
-  var wonJobs=jobs.filter(function(j){ return _isClientApprovedEntry(j.root); });
+  var wonJobs=jobs.filter(function(j){ return j.won; });
   var closedN=wonJobs.length;
-  var rev=wonJobs.reduce(function(s,j){return s+j.revenue;},0);
+  var rev=wonJobs.reduce(function(s,j){return s+j.wonRevenue;},0);
   var convRate=total?Math.round(closedN/total*100):0;
   // Win rate by project cost, requested alongside the count-based rate: total value of
   // client-approved final quotations / total value of all quotations in the period. A handful
@@ -15192,13 +15198,12 @@ function _dashUpdateKPIs(){
   // pipeline, not revenue — and ignored the date range, so it disagreed with the Revenue tile.
   var monthly=[0,0,0,0,0,0,0,0,0,0,0,0];
   var chartYear=(toVal||fromVal||'').substring(0,4)||yearStr;
-  jobs.forEach(function(j){
-    if(!_isClientApprovedEntry(j.root)) return;
-    var d=String(j.root.clientApprovedAt||j.root.created||'');
+  jobs.forEach(function(j){ j.wonMembers.forEach(function(x){
+    var d=String(x.clientApprovedAt||x.created||'');
     if(d.substring(0,4)!==chartYear) return;
     var mo=parseInt(d.substring(5,7),10)-1;
-    if(mo>=0&&mo<=11) monthly[mo]+=j.revenue;
-  });
+    if(mo>=0&&mo<=11) monthly[mo]+=(x.value||0);
+  }); });
   drawChart('dash-chart',monthly.map(function(v){return Math.round(v/1000);}),null);
 
   _renderOrderQueueCard(teamCo, all, true);
@@ -17504,7 +17509,7 @@ function _repFilterClear(){
 function renderRepOverview(){
   var w=el('rep-ov-kpis'); if(!w) return;
   var jobs=_rollupJobs(_reportEntries());
-  var won=jobs.filter(function(j){return _isClientApprovedEntry(j.root);}).length;
+  var won=jobs.filter(function(j){return j.won;}).length;
   var tiles=[
     {lbl:'Total quotations', val:String(KPI_DEFS.totalQuotes.calc()), col:'navy', sub:jobs.length+' job'+(jobs.length===1?'':'s')+' once additional orders roll up'},
     {lbl:'Win rate', val:KPI_DEFS.winRate.calc()+'%', col:'teal', sub:won+' won (client approved the Final Quotation)'},
@@ -18083,12 +18088,11 @@ function _reportRevenueYTD(){
   var year=String(new Date().getFullYear()), dated=!!(_repFrom()||_repTo());
   var jobs=_rollupJobs(_reportEntries());
   var total=0;
-  jobs.forEach(function(j){
-    if(!_isClientApprovedEntry(j.root)) return;
-    var d=j.root.clientApprovedAt||j.root.created||'';
+  jobs.forEach(function(j){ j.wonMembers.forEach(function(x){
+    var d=x.clientApprovedAt||x.created||'';
     if(!dated&&String(d).indexOf(year)!==0) return;
-    total+=j.revenue;
-  });
+    total+=(x.value||0);
+  }); });
   return Math.round(total);
 }
 
@@ -18167,13 +18171,12 @@ function _reportRevenueTrend(){
   var year=_reportTrendYear();
   var monthNames=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   var monthly=[0,0,0,0,0,0,0,0,0,0,0,0];
-  _rollupJobs(_reportEntries()).forEach(function(j){
-    if(!_isClientApprovedEntry(j.root)) return;
-    var d=j.root.clientApprovedAt||j.root.created||'';
+  _rollupJobs(_reportEntries()).forEach(function(j){ j.wonMembers.forEach(function(x){
+    var d=x.clientApprovedAt||x.created||'';
     if(String(d).indexOf(String(year))!==0) return;
     var mo=parseInt(String(d).substring(5,7),10)-1;
-    if(mo>=0&&mo<=11) monthly[mo]+=j.revenue;
-  });
+    if(mo>=0&&mo<=11) monthly[mo]+=(x.value||0);
+  }); });
   var targetK=(reportTargets.monthlyRevenue>0)?Math.round(reportTargets.monthlyRevenue/1000):null;
   return monthNames.map(function(m,i){
     return {month:m+' '+year, actual:Math.round(monthly[i]/1000), target:targetK};
