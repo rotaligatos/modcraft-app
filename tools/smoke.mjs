@@ -7273,6 +7273,17 @@ const PROFILES = {
          _sigPendingFor() saw nothing and the bar offered the button again. Proven live as Raven:
          1 row through RLS, 2 through the new sig_pending_on() RPC. The same pattern sits in the data
          three times from 2026-10-20. Four guards, checked against the real functions. */
+      /* 2026-12-02 (QT-C00000039): mobilization accommodation from the calculator had no remove. */
+      check('Remove accommodation clears the planner accommodation from mobilization', () => {
+        const w = window, k = { c: w._confirm, r: w.recalc, l: w.logActivity, mc: w.qMobCalc, ma: w.qMobAccom, st: w.qStage };
+        try {
+          w._confirm = (m, cb) => cb(); w.recalc = () => {}; w.logActivity = () => {}; w.qStage = 1;
+          w.qMobAccom = { total: 9500, detail: { nights: 1, workers: 5, pricePerNight: 1900 } };
+          w.qMobCalc = { lines: [], accomMode: 'split', travelNights: 1, accomTotal: 9500, accomPerNight: 1900, accomWorkers: 5, accomNights: 1, accomMobTotal: 9500, transportTotal: 0 };
+          w._mobRemoveAccom();
+          return w.qMobAccom === null && w.qMobCalc.accomMobTotal === 0 && w._mobCalcAccomMob(w.qMobCalc) === 0;
+        } finally { w._confirm = k.c; w.recalc = k.r; w.logActivity = k.l; w.qMobCalc = k.mc; w.qMobAccom = k.ma; w.qStage = k.st; }
+      }, true);
       /* 2026-12-01: a routed cost-factor override could only be approved — its window had no Reject. */
       check('Override window: Reject shows for a routed request and rejects it through doApprovalAction', () => {
         const w = window, keepD = w.doApprovalAction, keepI = w._pendingOverrideNotifIdx, keepN = w.NOTIFS;
