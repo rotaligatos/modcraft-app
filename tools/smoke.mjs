@@ -8389,6 +8389,23 @@ const PROFILES = {
           },
           { freeDrop: 1680, freePrinted: true, creditDrop: 1120, creditPrinted: true, fqFollows: 1000, fqOwn: 400, s1Kept: 1000 });
       }
+      /* 2026-12-03: printout column header follows whether the quotation actually bills material. */
+      if (typeof window._quotBillsMaterials === 'function') {
+        check('Printout header: Total Material & Fabrication only when material is billed',
+          () => {
+            const w = window, k = w.qChargeMatHw;
+            const H = () => /Total Material &amp; Fabrication/.test(w._buildPrintBody()) ? 'M&F' : 'F';
+            try {
+              w.initQuotation(); w.qFabMode = 'services';
+              w.qAreas[0].svcItems = [{ svcIdx: 0, qty: 10 }]; w.qAreas[0].matItems = []; w.qChargeMatHw = true; w.recalc(); const svcOnly = H();
+              w.qAreas[0].matItems = [{ name: 'Board', qty: 2, price: 3000 }]; w.recalc(); const withMat = H();
+              w.qChargeMatHw = false; w.recalc(); const notCharged = H();
+              w.qAreas[0].outsourceMaterials = [{ name: 'Marine ply', qty: 1, price: 2000 }]; w.recalc(); const outsrc = H();
+              return { svcOnly, withMat, notCharged, outsrc };
+            } finally { w.qChargeMatHw = k; }
+          },
+          { svcOnly: 'F', withMat: 'M&F', notCharged: 'F', outsrc: 'M&F' });
+      }
       /* 2026-12-03: number of site visits — each visit is charged. */
       if (typeof window._svVisits === 'function') {
         check('Site visit: each visit is charged and the printout says how many',
