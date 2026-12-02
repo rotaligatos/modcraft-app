@@ -8379,15 +8379,66 @@ const PROFILES = {
               w.onSiteVisitBillingChange('free');
               const freeDrop = Math.round(g0 - w._pCalc.grand), freePrinted = /Site visit — free of charge/.test(w._buildPrintBody());
               w.onSiteVisitBillingChange('charged');
-              w.qSvCredit = { on: true, serial: 'QT-W00000999', amount: 1000 }; w.recalc();
+              w.qSvCredit = { on: true, serial: 'QT-W00000999', amount: 1000, verified: true }; w.recalc();
               const creditDrop = Math.round(g0 - w._pCalc.grand), creditPrinted = /Less: site visit fee already paid \(QT-W00000999\)/.test(w._buildPrintBody());
               w.qStage = 2; w.fqInitialized = false; w.initFinalQuotation(); w.recalcFQ(); const fqFollows = w._pCalc.svCredit;
-              w.fqSvCredit = { on: true, serial: '', amount: 400 }; w.recalcFQ(); const fqOwn = w._pCalc.svCredit;
+              w.fqSvCredit = { on: true, serial: 'QT-W00000998', amount: 400, verified: true }; w.recalcFQ(); const fqOwn = w._pCalc.svCredit;
               w.qStage = 1; w.recalc(); const s1Kept = w._pCalc.svCredit;
               return { freeDrop, freePrinted, creditDrop, creditPrinted, fqFollows, fqOwn, s1Kept };
             } finally { w.qStage = 1; w.fqSvCredit = null; w.qSvCredit = { on: false, serial: '', amount: 0 }; if (svc && keepSvc != null) svc.value = keepSvc; }
           },
           { freeDrop: 1680, freePrinted: true, creditDrop: 1120, creditPrinted: true, fqFollows: 1000, fqOwn: 400, s1Kept: 1000 });
+      }
+      /* 2026-12-03: number of site visits — each visit is charged. */
+      if (typeof window._svVisits === 'function') {
+        check('Site visit: each visit is charged and the printout says how many',
+          () => {
+            const w = window, svc = document.getElementById('cl-service'), keepSvc = svc ? svc.value : null;
+            try {
+              w.initQuotation(); if (svc) svc.value = 'Fabrication only';
+              w.qFabMode = 'carcass'; w.qAreas[0].items = [{ type: 'Kitchen Base Cabinet', qty: 3 }];
+              Object.assign(w.qSiteVisit, { enabled: true, fee: 1500, chargeMode: 'separate', locations: 1, areasPerLocation: 1, visits: 3 });
+              w.recalc();
+              return { cost: w._pCalc.svCost, printed: /Site visit \(3 visits\)/.test(w._buildPrintBody()), oldSaveIsOne: (delete w.qSiteVisit.visits, w.getSiteVisitCost()) };
+            } finally { if (svc && keepSvc != null) svc.value = keepSvc; }
+          },
+          { cost: 4500, printed: true, oldSaveIsOne: 1500 });
+      }
+      /* 2026-12-03: a site visit deduction only counts when it points to a real, issued,
+         site-visit-only quotation of the same client, not already deducted elsewhere. No typed amount. */
+      if (typeof window._svCreditLookup === 'function') {
+        const svOut = await (async () => {
+          const w = window, keep = { sr: w.supaReady, gs: w.supaGetState, sp: w.supa, la: w.logActivity, q: w.qSerial };
+          const states = {
+            'QT-W00000101': { client: { bizname: 'ACME Corp' }, siteVisit: { onlyRequest: true }, locked: true, pCalc: { grand: 1680, vatAmt: 180 } },
+            'QT-W00000102': { client: { bizname: 'ACME Corp' }, siteVisit: { onlyRequest: false }, locked: true, pCalc: { grand: 1680, vatAmt: 180 } },
+            'QT-W00000103': { client: { bizname: 'ACME Corp' }, siteVisit: { onlyRequest: true }, locked: false, pCalc: { grand: 1680, vatAmt: 180 } },
+            'QT-W00000104': { client: { bizname: 'Other Inc.' }, siteVisit: { onlyRequest: true }, locked: true, pCalc: { grand: 1680, vatAmt: 180 } },
+            'QT-W00000105': { client: { bizname: 'ACME Corp' }, siteVisit: { onlyRequest: true }, locked: true, pCalc: { grand: 1120, vatAmt: 120 } } };
+          const usedBy = { 'QT-W00000105': [{ serial: 'QT-W00000200', svCredit: { serial: 'QT-W00000105', verified: true }, fqSvCredit: null }] };
+          try {
+            w.initQuotation(); document.getElementById('cl-bizname').value = 'ACME CORP.';
+            w.supaReady = () => true; w.logActivity = () => {};
+            w.supaGetState = sr => Promise.resolve(states[sr] || null);
+            let lastSerial = '';
+            w.supa = { from: () => ({ select: () => ({ or: q => { const m = q.match(/eq\.(QT-[A-Z0-9]+)/); return Promise.resolve({ data: usedBy[m && m[1]] || [] }); } }) }) };
+            const tryIt = async sr => {
+              document.getElementById('svc-on').checked = true;
+              document.getElementById('svc-serial').value = sr; w.onSvCreditChange();
+              await new Promise(r => setTimeout(r, 30));
+              return w.qSvCredit.verified ? Math.round(w.qSvCredit.amount) : 'refused';
+            };
+            const r = {};
+            for (const sr of ['QT-W00000101', 'QT-W00000102', 'QT-W00000103', 'QT-W00000104', 'QT-W00000105', 'QT-W00000999']) r[sr] = await tryIt(sr);
+            r.noTypedAmount = !document.querySelector('input#svc-amount');
+            return r;
+          } catch (e) { return { err: String(e) }; }
+          finally { w.supaReady = keep.sr; w.supaGetState = keep.gs; w.supa = keep.sp; w.logActivity = keep.la; w.qSvCredit = { on: false, serial: '', amount: 0 }; }
+        })();
+        check('Site visit deduction: only a real, issued, same-client site-visit-only quotation not used elsewhere',
+          () => svOut,
+          { 'QT-W00000101': 1500, 'QT-W00000102': 'refused', 'QT-W00000103': 'refused', 'QT-W00000104': 'refused',
+            'QT-W00000105': 'refused', 'QT-W00000999': 'refused', noTypedAmount: true });
       }
       /* 2026-12-02: the Cost Report counts the Settings installation contingency + margin
          (priced into older locked quotations) as profit, not cost. */
