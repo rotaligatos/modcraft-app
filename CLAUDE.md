@@ -14370,3 +14370,13 @@ lines before September alone). Rommel: the log is for changes to that quotation 
   Fridge Cabinet reference size, Slatwall PPIC capacity, the 30% discount buffer on everything.
 - W460 is set as Subsidiary (no VAT) though Estudio La Fuerza looks like an outside client.
 - First real quotation log view after the log change not yet seen.
+
+### Same day — envelope no longer repeats what the bell shows (`77c59e7`)
+Rommel: the bell and the envelope looked redundant. Every approval request, outcome and signature event also sends a
+message (ctx `approval_request:` / `approval_reassign:` / `approval_result:` / `override_approved:` / `signature_*:`), so
+one event showed as a bell count AND an unread message. `_msgIsRequestEcho(m)` keeps those out of `messagesData` (both
+loaders and the sender's own push), so they are not listed, counted or toasted in the envelope. They are still written
+to Messages (Sheet + Supabase) and still go out by email and Google Chat. Kept in the envelope: person-to-person messages
+(ctx = open serial or '') and alerts with no bell entry (`no_approver`, `no_signatory`, `pin_reset`, `delegation`,
+`supa_*`, `accom_exception`, order assigned). Option 2 (merge both icons into one with tabs) was offered, not chosen.
+⚠ A new app-sent message about a request must use one of those ctx prefixes, or it shows in both places again.
