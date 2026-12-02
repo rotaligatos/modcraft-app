@@ -14546,3 +14546,6 @@ discount reduces the price again (both apply). A warning in the override window 
 - First real use of the site visit deduction and free billing.
 - Still open from the day-rate review: overhead resting on 1 team (PPIC teamsPerDay 1), meals for 4 vs wages for 2.
 - `qaqcCabPerDay` saved as 24 (agreed 20) — Rommel's call.
+- **2026-12-03 — "pair" unit added** (`68f5f43`): Outsource rows (`renderOutsourceSection`) and typed-in BOM item rows
+  (free-text mode in `renderBOMSection`) now offer **pair**, between set and lot. Both unit lists are hand-written
+  `<option>` strings in two places — add a new unit to both.
