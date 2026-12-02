@@ -14565,3 +14565,11 @@ discount reduces the price again (both apply). A warning in the override window 
 - Meals/allowance for 4 people stays (supervisor + designer join on site; outside Metro they stay full-time;
   in Metro the extra is kept as a buffer for when the client asks for them). Do not "fix" this.
 - QA/QC capacity 24 per person per day is correct (not 20).
+
+# OPEN — updated 2026-12-03 (installation review closed)
+- Closed, do not re-raise: overhead on one team / 70-30 split, meals for 4 vs wages for 2, qaqcCabPerDay
+  (24 is correct), assembly on top of installation, per-type capacity.
+- Still open: first real use of the site visit deduction and free site visit billing.
+- Still open (earlier, unchanged): Fridge Cabinet reference size, Slatwall PPIC capacity, the 30% discount
+  buffer on everything, W460 set as Subsidiary though the client looks external, clear User Roles R1
+  (~2026-12-05/06), phone alerts for approvers, Wufoo key rotation.
