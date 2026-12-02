@@ -7284,7 +7284,12 @@ const PROFILES = {
           const b = w._mobPlannerZone() === 'mnl-z2' && w._isHomeZone() === false;
           w.mobilityState.zone = 'mnl-z1';
           const c = w._mobPlannerZone() === 'mnl-z1' && w._isHomeZone() === true;
-          return a && b && c;
+          w._mobCalcZoneSet = () => 'cebu'; w.mobilityState.zone = ''; w.qMobCalc = { zoneId: 'ceb-a' }; w.mobilityState.destination = 'Makati City';
+          const d = w._mobPlannerZone() === 'ceb-luz' && w._isHomeZone() === false;
+          w.mobilityState.destination = 'Davao City';
+          const e = w._mobPlannerZone() === 'ceb-min';
+          w.mobilityState.destination = '';
+          return a && b && c && d && e;
         } finally { w._mobCalcZoneSet = k.zs; w.mobilityState.zone = k.z; w.qMobCalc = k.mc; }
       }, true);
       /* 2026-12-02 (QT-C00000039): mobilization accommodation from the calculator had no remove. */
