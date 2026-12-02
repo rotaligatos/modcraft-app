@@ -14401,3 +14401,26 @@ Rommel chose to change only QA/QC for now:
   the day rate with QA/QC inside it.
 - ⚠ A node heredoc dropped the `\'` escapes again and broke the script parse; caught by the smoke gate before push.
   For any string containing an apostrophe, use the Edit tool or avoid the apostrophe.
+
+### Same day — site & access fees charged only when ticked (`2c170d7`)
+Elevator/stair ₱500, parking/permit ₱400, after-hours ₱150 sat in the installer day rate, so every job paid all three
+every install day, grown by cabinet size (~₱11,500 before markup on W460). Rommel chose option 2 (tick boxes) over
+"remove and use Other Cost".
+- `_instCalc({sitePerJob:true})` leaves them out of the day rate.
+- **Where:** quotation → Installation card (service = Fabrication with Installation), under the line items, section
+  "Site & access fees (tick only what this site needs)"; both stages (`_siteFeeTicksHtml(1|2)`). All off by default.
+- `qSiteFees` {fee label → true}, one set per quotation (a site fact, shared by both stages), saved in state
+  (`siteFees`) and option snapshots. Keyed by the label in Settings — renaming a fee in Settings un-ticks it.
+- Ticked fee = cost × (1+contingency)(1+margin) × install days; install days = ceil(Σ qty × size factor ÷ per-type
+  PPIC capacity) (`_instTeamDays`). `getInstCostByType` now wraps `_instCostByTypeCore` and adds it;
+  `_instSiteLast` {amt, days, perDay} feeds the "Charged: … × N install days" line on the card.
+- Not shown separately on the client printout — folded into the Installation (or Mobilization & Installation) figure.
+  Offered to show it as its own line; not requested.
+- `_instSiteJobOn` + `qInstSiteJob`/`fqInstSiteJob`: quotations locked earlier keep their figure and show no tick boxes
+  until unlocked; once unlocked, the old automatic fees drop and must be ticked if the site needs them.
+- Settings → Cost Breakdown → Installation → Site & Access Fees card has a note saying how they are charged; amounts
+  are still set there.
+- Remaining day-rate items for Rommel: Settings' 15% + 30% on top of the quotation's markups, overhead on 1 team,
+  meals for 4 vs wages for 2.
+- ⚠ `index.html`'s working copy flipped to CRLF mid-session; patch scripts must detect `\r\n` (see the p14 pattern:
+  convert `\n` in both pattern and replacement when the file has CRLF). Write patch scripts with the Write tool.
