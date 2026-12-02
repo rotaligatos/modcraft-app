@@ -8344,19 +8344,15 @@ const PROFILES = {
           { same: { clears: 0, updates: 0, reps: 1 }, priced: { clears: 1, updates: 1 }, shorter: { clears: 1, updates: 1 },
             extraCol: { clears: 1, updates: 1 }, readFailed: { clears: 1, updates: 1 } });
       }
-      /* 2026-12-02: "Message sent to …" went into whatever quotation was open. */
-      if (typeof window._msgLogSerial === 'function') {
-        check('Messages log on the quotation they are about, not on whatever is open',
-          () => {
-            const w = window, keep = w.qSerial;
-            try {
-              w.qSerial = 'QT-W00000460.R1';
-              return [w._msgLogSerial('signature_request:checked:QT-W00000460'), w._msgLogSerial('delegation'),
-                      w._msgAboutOpenQuot('Please check the pricing'), w._msgAboutOpenQuot('Pls check W460 mobilization'),
-                      w._msgAboutOpenQuot('see QT-W00000460'), w._msgAboutOpenQuot('W4601 is different')];
-            } finally { w.qSerial = keep; }
-          },
-          ['QT-W00000460', '', '', 'QT-W00000460', 'QT-W00000460', '']);
+      /* 2026-12-02: a quotation's log shows changes to that quotation only. Messages, settings,
+         price-list and backup lines were filed on whatever quotation was open. */
+      if (typeof window._isQuotLogLine === 'function') {
+        check('Quotation log hides lines that are not changes to the quotation',
+          () => ['Message sent to Raven Reyes', '[x@y on this device] Message sent to Karen Dolor (URGENT)',
+                 'Cost detail saved to Drive folder (QT-W1)', 'Project List statuses corrected — 2 updated.',
+                 'Quotation locked.', 'Changed: Total ₱1 → ₱2 (+₱1)', 'Signature requested — Checked by → Karen Dolor']
+                .map(window._isQuotLogLine),
+          [false, false, false, false, true, true, true]);
       }
       /* 2026-12-02 QT-W00000460: zone per diem + accommodation billed on top of the planner's,
          and grown by cabinet size. Fix removes what the planner covers, adds the rest once per
