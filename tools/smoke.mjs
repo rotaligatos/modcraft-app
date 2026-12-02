@@ -7273,6 +7273,20 @@ const PROFILES = {
          _sigPendingFor() saw nothing and the bar offered the button again. Proven live as Raven:
          1 row through RLS, 2 through the new sig_pending_on() RPC. The same pattern sits in the data
          three times from 2026-10-20. Four guards, checked against the real functions. */
+      /* 2026-12-02 (QT-C00000039): a Cebu job's planner sat on Manila "Z3 Visayas", so the Metro Cebu
+         no-accommodation rule never applied. The planner zone now stays in the quotation's own set. */
+      check('Planner zone: a Manila zone on a Cebu job is ignored, Metro Cebu restricts accommodation', () => {
+        const w = window, k = { zs: w._mobCalcZoneSet, z: w.mobilityState.zone, mc: w.qMobCalc };
+        try {
+          w._mobCalcZoneSet = () => 'cebu'; w.mobilityState.zone = 'mnl-z3'; w.qMobCalc = { zoneId: 'ceb-a' };
+          const a = w._mobPlannerZone() === 'ceb-a' && w._isHomeZone() === true;
+          w._mobCalcZoneSet = () => 'manila'; w.mobilityState.zone = 'ceb-b'; w.qMobCalc = { zoneId: 'mnl-z2' };
+          const b = w._mobPlannerZone() === 'mnl-z2' && w._isHomeZone() === false;
+          w.mobilityState.zone = 'mnl-z1';
+          const c = w._mobPlannerZone() === 'mnl-z1' && w._isHomeZone() === true;
+          return a && b && c;
+        } finally { w._mobCalcZoneSet = k.zs; w.mobilityState.zone = k.z; w.qMobCalc = k.mc; }
+      }, true);
       /* 2026-12-02 (QT-C00000039): mobilization accommodation from the calculator had no remove. */
       check('Remove accommodation clears the planner accommodation from mobilization', () => {
         const w = window, k = { c: w._confirm, r: w.recalc, l: w.logActivity, mc: w.qMobCalc, ma: w.qMobAccom, st: w.qStage };
