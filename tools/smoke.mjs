@@ -7273,6 +7273,24 @@ const PROFILES = {
          _sigPendingFor() saw nothing and the bar offered the button again. Proven live as Raven:
          1 row through RLS, 2 through the new sig_pending_on() RPC. The same pattern sits in the data
          three times from 2026-10-20. Four guards, checked against the real functions. */
+      /* 2026-12-02: CWLI Luzon / Mindanao zones (copied from Manila Z3 / Z4) in the calculator and installation. */
+      check('CWLI Luzon/Mindanao zones exist in the calculator and installation, and are suggested from the location', () => {
+        const w = window;
+        const ids = w.MOB_ZONES.cebu.zones.map(z => z.id);
+        const luz = w.MOB_ZONES.cebu.zones.find(z => z.id === 'ceb-luz'), z3 = w.MOB_ZONES.manila.zones.find(z => z.id === 'mnl-z3');
+        const lines = luz && JSON.stringify(luz.lines) === JSON.stringify(z3.lines);
+        const keep = w.mobilityState.destination, loc = document.getElementById('cl-location'), lv = loc && loc.value;
+        if (loc) loc.value = ''; w.mobilityState.destination = 'Davao City';
+        const sm = w._mobCalcSuggestZone('cebu') === 'ceb-min';
+        w.mobilityState.destination = 'Makati City';
+        const sl = w._mobCalcSuggestZone('cebu') === 'ceb-luz';
+        w.mobilityState.destination = 'Lapu-Lapu, Cebu';
+        const sa = w._mobCalcSuggestZone('cebu') === 'ceb-a';
+        w.mobilityState.destination = keep; if (loc) loc.value = lv;
+        const inst = w.INST_ZONES.some(z => z.key === 'cebuLuz') && w.INST_ZONES.some(z => z.key === 'cebuMin')
+          && w.INST_COST.zoneAddons.cebuMin.accommodation === 2000 && w.INST_ZONE_ADDON_DEFAULTS.cebuLuz.perDiem === 1000;
+        return ids.includes('ceb-luz') && ids.includes('ceb-min') && lines && sm && sl && sa && inst;
+      }, true);
       /* 2026-12-02 (QT-C00000039): a Cebu job's planner sat on Manila "Z3 Visayas", so the Metro Cebu
          no-accommodation rule never applied. The planner zone now stays in the quotation's own set. */
       check('Planner zone: a Manila zone on a Cebu job is ignored, Metro Cebu restricts accommodation', () => {

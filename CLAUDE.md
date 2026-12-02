@@ -14319,5 +14319,4 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
 - Planner zone follows the quotation's company (`_mobPlannerZone`): Cebu jobs see only ceb-a/b/c/ii + new
   planner-only `ceb-luz` / `ceb-min` (picked from location); a zone from the other set is ignored. `_isHomeZone`
   uses it. QT-C00000039 had sat on Manila Z3, bypassing the Metro Cebu no-accommodation rule.
-- **WAITING ON CWLI PRICING (Rommel):** the calculator's Cebu set (MOB_ZONES.cebu) has no Luzon/Mindanao zone,
-  so a CWLI job there is costed with Metro Cebu lines. Add those zones only once CWLI pricing is final.
+- **CWLI Luzon/Mindanao zones set up (Rommel, 2026-12-02), as copies until CWLI pricing is final:** calculator `ceb-luz` = Manila Z3 lines, `ceb-min` = Manila Z4 lines (incl. BARMM); installation `cebuLuz` 1000/1500/3d, `cebuMin` 1200/2000/3d (`INST_ZONE_ADDON_DEFAULTS` back-fills them into saved settings). Suggested from the location. Revise when CWLI pricing is set.
