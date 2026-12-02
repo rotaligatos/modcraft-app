@@ -1907,7 +1907,9 @@ const PROFILES = {
             if (document.getElementById('cl-service') && saved.clService != null) document.getElementById('cl-service').value = saved.clService;
           }
         }, { fieldGone: true, overrideGone: true, oldTemplateIgnoredSafely: true,
-             stage1: [65570.97, 19016.26, 4250], stage2: [62434.97, 19016.26, 4250] });
+             /* 2026-12-02: QA/QC moved out of the day rate to once per job (instBase -460.83 = 5 units x
+                P241.67 per-unit QA/QC share - 1 QA/QC day P747.50). Baseline re-pinned for that intended change. */
+             stage1: [65054.84, 18555.43, 4250], stage2: [61918.84, 18555.43, 4250] });
       /* Rommel, 2026-09-21 (QT-W00000183): the client already approved the Initial Quotation, and a
          Settings-wide change made afterward (installation team reduced) shifted what the Final
          Quotation computed for Mobilization & Installation -- fabrication itself never moved (that
@@ -8361,6 +8363,26 @@ const PROFILES = {
                  'signature_declined:noted:QT-W1','QT-W00000460','','no_approver:discount','pin_reset','delegation']
                 .map(c => window._msgIsRequestEcho({ ctx: c })),
           [true, true, true, true, false, false, false, false, false]);
+      }
+      /* 2026-12-02: QA/QC out of the day rate, charged per job by cabinets ÷ 20 + zone travel days. */
+      if (typeof window._instQaqcDays === 'function') {
+        check('Installation QA/QC: per job, days = cabinets/20 rounded up + zone extra days; old pricing kept when off',
+          () => {
+            const w = window, k = { IC: w.INST_COST, A: w.qAreas, M: w.qFabMode };
+            try {
+              const za = Object.assign({}, k.IC.zoneAddons, { zq1: { perDiem: 0, accommodation: 0, qaqcDays: 1 }, zq3: { perDiem: 0, accommodation: 0, qaqcDays: 3 } });
+              w.INST_COST = Object.assign({}, k.IC, { zoneAddons: za, qaqcCabPerDay: 20,
+                instQaqc: [{ label: 'Final QA', cost: 1000 }], contingency: 0, profitMargin: 0 });
+              const days = [w._instQaqcDays('zq1', 14), w._instQaqcDays('zq1', 45), w._instQaqcDays('zq3', 60)];
+              w.qFabMode = 'carcass';
+              w.qAreas = [{ name: 'A', items: [{ type: 'Kitchen Base Cabinet', qty: 60 }], svcItems: [], bomItems: [] }];
+              const old1 = w.getInstCostByType('zq3'), old2 = w.getInstCostByType('zq3', { fix: false, qaqcJob: false });
+              const on = w.getInstCostByType('zq3', { qaqcJob: true });
+              const rateNoQa = w._instCalcForZone('zq3', 'Kitchen Base Cabinet', { qaqcPerJob: true });
+              return { days, asIssued: Math.round(old1 - old2), jobQa: Math.round(on - rateNoQa * 60) };
+            } finally { w.INST_COST = k.IC; w.qAreas = k.A; w.qFabMode = k.M; }
+          },
+          { days: [1, 3, 5], asIssued: 0, jobQa: 5000 });
       }
       /* 2026-12-02 QT-W00000460: zone per diem + accommodation billed on top of the planner's,
          and grown by cabinet size. Fix removes what the planner covers, adds the rest once per
