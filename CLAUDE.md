@@ -14380,3 +14380,24 @@ to Messages (Sheet + Supabase) and still go out by email and Google Chat. Kept i
 (ctx = open serial or '') and alerts with no bell entry (`no_approver`, `no_signatory`, `pin_reset`, `delegation`,
 `supa_*`, `accom_exception`, order assigned). Option 2 (merge both icons into one with tabs) was offered, not chosen.
 ⚠ A new app-sent message about a request must use one of those ctx prefixes, or it shows in both places again.
+
+### Same day — installation day rate reviewed; QA/QC charged per job by project size (`e9a7a0d`)
+Day rate ₱24,236/team-day = office overhead ₱7,833 + wages ₱1,832 + meals/allowance ₱2,150 + consumables ₱300 + site
+fees ₱1,050 + QA/QC ₱3,550, then Settings 15% contingency + 30% margin. Crew's own cost ≈ ₱4,282/day; the client pays
+≈ ₱58,600 for that day after the quotation's 10/30/30 and the 30% discount buffer.
+Rommel chose to change only QA/QC for now:
+- QA/QC (the checklist) is out of the day rate (`_instCalc({qaqcPerJob:true})`) and charged per job:
+  **days = ceil(cabinets ÷ `INST_COST.qaqcCabPerDay`) + (zone QA/QC days − 1)**, the zone part being travel, added on
+  top (Rommel's choice over "whichever is larger"). Each day = `instQaqc` total × (1+contingency)(1+margin).
+- `qaqcCabPerDay` default **20 per person**; editable in Settings → Cost Breakdown → Installation → Post-Installation &
+  QA/QC card ("Cabinets one QA/QC person checks per day"); restored by `_applyAppSettings`; needs Save settings.
+- Zone QA/QC days (Zone Add-ons): z1/cebuA 1, z2/cebuB 2, z3/z4/cebuC/inter 3 (cebuLuz/cebuMin default 3).
+- The zone's per-unit extra-QA/QC add-on is removed under the new rule (`_instCalcForZone(..., {qaqcPerJob})`).
+- `_instQaqcJobOn` + `qInstQaqcJob`/`fqInstQaqcJob` (state + snapshots): quotations locked earlier keep their figure.
+- W460: QA/QC ≈ ₱65,400 before markup under the old rule vs ₱10,295 (2 days) — ≈ ₱133,000 off the total once unlocked.
+- 2026-09-13 smoke baseline re-pinned (instBase −₱460.83, matched by hand).
+- Not touched (still open, Rommel's call): site fees charged every day, Settings' 15% + 30% on top of the quotation's
+  markups, overhead resting on 1 team (PPIC teamsPerDay 1), meals for 4 vs wages for 2. The Settings summary still shows
+  the day rate with QA/QC inside it.
+- ⚠ A node heredoc dropped the `\'` escapes again and broke the script parse; caught by the smoke gate before push.
+  For any string containing an apostrophe, use the Edit tool or avoid the apostrophe.
