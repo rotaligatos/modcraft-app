@@ -6766,15 +6766,28 @@ function _instTeamDays(){
 function _siteFeesTicked(){
   return (INST_COST.siteFees||[]).filter(function(f){ return f&&qSiteFees[f.label]; });
 }
+// Installation margin built into the rate (2026-12-02). Settings → Installation adds its own
+// contingency + profit margin to the day cost; the quotation then marks that up again in Cost
+// Factors. Both were set to 0 on 2 Dec 2026, but quotations locked before carry it, frozen. The
+// Cost Report treats it as profit, not cost: _instMarginLast = that amount for the last call.
+var _instQaqcLast=0, _instMarginLast=0;
+function _instRateMargin(opt,siteAmt){
+  var qo=(opt&&(opt.qaqcJob||opt.siteJob))?{qaqcPerJob:!!opt.qaqcJob,sitePerJob:!!opt.siteJob}:null;
+  var b=_instCalc(qo), add=b.contAmt+b.margAmt; if(!(add>0)) return 0;
+  var share=add/(b.total||1);   // part of any marked-up amount that is margin
+  return _instTeamDays()*add+((_instQaqcLast||0)+(siteAmt||0))*share;
+}
 function getInstCostByType(zoneKey,opt){
   var core=_instCostByTypeCore(zoneKey,opt);
   _instSiteLast={amt:0, days:0, perDay:0};
+  _instMarginLast=(core>0)?_instRateMargin(opt,0):0;
   if(!(opt&&opt.siteJob)||!(core>0)) return core;
   var perDay=_siteFeesTicked().reduce(function(s,f){ return s+(parseFloat(f.cost)||0)*(parseFloat(f.count)||1); },0);
   if(!(perDay>0)) return core;
   var mult=(1+(INST_COST.contingency||0)/100)*(1+(INST_COST.profitMargin||0)/100);
   var days=Math.max(1,Math.ceil(_instTeamDays()-1e-9));
   _instSiteLast={amt:perDay*mult*days, days:days, perDay:perDay*mult};
+  _instMarginLast=_instRateMargin(opt,_instSiteLast.amt);
   return core+_instSiteLast.amt;
 }
 function _instSiteJobOn(locked,fq){
@@ -6814,6 +6827,7 @@ function _instCostByTypeCore(zoneKey,opt){
   // (rounded up), plus the zone's extra days for travel (zone QA/QC days − 1), each day charged
   // at the QA/QC checklist cost.
   var _qJob=(_qo&&_qo.qaqcPerJob&&totalUnits>0)?_instCalc(_qo).qaqcJob*_instQaqcDays(zoneKey,totalUnits):0;
+  _instQaqcLast=_qJob;
   // Minimum installation charge. Rommel, 2026-08-13: "when the number of units required is
   // less than 3 use the base price per region as minimum x 3." Confirmed twice over: floored
   // against the TOTAL carcass count across the WHOLE quotation (every type combined, not each
@@ -11860,6 +11874,7 @@ function _recalcCore(fast) {
   var qaqcBase=(ni&&instUnits>0)?calcQAQCCost(mobZoneIdx):0;
   // Installation cost: per-unit price from the Installation cost breakdown
   var instLaborCost = ni ? getInstCostByType(qInstRegion,{planner:qInstPlanner,fix:_instStayFixOn(!!qLocked,false),qaqcJob:_instQaqcJobOn(!!qLocked,false),siteJob:_instSiteJobOn(!!qLocked,false)}) : 0;
+  var _instRateMg = ni ? (_instMarginLast||0) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(qInstRegion);
   // Planner-sourced installation costs
   var instPlannerWorkAccom = ni&&qInstPlanner ? (qInstPlanner.workNightAccom||0) : 0;
@@ -11929,7 +11944,7 @@ function _recalcCore(fast) {
   var premAmt=qPremApproved?afterDWithBonds*premRate/100:0;
   var grand=afterDWithBonds+vatAmt+premAmt;
   // Cache for openPrint()
-  _pCalc={stage:1,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBaseRaw,instBase:instBase,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,biCosts:biCosts,bondState:qBondIns,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:!!qVatApproved,discOn:!!(qDiscApproved&&dA),discPct:qDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!qPremApproved,ni:ni,na:na,
+  _pCalc={stage:1,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBaseRaw,instBase:instBase,instRateMargin:_instRateMg,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,biCosts:biCosts,bondState:qBondIns,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:!!qVatApproved,discOn:!!(qDiscApproved&&dA),discPct:qDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!qPremApproved,ni:ni,na:na,
     regularBase:regularBase,clCost:clCost,bufAmt:discBufAmt,mkAmt:mkAmt,
     discBufAmt:discBufAmt,mssiCommAmt:mssiCommAmt,designerCommAmt:designerCommAmt,
     fabContAmt:regularBase*cf/100,mobContAmt:mobBase*cm/100,instContAmt:(instBase+assmBase)*ci/100,
@@ -17473,6 +17488,29 @@ function _crRenderList(){
   });
   box.innerHTML=h+'</tbody></table></div>';
 }
+// A report saved before 2 Dec 2026 has no instRateMargin. When the quotation's frozen rates carry
+// a Settings installation contingency/margin, estimate it from the saved figures: the installation
+// base less the parts that never carried it (QA/QC visit, planner food/lodging, other costs, the
+// zone's flat per-cabinet add-on), times the margin share. Marked as an estimate on the report.
+function _crWithInstRateMargin(cr,state){
+  if(!cr||cr.instRateMargin!=null) return cr;
+  var ic=state&&state.lockedRates&&state.lockedRates.instCost;
+  if(!ic) return cr;
+  var c=parseFloat(ic.contingency)||0, m=parseFloat(ic.profitMargin)||0;
+  if(!(c>0||m>0)) return cr;
+  var p=state.pCalc||{}, ip=state.instPlanner||{};
+  var za=(ic.zoneAddons||{})[state.instRegion||'']||{};
+  var flat=((parseFloat(za.perDiem)||0)+(parseFloat(za.accommodation)||0))*(p.totU||0);
+  var marked=(cr.instBase||0)-(cr.qaqcBase||0)-(+ip.workNightAccom||0)-(+ip.perDiem||0)-(+ip.touristPremium||0)-(+ip.qaqcAccom||0)
+    -(p.otherCostInstTotal||0)-flat;
+  if(!(marked>0)) return cr;
+  var est=marked*(1-1/((1+c/100)*(1+m/100)));
+  var out=Object.assign({},cr,{instRateMargin:est,instRateMarginEst:true});
+  out.directCost=(cr.directCost||0)-est;
+  out.profit=(cr.revenueExVat||0)-out.directCost;
+  out.marginPct=cr.revenueExVat?(out.profit/cr.revenueExVat*100):0;
+  return out;
+}
 function loadCostReport(serial){
   var s=serial||'';
   if(!s){showToast('Select a quotation first.');return;}
@@ -17491,7 +17529,7 @@ function loadCostReport(serial){
         grand:p.grand,vatAmt:p.vatAmt,premAmt:p.premAmt,discAmt:p.discAmt,discPct:p.discPct,
         fabBase:p.regularBase!=null?p.regularBase:p.fabBaseRaw,outsourceBase:p.outsourceBase,outsourceFinal:p.outsourceFinal,
         mobBase:p.mobBase,mobRegionCost:p.mobRegionCost||0,mobPlanner:p.mobPlanner||0,
-        instBase:p.instBase,assmBase:p.assmBase,qaqcBase:p.qaqcBase||0,
+        instBase:p.instBase,instRateMargin:(p.instRateMargin!=null?p.instRateMargin:null),assmBase:p.assmBase,qaqcBase:p.qaqcBase||0,
         dcCost:p.dcCost,svCost:p.svCost,biTotal:p.biTotal,
         bufAmt:p.bufAmt||0,mkAmt:p.mkAmt||0,
         fabContAmt:p.fabContAmt||0,mobContAmt:p.mobContAmt||0,instContAmt:p.instContAmt||0,
@@ -17500,6 +17538,7 @@ function loadCostReport(serial){
         transport:state.mobTransport||null,accommodation:state.mobAccom||null};
     }
     if(!cr){el('cr-body').innerHTML='<div class="alert alert-warn"><i class="ti ti-alert-triangle"></i> No cost snapshot in this quotation\'s saved state. Open the quotation and save it once to generate the report data.</div>';return;}
+    cr=_crWithInstRateMargin(cr,state);
     el('cr-body').innerHTML=_buildCostReportHtml(s,state,cr);
     // What was actually bought for this job in KEYSTONE (purchase requests charged to the project).
     // Approved purchases replace the quotation's own estimate for those lines in the profit.
@@ -17591,6 +17630,9 @@ function _buildCostReportHtml(serial,state,cr){
     +(cr.transport?row('Mobilization — transportation (planner)',cr.transport.total,escHtml(cr.transport.label||'')):'')
     +(cr.accommodation?row('Mobilization — accommodation (planner)',cr.accommodation.total,escHtml(cr.accommodation.label||'')):'')
     +row('Installation base'+(cr.qaqcBase?' (incl. QA/QC '+fmtMoney(cr.qaqcBase)+')':''),cr.instBase)
+    +(cr.instRateMargin?row('less: installation margin built into the rate',-cr.instRateMargin,
+        'Contingency + profit margin on Settings → Cost Breakdown → Installation, priced into this quotation when it was locked. It is profit, not cost (set to 0 from 2 Dec 2026).'
+        +(cr.instRateMarginEst?' Estimated from the saved figures.':'')):'')
     +(cr.assmBase?row('Assembly',cr.assmBase):'')
     +(cr.dcCost?row('Design charge',cr.dcCost):'')
     +(cr.svCost?row('Site visit (separate)',cr.svCost):'')
@@ -31825,6 +31867,7 @@ function _recalcFQCore() {
   var assmRate=fqAssmRateOverride!==null?fqAssmRateOverride:(aCF.assemblyCostPerUnit||CF.assemblyCostPerUnit||850);
   // Full installation cost chain — mirrors Stage 1 recalc()
   var instLaborCost = ni ? getInstCostByType(fqInstRegion,{planner:fqInstPlanner,fix:_instStayFixOn(!!fqLocked,true),qaqcJob:_instQaqcJobOn(!!fqLocked,true),siteJob:_instSiteJobOn(!!fqLocked,true)}) : 0;
+  var _instRateMg = ni ? (_instMarginLast||0) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(fqInstRegion);
   var fqZoneIdx = ni ? (function(){ for(var _zi=0;_zi<INST_ZONES.length;_zi++){if(INST_ZONES[_zi].key===fqInstRegion) return _zi;} return 0; })() : 0;
   // Same "nothing entered yet" gate as Stage 1.
@@ -31887,7 +31930,7 @@ function _recalcFQCore() {
   var premAmt=fqPremApproved?afterDWithBonds*premRate/100:0;
   var grand=afterDWithBonds+vatAmt+premAmt;
   // Cache for openPrint()
-  _pCalc={stage:2,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBase,instBase:instBase,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:vatOn,discOn:!!(fqDiscApproved&&dA),discPct:fqDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!fqPremApproved,ni:ni,na:na,
+  _pCalc={stage:2,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBase,instBase:instBase,instRateMargin:_instRateMg,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:vatOn,discOn:!!(fqDiscApproved&&dA),discPct:fqDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!fqPremApproved,ni:ni,na:na,
     regularBase:regularBase,clCost:clCost,bufAmt:discBufAmt,mkAmt:mkAmt,
     discBufAmt:discBufAmt,mssiCommAmt:mssiCommAmt,designerCommAmt:designerCommAmt,
     fabContAmt:regularFabC-regularBase,mobContAmt:mobBase*cm/100,instContAmt:(instBase+assmBase)*ci/100,
@@ -48351,6 +48394,7 @@ function _directCostFromPCalc(p,fabMargin){
     +(p.outsourceBase||0)+(p.mobBase||0)+(p.instBase||0)+(p.assmBase||0)
     +(p.dcCost||0)+(p.svCost||0)+(p.biTotal||0)
     -fabMargin
+    -(p.instRateMargin||0)
     -_fabMaterialMarginTotal()
     -_fabCarcassMarginTotal();
 }
@@ -48375,7 +48419,7 @@ function _buildCostReportSnapshot(){
     materialMarginPct:_matMarginPct(),
     materialMarginCounts:_materialMarginCounts(),
     mobBase:p.mobBase,mobRegionCost:p.mobRegionCost||0,mobPlanner:p.mobPlanner||0,
-    instBase:p.instBase,assmBase:p.assmBase,qaqcBase:p.qaqcBase||0,
+    instBase:p.instBase,instRateMargin:(p.instRateMargin!=null?p.instRateMargin:null),assmBase:p.assmBase,qaqcBase:p.qaqcBase||0,
     dcCost:p.dcCost,svCost:p.svCost,biTotal:p.biTotal,
     bufAmt:p.bufAmt||0,mkAmt:p.mkAmt||0,
     fabContAmt:p.fabContAmt||0,mobContAmt:p.mobContAmt||0,instContAmt:p.instContAmt||0,

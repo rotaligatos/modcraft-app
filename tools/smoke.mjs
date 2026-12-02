@@ -8364,6 +8364,36 @@ const PROFILES = {
                 .map(c => window._msgIsRequestEcho({ ctx: c })),
           [true, true, true, true, false, false, false, false, false]);
       }
+      /* 2026-12-02: the Cost Report counts the Settings installation contingency + margin
+         (priced into older locked quotations) as profit, not cost. */
+      if (typeof window._crWithInstRateMargin === 'function') {
+        check('Cost Report: installation margin built into the rate is profit, not cost',
+          () => {
+            const w = window, k = { IC: w.INST_COST, A: w.qAreas, M: w.qFabMode };
+            const svc = document.getElementById('cl-service'), keepSvc = svc ? svc.value : null;
+            try {
+              w.initQuotation(); if (svc) svc.value = 'Fabrication with Installation';
+              w.qFabMode = 'carcass';
+              w.qAreas = [{ name: 'A', items: [{ type: 'Kitchen Base Cabinet', qty: 8 }], svcItems: [], matItems: [], hwItems: [], bomItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+              w.INST_COST = Object.assign({}, k.IC, { contingency: 15, profitMargin: 30 });
+              w.recalc();
+              const b1 = w._instCalc({ qaqcPerJob: true, sitePerJob: true }), td = w._instTeamDays();
+              const qa = w._instQaqcLast || 0, share = (b1.contAmt + b1.margAmt) / b1.total;
+              const want = td * (b1.contAmt + b1.margAmt) + qa * share;
+              const live = Math.round(w._pCalc.instRateMargin) === Math.round(want) && w._pCalc.instRateMargin > 0;
+              const dc = Math.round(w._directCostFromPCalc(w._pCalc) + w._pCalc.instRateMargin) === Math.round(w._directCostFromPCalc(Object.assign({}, w._pCalc, { instRateMargin: 0 })));
+              w.INST_COST = Object.assign({}, k.IC, { contingency: 0, profitMargin: 0 });
+              w.recalc();
+              const zeroNow = Math.round(w._pCalc.instRateMargin || 0);
+              const old = w._crWithInstRateMargin({ instBase: 11495, qaqcBase: 0, revenueExVat: 20000, directCost: 15000 },
+                { lockedRates: { instCost: { contingency: 15, profitMargin: 30, zoneAddons: {} } }, pCalc: { totU: 2 }, instRegion: 'z1' });
+              const oldOk = Math.round(old.instRateMargin) === 3806 && Math.round(old.profit) === 8806 && old.instRateMarginEst === true;
+              const untouched = w._crWithInstRateMargin({ instBase: 1000, instRateMargin: 0 }, { lockedRates: { instCost: { contingency: 15, profitMargin: 30 } } }).instRateMargin === 0;
+              return { live, directCostExcludesIt: dc, zeroNow, oldEstimated: oldOk, newReportUntouched: untouched };
+            } finally { w.INST_COST = k.IC; w.qAreas = k.A; w.qFabMode = k.M; if (svc && keepSvc != null) svc.value = keepSvc; }
+          },
+          { live: true, directCostExcludesIt: true, zeroNow: 0, oldEstimated: true, newReportUntouched: true });
+      }
       /* 2026-12-02: site fees out of the day rate; only ticked fees, per install day. */
       if (typeof window._siteFeesTicked === 'function') {
         check('Installation site fees: none unless ticked; ticked fee x install days; old pricing kept when off',
