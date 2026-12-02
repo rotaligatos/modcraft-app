@@ -14424,3 +14424,7 @@ every install day, grown by cabinet size (~₱11,500 before markup on W460). Rom
   meals for 4 vs wages for 2.
 - ⚠ `index.html`'s working copy flipped to CRLF mid-session; patch scripts must detect `\r\n` (see the p14 pattern:
   convert `\n` in both pattern and replacement when the file has CRLF). Write patch scripts with the Write tool.
+- **2026-12-02 — CWLI Forward and 10-wheeler trucks added** (data only, SCM project): "CWLI Forward · FM Global" and
+  "CWLI Forward · Pinay Transport" (100 boards of 18mm, 6,000 kg), "CWLI 10-wheeler · Pinay Transport" (500 boards,
+  10,000 kg), all 3PL, trip rates, 3 trips/day (copied from the Bongo/Elf trucks — edit in Fleet if different). The Forward
+  and 10-wheeler rates were loaded on 2026-12-01 but no truck of those sizes existed, so the truck list never offered them.
