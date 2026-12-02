@@ -8365,6 +8365,30 @@ const PROFILES = {
                 .map(c => window._msgIsRequestEcho({ ctx: c })),
           [true, true, true, true, false, false, false, false, false]);
       }
+      /* 2026-12-03: site visit free of charge, and a site visit already paid deducted before VAT
+         (per stage: the Final starts as the Initial's and keeps its own). */
+      if (typeof window._svCreditAmt === 'function') {
+        check('Site visit: free charges nothing but prints; paid visit deducted before VAT; Final keeps its own',
+          () => {
+            const w = window, svc = document.getElementById('cl-service'), keepSvc = svc ? svc.value : null;
+            try {
+              w.initQuotation(); if (svc) svc.value = 'Fabrication only';
+              w.qFabMode = 'carcass'; w.qAreas[0].items = [{ type: 'Kitchen Base Cabinet', qty: 3 }]; w.qVatApproved = true;
+              Object.assign(w.qSiteVisit, { enabled: true, fee: 1500, chargeMode: 'separate' }); w.recalc();
+              const g0 = w._pCalc.grand;
+              w.onSiteVisitBillingChange('free');
+              const freeDrop = Math.round(g0 - w._pCalc.grand), freePrinted = /Site visit — free of charge/.test(w._buildPrintBody());
+              w.onSiteVisitBillingChange('charged');
+              w.qSvCredit = { on: true, serial: 'QT-W00000999', amount: 1000 }; w.recalc();
+              const creditDrop = Math.round(g0 - w._pCalc.grand), creditPrinted = /Less: site visit fee already paid \(QT-W00000999\)/.test(w._buildPrintBody());
+              w.qStage = 2; w.fqInitialized = false; w.initFinalQuotation(); w.recalcFQ(); const fqFollows = w._pCalc.svCredit;
+              w.fqSvCredit = { on: true, serial: '', amount: 400 }; w.recalcFQ(); const fqOwn = w._pCalc.svCredit;
+              w.qStage = 1; w.recalc(); const s1Kept = w._pCalc.svCredit;
+              return { freeDrop, freePrinted, creditDrop, creditPrinted, fqFollows, fqOwn, s1Kept };
+            } finally { w.qStage = 1; w.fqSvCredit = null; w.qSvCredit = { on: false, serial: '', amount: 0 }; if (svc && keepSvc != null) svc.value = keepSvc; }
+          },
+          { freeDrop: 1680, freePrinted: true, creditDrop: 1120, creditPrinted: true, fqFollows: 1000, fqOwn: 400, s1Kept: 1000 });
+      }
       /* 2026-12-02: the Cost Report counts the Settings installation contingency + margin
          (priced into older locked quotations) as profit, not cost. */
       if (typeof window._crWithInstRateMargin === 'function') {
