@@ -1379,7 +1379,7 @@ const OUTCOME_LABEL = { full:'Delivered — all received', partial:'Partial — 
 const DELAY_REASON = { site_not_ready:'Site not ready', client_absent:'Receiver not available', access:'No access / gate pass / permit', unloading:'Waiting to unload',
   traffic:'Traffic / road closure', truck:'Truck problem', weather:'Weather', other:'Other' };
 const EVENT_LABEL = { undo:'↩ Step undone', proposed:'Ticket received', scheduled:'Scheduled', rejected:'Rejected', dispatched:'Departed', arrived:'Arrived on site', completed:'Delivery result', issue:'Problem reported', delay:'Delay',
-  note:'Note', load_confirmed:'Pre-departure confirmed (locked)', load_unlocked:'Pre-departure unlocked', load_concern:'Load concern',
+  note:'Note', load_confirmed:'Pre-departure confirmed (locked)', load_unlocked:'Pre-departure unlocked', load_moved:'Load moved to another truck', load_concern:'Load concern',
   address_changed:'Address changed', address_request:'Address change asked', address_declined:'Address change declined' };
 const ACTOR_ROLE = { field:'driver/crew', dispatcher:'dispatcher', manager:'manager', admin:'admin', viewer:'office' };
 const CH_LABEL = { chat:'Google Chat', email:'Email', sms:'SMS' };
@@ -1748,7 +1748,7 @@ const pvBlocked = () => { const r = { data: null, error: { code: 'PREVIEW', mess
    write them exactly as they would the real tables, so every button works end to end — Departed,
    Arrived, delivery result, problems, delays, expenses, fuel, trip sheet — without touching real data. */
 const SIM_TABLES = ['jobs','job_events','job_costs','job_truck_drivers','job_trips','truck_fuel_logs','job_truck_checks','job_trip_notices',
-  'delivery_schedules','delivery_schedule_signoffs','delivery_schedule_events','truck_crews','job_report_v','job_outbox','pk_orders','pk_visits','pk_visit_orders','pk_events'];
+  'delivery_schedules','delivery_schedule_signoffs','delivery_schedule_events','truck_crews','job_report_v','job_outbox','pk_orders','pk_visits','pk_visit_orders','pk_events','job_load_requests'];
 let SIM = null;
 function simQuery(t){
   const q = { t, f: [], op: 'select', ord: [], lim: null, one: null, want: '*', rows: null, patch: null };
@@ -2023,6 +2023,46 @@ function simRpc(fn, a){
       load_issue: { kind: a.p_kind, label: PL[a.p_kind] || 'Problem at loading', note: a.p_note.trim(), lines, photo: a.p_photo || null, by: state.me.id, by_name: state.me.name, at: new Date().toISOString() } });
     SIM.job_events.push({ id: 'sim-e-' + Math.random(), job_id: j.id, event_type: 'load_problem', notes: `Problem at loading — ${PL[a.p_kind] || ''}: ${a.p_note.trim()} (back to the warehouse)`, created_at: new Date().toISOString(), actor_name: state.me.name, actor_role: state.me.role });
     return Promise.resolve({ data: { ok: true }, error: null });
+  }
+  if (fn === 'job_load_request' || fn === 'job_load_decide' || fn === 'job_load_cancel'){   // practice: undo a locked load (2026-12-02)
+    const fl = m => Promise.resolve({ data: null, error: { code: 'P0001', message: m } }), now = new Date().toISOString();
+    const R = SIM.job_load_requests || (SIM.job_load_requests = []);
+    const tripJobs = (d, t, n) => SIM.jobs.filter(j => j.truck_id === t && j.scheduled_date === d && (j.trip_no || 1) === n && OPEN_ST.includes(j.status));
+    const trip = (d, t, n) => (SIM.job_trips || []).find(x => x.trip_date === d && x.truck_id === t && x.trip_no === n);
+    const ev = (j, type, note) => SIM.job_events.push({ id: 'sim-e-' + Math.random(), job_id: j.id, event_type: type, notes: note, created_at: now, actor_name: state.me.name, actor_role: state.me.role });
+    const decide = (q, ok, note) => {
+      if (!loadApprover(q.companies)) return fl('Only the Logistics Manager (or someone covering for them) or an admin can approve this');
+      if (q.status !== 'pending') return fl('This request was already handled.');
+      Object.assign(q, { status: ok ? 'approved' : 'declined', decided_by: state.me.id, decided_by_name: state.me.name, decided_at: now, decision_note: note || null });
+      if (!ok) return Promise.resolve({ data: { status: 'declined' }, error: null });
+      const r = trip(q.trip_date, q.truck_id, q.trip_no), js = tripJobs(q.trip_date, q.truck_id, q.trip_no);
+      if (r) Object.assign(r, { load_locked_at: null, load_locked_name: null, load_received_at: null, load_received_name: null });
+      js.forEach(j => { j.load_check = null; j.loaded_at = null; });
+      let moved = 0;
+      if (q.kind === 'move'){
+        const there = tripJobs(q.trip_date, q.to_truck, q.to_trip), seq = Math.max(0, ...there.map(j => j.drop_seq || 0));
+        js.filter(j => j.status === 'scheduled').forEach((j, i) => { Object.assign(j, { truck_id: q.to_truck, trip_no: q.to_trip, drop_seq: seq + i + 1 }); moved++;
+          ev(j, 'load_moved', `Load moved to ${q.info?.to_label || 'another truck'}: ${q.reason} — check and lock the load again`); });
+        if (!trip(q.trip_date, q.to_truck, q.to_trip)) (SIM.job_trips || (SIM.job_trips = [])).push({ id: newId(), trip_date: q.trip_date, truck_id: q.to_truck, trip_no: q.to_trip, tracked: false });
+      } else js.forEach(j => ev(j, 'load_unlocked', `Load check unlocked: ${q.reason} — check and lock it again`));
+      return Promise.resolve({ data: { status: 'approved', moved }, error: null });
+    };
+    if (fn === 'job_load_decide'){ const q = R.find(x => x.id === a.p_id); return q ? decide(q, !!a.p_approve, a.p_note) : fl('Request not found'); }
+    if (fn === 'job_load_cancel'){ const q = R.find(x => x.id === a.p_id); if (q && q.status === 'pending') Object.assign(q, { status: 'cancelled', decided_at: now, decided_by_name: state.me.name });
+      return Promise.resolve({ data: { status: 'cancelled' }, error: null }); }
+    if (!(a.p_reason || '').trim()) return fl('Write the reason');
+    const r = trip(a.p_date, a.p_truck, a.p_trip), js = tripJobs(a.p_date, a.p_truck, a.p_trip);
+    if (!r?.load_locked_at) return fl('This load is not locked.');
+    if (r.departed_at || js.some(j => j.status !== 'scheduled')) return fl('The truck has left — it can no longer be undone here.');
+    if (R.some(x => x.status === 'pending' && x.trip_date === a.p_date && x.truck_id === a.p_truck && x.trip_no === a.p_trip)) return fl('A request for this load is already waiting.');
+    const info = {}; if (a.p_kind === 'move'){ const T = (state.ref.trucks || []).find(x => x.id === a.p_to_truck);
+      if (!T) return fl('Pick the truck to move it to.');
+      Object.assign(info, { to_label: `${T.label} · Trip ${a.p_to_trip}`, max_kg: T.max_weight_kg || null, kg_move: tripKg(js), kg_there: tripKg(tripJobs(a.p_date, a.p_to_truck, a.p_to_trip)) }); }
+    const q = { id: newId(), kind: a.p_kind, trip_date: a.p_date, truck_id: a.p_truck, trip_no: a.p_trip, to_truck: a.p_to_truck || null, to_trip: a.p_to_trip || null, reason: a.p_reason.trim(), status: 'pending',
+      companies: [...new Set(js.map(j => j.company).filter(Boolean))], info, requested_by: state.me.id, requested_by_name: state.me.name, requested_at: now };
+    R.unshift(q);
+    if (loadApprover(q.companies)) return decide(q, true, null).then(x => x.error ? x : { data: { ...x.data, id: q.id, self: true }, error: null });
+    return Promise.resolve({ data: { status: 'pending', id: q.id, approvers: ['Manager (practice)'] }, error: null });
   }
   if (fn === 'job_trip_unlock'){
     const r = (SIM.job_trips || []).find(x => x.trip_date === a.p_date && x.truck_id === a.p_truck && x.trip_no === a.p_trip);
@@ -2772,6 +2812,23 @@ const PR_SC = [
       { id: 'ch-apply', as: 'disp', when: () => !!prSched()?.plan, go: () => openSchedule(PR.ctx.pool.id, PR.ctx.today), el: '#sf-apply', done: () => prSched() && !prSched().plan,
         say: T('You are **Dispatch** again. The revision is approved but not yet on the trucks. When ready, tap **🚚 Apply to trucks** and confirm.', 'Ikaw ulit ang **Dispatch**. Approved na ang revision pero wala pa sa mga truck. Kapag handa na, i-tap ang **🚚 Apply to trucks** at i-confirm.') },
       { id: 'ch-done', next: true, say: T('Approved again — revision 2. Everyone is notified, and **History** shows who revised it and why.', 'Approved na ulit — revision 2. Nasabihan ang lahat, at makikita sa **History** kung sino ang nag-revise at bakit.') }] },
+  { id: 'd-load-move', mode: 'delivery', who: ['chk','mgr'], mins: 3,
+    title: T('Undo a locked load — truck broke down', 'I-undo ang naka-lock na load — nasira ang truck'), desc: T('Ask to move the load to another truck; the manager approves; check it again there.', 'Humiling na ilipat ang load sa ibang truck; aaprubahan ng manager; i-check ulit doon.'),
+    seed: () => { const c = PR.ctx; SIM.job_load_requests = [];
+      SIM.jobs.push(prPrepAll(prOnTruck(prJob({ so: 'S90091', client: 'Sample: Acme Builders' }), c.tA, 1)), prPrepAll(prOnTruck(prJob({ so: 'S90092', client: 'Sample: Cruz Cabinetry', dest: c.dest2, items: prItems(['edge','handle']) }), c.tA, 1)));
+      SIM.jobs.filter(j => ['S90091','S90092'].includes(j.quotation_serial)).forEach(j => { j.load_check = { all: true, lines: Object.fromEntries(outcomeLines(j).map(x => [x.k, true])), by_name: 'Load Checker (practice)' }; });
+      SIM.job_trips.push({ id: newId(), trip_date: c.today, truck_id: c.tA.id, trip_no: 1, load_locked_at: new Date(Date.now() - 900e3).toISOString(), load_locked_name: 'Load Checker (practice)', tracked: false }); },
+    steps: () => [
+      { id: 'lm-ask', as: 'chk', view: 'load', el: '[data-lrq-mv]', done: () => !!$('lm-go'),
+        say: T('You are the **Load Checker**. The load is checked and locked, but the truck will not start. Tap **🚚 Ask to move to another truck**.', 'Ikaw ang **Load Checker**. Na-check at naka-lock na ang load, pero ayaw umandar ng truck. I-tap ang **🚚 Ask to move to another truck**.'),
+        why: T('A locked load can only be undone with the Logistics Manager’s approval (or whoever covers for them), and only before the truck leaves.', 'Maa-undo lang ang naka-lock na load kapag inaprubahan ng Logistics Manager (o ng pumapalit sa kanila), at bago lang umalis ang truck.') },
+      { id: 'lm-send', el: '#overlay .modal', free: true, done: () => (SIM.job_load_requests || []).some(x => x.status === 'pending'),
+        say: T('Pick a free truck and trip (it shows the weight after the move), tap **Truck broke down** and finish the reason, then **Send for approval**.', 'Pumili ng bakanteng truck at trip (makikita ang timbang pagkalipat), i-tap ang **Truck broke down** at tapusin ang dahilan, tapos **Send for approval**.') },
+      { id: 'lm-ok', as: 'mgr', view: 'load', el: '[data-lrq-ok]', done: () => (SIM.job_load_requests || []).some(x => x.status === 'approved'),
+        say: T('Now you are the **Manager**. The request waits on the truck’s card. Tap **Approve**.', 'Ngayon ikaw ang **Manager**. Naghihintay ang request sa card ng truck. I-tap ang **Approve**.'),
+        why: T('Not convinced? **Decline** with a reason and the load stays locked. A manager who asks is approved right away.', 'Hindi kumbinsido? **Decline** na may dahilan at mananatiling naka-lock ang load. Kapag ang manager ang humiling, aprubado agad.') },
+      { id: 'lm-done', as: 'chk', view: 'load', next: true,
+        say: T('Back as the **Load Checker**: the drops are now on the other truck, unlocked. Check every line again and **lock** it there. The drivers of both trucks were told.', 'Balik bilang **Load Checker**: nasa ibang truck na ang mga drop, naka-unlock. I-check ulit ang bawat linya at i-**lock** doon. Sinabihan ang mga driver ng parehong truck.') }] },
   { id: 'd-deleg', mode: 'delivery', who: ['wh','chk'], mins: 2,
     title: T('Hand over your job while away', 'Ipasa ang trabaho mo habang wala ka'), desc: T('Give your job to someone until you are back; see it from their side.', 'Ibigay ang trabaho mo sa iba hanggang makabalik ka; tingnan ito sa panig nila.'),
     seed: () => { SIM.deleg = []; },
@@ -5968,16 +6025,104 @@ const MIN_PHOTOS = 3, MAX_PHOTOS = 5;
 const ORDER_REASON = { client_not_ready:'Client / site not ready yet', client_request:'Client asked', traffic:'Heavy traffic on the route', road_closed:'Road closed / flooded', nearer:'Nearer on the way', other:'Other' };
 const OPEN_ST = ['scheduled','dispatched','in_progress','issue'];
 const dropSort = (a, b) => (a.drop_seq ?? 99) - (b.drop_seq ?? 99) || String(a.created_at).localeCompare(String(b.created_at));
-function canUnlockLoad(){ const me = state.realMe || state.me; return me?.role === 'admin' || (me?.schedule_steps || []).includes('review'); }
+/* ===== Undoing a locked load (Rommel 2026-12-02): unlock (a mistake) or move it to another truck (broke down before leaving).
+   The office asks with a reason; an admin, or the Logistics Manager of every company on the trip (own position or handed over
+   in My delegations, e.g. to the supervisor), approves — job_load_request / job_load_decide / job_load_cancel. An approver
+   asking is approved at once. Only before the truck leaves; the load is then checked and locked again. ===== */
+function loadApprover(cos){
+  const me = state.realMe && !state.preview?.practice ? state.realMe : state.me; if (!me) return false;
+  if (me.role === 'admin') return true;
+  if (!Array.isArray(me.positions)) return me.role === 'manager';
+  const lm = [...me.positions, ...(me._cover || []).map(x => ({ p: x.position, co: x.companies || null }))].filter(x => x.p === 'log_manager');
+  if (!lm.length) return false;
+  const list = (cos || []).filter(Boolean);
+  return !list.length || list.every(c => lm.some(x => !Array.isArray(x.co) || !x.co.length || x.co.includes(c)));
+}
+function tripCos(t){ return [...new Set(t.jobs.filter(j => OPEN_ST.includes(j.status)).map(j => j.company).filter(Boolean))]; }
+function tripKg(jobs){ return jobs.filter(j => j.status === 'scheduled').reduce((a, j) => a + (+j.estimated_weight_kg || 0), 0); }
+function loadUndoHtml(t, s){
+  if (!s.locked || s.departed || !s.open.some(j => j.status === 'scheduled') || !isDispatcher()) return '';
+  const me = state.me, appr = loadApprover(tripCos(t)), reqs = t.loadReqs || [];
+  const p = reqs.find(r => r.status === 'pending');
+  if (p){
+    const what = p.kind === 'move' ? `move the load to <b>${esc(p.info?.to_label || 'another truck')}</b>` : 'unlock the load';
+    const kg = p.kind === 'move' && p.info?.max_kg ? ` <span class="ft">(that trip would carry ${Math.round((+p.info.kg_move || 0) + (+p.info.kg_there || 0)).toLocaleString('en-PH')} of ${Number(p.info.max_kg).toLocaleString('en-PH')} kg)</span>` : '';
+    return `<div class="warnbox" style="margin-top:8px">${p.kind === 'move' ? '🚚' : '🔓'} <b>${esc(p.requested_by_name || 'Someone')}</b> asks to ${what}: ${esc(p.reason)}${kg} <span class="ft">(${fmtTime(p.requested_at)})</span>
+      <div class="row-btns" style="margin-top:6px">${appr ? `<button class="btn ok" data-lrq-ok="${esc(p.id)}">Approve</button><button class="btn" data-lrq-no="${esc(p.id)}">Decline</button>` : '<span class="ft">Waiting for the Logistics Manager to approve.</span>'}
+      ${p.requested_by === me?.id ? `<button class="btn" data-lrq-x="${esc(p.id)}">Cancel request</button>` : ''}</div></div>`;
+  }
+  const last = reqs.find(r => r.status === 'declined');
+  return `${last ? `<div class="ft" style="margin-top:6px">⛔ ${esc(last.decided_by_name || 'The manager')} did not approve ${last.kind === 'move' ? 'moving' : 'unlocking'} it${last.decision_note ? ': ' + esc(last.decision_note) : ''} (${fmtTime(last.decided_at)}).</div>` : ''}
+    <div class="row-btns" style="margin-top:8px"><button class="btn" data-lrq-unl="${esc(t.key)}">🔓 ${appr ? 'Unlock' : 'Ask to unlock'}</button>
+      <button class="btn" data-lrq-mv="${esc(t.key)}">🚚 ${appr ? 'Move to another truck' : 'Ask to move to another truck'}</button></div>
+    ${appr ? '' : '<div class="ft" style="margin-top:4px">Made a mistake, or the truck broke down? The Logistics Manager approves (or whoever covers for them).</div>'}`;
+}
+function loadReqToast(d, kind){
+  if (d?.status === 'approved') toast(kind === 'move' ? `Moved — ${d.moved || 0} drop(s) now on the other truck. Check and lock the load there.` : 'Unlocked — check and lock the load again. The driver was told.', 'ok');
+  else toast(`Sent for approval${d?.approvers?.length ? ' to ' + d.approvers.join(', ') : ''}`, 'ok');
+}
+function bindLoadUndo(findTrip, date, after){
+  document.querySelectorAll('[data-lrq-unl]').forEach(b => b.addEventListener('click', () => { const t = findTrip(b.dataset.lrqUnl); if (!t) return;
+    const appr = loadApprover(tripCos(t));
+    askText(appr ? 'Unlock the load' : 'Ask to unlock the load', `${t.truck.label || 'Truck'} · Trip ${t.trip_no}. ${appr ? 'The load is checked and locked again; the driver is told.' : 'The Logistics Manager is asked to approve. Once approved, the load is checked and locked again.'}`,
+      'e.g. recount — 2 boards short at loading', async reason => {
+        const { data } = await withRetry('Sending', () => sb.rpc('job_load_request', { p_date: date, p_truck: t.truck_id, p_trip: t.trip_no, p_kind: 'unlock', p_reason: reason }), 1);
+        loadReqToast(data, 'unlock'); setTimeout(() => after(data), 50); });
+  }));
+  document.querySelectorAll('[data-lrq-mv]').forEach(b => b.addEventListener('click', () => { const t = findTrip(b.dataset.lrqMv); if (t) openLoadMove(t, date, after); }));
+  document.querySelectorAll('[data-lrq-ok]').forEach(b => b.addEventListener('click', async () => { b.disabled = true;
+    try { const { data } = await withRetry('Approving', () => sb.rpc('job_load_decide', { p_id: b.dataset.lrqOk, p_approve: true, p_note: null }), 1);
+      const r = (state.field?.loadReqs || []).find(x => x.id === b.dataset.lrqOk);
+      loadReqToast(data, data?.moved ? 'move' : r?.kind || 'unlock'); after(data); } catch { b.disabled = false; } }));
+  document.querySelectorAll('[data-lrq-no]').forEach(b => b.addEventListener('click', () => askText('Decline', 'Tell them why — the load stays locked.', 'e.g. count again first; the extra truck is not free', async note => {
+    await withRetry('Saving', () => sb.rpc('job_load_decide', { p_id: b.dataset.lrqNo, p_approve: false, p_note: note }), 1); toast('Declined — they were told', 'ok'); setTimeout(after, 50); })));
+  document.querySelectorAll('[data-lrq-x]').forEach(b => b.addEventListener('click', async () => { b.disabled = true;
+    try { await withRetry('Cancelling', () => sb.rpc('job_load_cancel', { p_id: b.dataset.lrqX }), 1); toast('Request cancelled', 'ok'); after(); } catch { b.disabled = false; } }));
+}
+async function openLoadMove(t, date, after){
+  let F; try { F = await fetchFieldData(date); } catch { return; }
+  const trips = fieldTrips(F), kg = tripKg(t.jobs), appr = loadApprover(tripCos(t));
+  const opts = myTrucks().filter(x => x.status === 'active' && !x.removed_at && x.id !== t.truck_id).flatMap(x => {
+    const mine = trips.filter(r => r.truck_id === x.id), out = [];
+    mine.forEach(r => { const st = tripState(r); if (st.locked || st.departed || st.done) return;
+      const there = tripKg(r.jobs); out.push({ truck: x, trip: r.trip_no, there, drops: r.jobs.filter(j => j.status === 'scheduled').length }); });
+    const next = mine.length ? Math.max(...mine.map(r => r.trip_no)) + 1 : 1;
+    if (!mine.length || next <= (x.trips_per_day || 3)) out.push({ truck: x, trip: next, there: 0, drops: 0 });
+    return out;
+  }).sort((a, b) => a.drops - b.drops || String(a.truck.label).localeCompare(String(b.truck.label)) || a.trip - b.trip);
+  const fits = o => !o.truck.max_weight_kg || o.there + kg <= +o.truck.max_weight_kg;
+  const label = o => `${o.truck.label} · Trip ${o.trip} — ${o.drops ? o.drops + ' drop(s) already, ' : 'empty, '}${Math.round(o.there + kg).toLocaleString('en-PH')}${o.truck.max_weight_kg ? ' of ' + Number(o.truck.max_weight_kg).toLocaleString('en-PH') : ''} kg after the move${fits(o) ? '' : ' ⚠ over capacity'}`;
+  $('overlay').insertAdjacentHTML('beforeend', `<div class="ask-wrap"><div class="scrim"></div><div class="modal" role="dialog" aria-modal="true">
+    <h2 style="margin-top:0">🚚 ${appr ? 'Move' : 'Ask to move'} the load to another truck</h2>
+    <div class="ft">${esc(t.truck.label || 'Truck')} · Trip ${t.trip_no}: ${t.jobs.filter(j => j.status === 'scheduled').length} drop(s), about ${Math.round(kg).toLocaleString('en-PH')} kg. ${appr ? '' : 'The Logistics Manager is asked to approve. '}After the move, the load is checked and locked again on the new truck before it leaves.</div>
+    ${opts.length ? `<label class="f" style="margin-top:10px">Move to *<select class="i" id="lm-to">${opts.map((o, i) => `<option value="${i}" ${i === (opts.findIndex(fits) >= 0 ? opts.findIndex(fits) : 0) ? 'selected' : ''}>${esc(label(o))}</option>`).join('')}</select></label>`
+      : '<div class="warnbox" style="margin-top:10px">No other truck is free today (every other trip is locked or already on the road).</div>'}
+    <label class="f" style="margin-top:8px">Reason *<textarea class="i" id="lm-r" rows="2" placeholder="e.g. truck broke down — engine won’t start"></textarea></label>
+    <div class="row-btns" style="margin-top:4px"><button class="lnk" id="lm-bd">Truck broke down</button></div>
+    <div class="row-btns" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="lm-x">Cancel</button>${opts.length ? `<button class="btn primary" id="lm-go">${appr ? 'Move the load' : 'Send for approval'}</button>` : ''}</div></div></div>`);
+  const wrap = document.querySelector('#overlay .ask-wrap:last-of-type');
+  $('lm-x').addEventListener('click', () => wrap.remove());
+  $('lm-bd').addEventListener('click', () => { const r = $('lm-r'); if (!r.value.trim()) r.value = 'Truck broke down — '; r.focus(); });
+  $('lm-go')?.addEventListener('click', async e => {
+    const o = opts[+$('lm-to').value], reason = $('lm-r').value.trim();
+    if (!reason) return toast('Write the reason', 'error');
+    if (!fits(o) && !confirm(`${o.truck.label} would be over its weight limit. Move anyway?`)) return;
+    e.currentTarget.disabled = true;
+    try { const { data } = await withRetry('Sending', () => sb.rpc('job_load_request', { p_date: date, p_truck: t.truck_id, p_trip: t.trip_no, p_kind: 'move', p_reason: reason, p_to_truck: o.truck.id, p_to_trip: o.trip }), 1);
+      wrap.remove(); loadReqToast(data, 'move'); setTimeout(() => after(data), 50); }
+    catch { const g = $('lm-go'); if (g) g.disabled = false; }
+  });
+}
 const hm12 = ts => ts ? fmtHM(hmManila(ts)) : '';
 
 async function fetchFieldData(date){
-  const [{ data: jobs }, tr, ck, nt] = await Promise.all([
+  const [{ data: jobs }, tr, ck, nt, lr] = await Promise.all([
     withRetry('Loading jobs', () => sb.from('jobs').select('*, trucks(label, fleet_type)')
       .eq('scheduled_date', date).in('status', ['scheduled','dispatched','in_progress','issue','completed']).order('status').order('created_at')),
     sb.from('job_trips').select('*').eq('trip_date', date), sb.from('job_truck_checks').select('*').eq('day', date),
-    sb.from('job_trip_notices').select('*').eq('trip_date', date).order('created_at', { ascending: false })]);
-  return { date, jobs: jobs || [], trips: tr?.data || [], checks: ck?.data || [], notices: nt?.data || [], mine: state.field?.date === date ? state.field.mine : null };
+    sb.from('job_trip_notices').select('*').eq('trip_date', date).order('created_at', { ascending: false }),
+    sb.from('job_load_requests').select('*').eq('trip_date', date).order('requested_at', { ascending: false })]);
+  return { date, jobs: jobs || [], trips: tr?.data || [], checks: ck?.data || [], notices: nt?.data || [], loadReqs: lr?.data || [], mine: state.field?.date === date ? state.field.mine : null };
 }
 function fieldTrips(F){
   const m = new Map();
@@ -5988,7 +6133,8 @@ function fieldTrips(F){
   });
   const trips = [...m.values()];
   trips.forEach(t => { t.jobs.sort(dropSort); t.row = F.trips.find(r => r.truck_id === t.truck_id && r.trip_no === t.trip_no) || null;
-    t.check = F.checks.find(c => c.truck_id === t.truck_id) || null; t.notices = F.notices.filter(n => n.truck_id === t.truck_id && n.trip_no === t.trip_no); });
+    t.check = F.checks.find(c => c.truck_id === t.truck_id) || null; t.notices = F.notices.filter(n => n.truck_id === t.truck_id && n.trip_no === t.trip_no);
+    t.loadReqs = (F.loadReqs || []).filter(r => r.truck_id === t.truck_id && r.trip_no === t.trip_no); });
   return trips.sort((a, b) => (b.truck_id === F.mine) - (a.truck_id === F.mine) || String(a.truck.label || '').localeCompare(String(b.truck.label || '')) || a.trip_no - b.trip_no);
 }
 function tripState(t){
@@ -6010,13 +6156,13 @@ function tripCardHtml(t){
   if (!s.departed && s.open.length){
     const ck = !s.company || !!t.check, ready = s.locked && ck;
     pre = `<ol class="pd-steps">
-        <li class="${s.locked ? 'ok' : ''}"><span>${s.locked ? '🔒' : '1'}</span> ${s.locked ? `Load checked &amp; locked by ${esc(t.row.load_locked_name || 'the dispatcher')} ${hm12(t.row.load_locked_at)}` : 'Dispatcher checks and locks the load <span class="ft">(items, quantity, quality)</span>'}</li>
+        <li class="${s.locked ? 'ok' : ''}"><span>${s.locked ? '🔒' : '1'}</span> ${s.locked ? `Load checked &amp; locked by ${esc(t.row.load_locked_name || 'the dispatcher')} ${fmtTime(t.row.load_locked_at)}` : 'Dispatcher checks and locks the load <span class="ft">(items, quantity, quality)</span>'}</li>
         ${s.company ? `<li class="${t.check ? 'ok' : ''}"><span>${t.check ? '✓' : '2'}</span> Truck checklist${t.check ? ` — ${t.check.fails ? `<b style="color:var(--bad)">${t.check.fails} not OK</b> (Engineering told)` : 'all OK'}` : ' <span class="ft">(first trip of the day)</span>'}</li>` : ''}
-        <li class="${s.received ? 'ok' : ''}"><span>${s.received ? '✓' : s.company ? '3' : '2'}</span> ${s.received ? `Load received ${hm12(t.row.load_received_at)}` : 'You receive the load'}</li></ol>
+        <li class="${s.received ? 'ok' : ''}"><span>${s.received ? '✓' : s.company ? '3' : '2'}</span> ${s.received ? `Load received ${fmtTime(t.row.load_received_at)}` : 'You receive the load'}</li></ol>
       ${s.received && (s.tracked || (state.gpsLive && state.field?.mine === t.truck_id)) ? '<div class="ft" style="margin-top:6px">📡 GPS starts the trip by itself when the truck leaves the base. No signal? Tap Depart.</div>' : ''}<div class="row-btns" style="margin:8px 0 0">${s.received ? `<button class="btn ${s.tracked || (state.gpsLive && state.field?.mine === t.truck_id) ? '' : 'primary '}big" data-depart-trip="${esc(t.key)}">🚚 Depart — start trip ${t.trip_no}</button><button class="btn" data-predep="${esc(t.key)}">View load</button>`
         : `<button class="btn ${ready || !ck ? 'primary ' : ''}big" data-predep="${esc(t.key)}">${!ck ? 'Truck checklist' : ready ? '✅ Receive the load' : 'View the load'}</button>`}</div>
       ${!s.locked ? '<div class="ft" style="margin-top:6px">⏳ Waiting for the dispatcher to check and lock the load. You’ll be notified.</div>' : ''}`;
-  } else if (s.locked) pre = `<div class="ft" style="margin-top:4px">🔒 Load locked ${hm12(t.row.load_locked_at)}${s.received ? ` · received ${hm12(t.row.load_received_at)}` : ''} · <button class="lnk" data-predep="${esc(t.key)}">view</button></div>`;
+  } else if (s.locked) pre = `<div class="ft" style="margin-top:4px">🔒 Load locked ${fmtTime(t.row.load_locked_at)}${s.received ? ` · received ${fmtTime(t.row.load_received_at)}` : ''} · <button class="lnk" data-predep="${esc(t.key)}">view</button></div>`;
   const banners = adr.map(n => `<div class="warnbox nt-re"><b>📍 New delivery address — ${esc(t.jobs.find(j => j.id === n.job_id)?.client_name || 'one of your drops')}</b>
       <div style="margin-top:4px">${esc(n.note || '')}</div>${n.reason ? `<div class="ft">Reason: ${esc(n.reason)}</div>` : ''}${n.note ? `<div class="ft">${mapsLink(n.note)}</div>` : ''}
       <div class="row-btns" style="margin-top:8px"><button class="btn ok" data-ack-ok="${esc(n.id)}" data-ack-kind="address">👍 OK, got it</button><button class="btn" data-ack-cn="${esc(n.id)}" data-ack-kind="address">⚠️ With concern</button></div></div>`).join('')
@@ -6033,8 +6179,8 @@ function tripCardHtml(t){
       <div class="meta"><span>Drop ${sn.nums[i]} of ${sn.count}${sn.perStop(dropKey(j)) > 1 ? ` · same stop, ${sn.perStop(dropKey(j))} SOs` : ''}</span><span class="mono">${esc(j.quotation_serial)}</span><span>${kg(j.estimated_weight_kg)}</span>${j.load_check?.all ? '<span style="color:var(--ok)">✓ load checked</span>' : ''}${j.delivery_outcome && j.delivery_outcome !== 'full' ? `<span class="tag bad">${esc(OUTCOME_LABEL[j.delivery_outcome])}</span>` : ''}</div>
     </button>`).join('');
   const back = t.row?.gps_back_at || t.row?.back_at;
-  const done = s.done ? `<div class="okbox">✅ All drops done — ${t.row?.return_sent_at ? `base was told you’re returning (${hm12(t.row.return_sent_at)})` : s.tracked && !state.preview?.sim ? 'base is told you’re returning once you leave the last site' : 'base is told you’re returning to base'}.
-      ${back ? `<br>🏁 Back at base ${hm12(back)}` : !s.tracked ? `<div style="margin-top:8px"><button class="btn big" data-back-trip="${esc(t.key)}">🏁 Back at base</button></div>` : ''}</div>` : '';
+  const done = s.done ? `<div class="okbox">✅ All drops done — ${t.row?.return_sent_at ? `base was told you’re returning (${fmtTime(t.row.return_sent_at)})` : s.tracked && !state.preview?.sim ? 'base is told you’re returning once you leave the last site' : 'base is told you’re returning to base'}.
+      ${back ? `<br>🏁 Back at base ${fmtTime(back)}` : !s.tracked ? `<div style="margin-top:8px"><button class="btn big" data-back-trip="${esc(t.key)}">🏁 Back at base</button></div>` : ''}</div>` : '';
   return `<div class="card trip-card"><div class="trip-h"><b>🚚 ${lbl}</b><span class="ft">${dropsTxt(sn.count, t.jobs.length)}${s.done ? ' · done' : s.departed ? ' · on the road' : ''}</span></div>
     ${banners}${pre}<div class="drops">${drops}</div>${done}</div>`;
 }
@@ -6098,7 +6244,7 @@ const LOAD_PROBLEM = { short: 'Short quantity', damaged: 'Damaged / quality issu
 function loadIssueBox(j){
   const x = j.load_issue; if (!x || j.status !== 'scheduled') return '';
   return `<div class="warnbox" style="margin:6px 0 0">↩️ <b>Back with the warehouse</b> — ${esc(x.label || LOAD_PROBLEM[x.kind] || 'problem at loading')}: ${esc(x.note || '')}
-    <div class="ft">Found by ${esc(x.by_name || 'dispatch')} at ${hm12(x.at)}. The warehouse prepares it again; then check it again.</div></div>`;
+    <div class="ft">Found by ${esc(x.by_name || 'dispatch')} at ${fmtTime(x.at)}. The warehouse prepares it again; then check it again.</div></div>`;
 }
 async function openPredepart(key){
   const t = fieldTrips(state.field).find(x => x.key === key); if (!t) return;
@@ -6106,7 +6252,7 @@ async function openPredepart(key){
   const ckState = state.ckDraft?.key === key ? state.ckDraft : (state.ckDraft = { key, v: {}, note: {}, notes: '' });
   const ckDone = !s.company || !!t.check;
   const checkHtml = !s.company ? '' : t.check ? `<div class="card" style="padding:14px"><div class="f" style="font-weight:600;color:var(--ink)">1 · Truck checklist ✓</div>
-      <div class="ft">Done by ${esc(t.check.actor_name || 'driver')} at ${hm12(t.check.created_at)} — ${t.check.fails ? `<b style="color:var(--bad)">${t.check.fails} not OK</b>: ${esc((t.check.results || []).filter(x => x.v === 'bad').map(x => x.label + (x.note ? ' (' + x.note + ')' : '')).join(', '))}. Base and Engineering were alerted.` : 'all OK.'}</div></div>`
+      <div class="ft">Done by ${esc(t.check.actor_name || 'driver')} at ${fmtTime(t.check.created_at)} — ${t.check.fails ? `<b style="color:var(--bad)">${t.check.fails} not OK</b>: ${esc((t.check.results || []).filter(x => x.v === 'bad').map(x => x.label + (x.note ? ' (' + x.note + ')' : '')).join(', '))}. Base and Engineering were alerted.` : 'all OK.'}</div></div>`
     : s.departed ? '' : `<div class="card" style="padding:14px"><div class="f" style="font-weight:600;color:var(--ink)">1 · Truck checklist <span class="ft">— ${esc(t.truck.label || '')}, once a day before its first trip</span></div>
       <div class="ck-list">${TRUCK_CHECK.map(([k, l]) => `<div class="ck-row"><span>${esc(l)}</span><div class="seg" role="group" aria-label="${esc(l)}">${[['ok','OK'],['bad','Not OK'],['na','NA']].map(([v, lb]) =>
         `<button type="button" data-ck="${k}" data-v="${v}" class="${ckState.v[k] === v ? 'on ' + v : ''}">${lb}</button>`).join('')}</div>
@@ -6125,7 +6271,7 @@ async function openPredepart(key){
       ${j.notes ? `<div class="ft" style="margin-top:4px;white-space:pre-wrap">📝 ${esc(j.notes)}</div>` : ''}
       ${!closed && !s.departed ? `<button class="lnk" data-lc="${esc(j.id)}" style="margin-top:6px">📦 Something wrong with the load? Tell base (short, damaged, wrong item)</button>` : ''}</div>`;
   }).join('');
-  const recvHtml = s.departed ? '' : s.received ? `<div class="okbox">✅ You received the load at ${hm12(t.row.load_received_at)}. You can depart.</div>`
+  const recvHtml = s.departed ? '' : s.received ? `<div class="okbox">✅ You received the load at ${fmtTime(t.row.load_received_at)}. You can depart.</div>`
     : `<div class="card" style="padding:14px"><div class="f" style="font-weight:600;color:var(--ink)">${n3} · Receive the load</div>
       <div class="ft">${!s.locked ? 'Wait for the dispatcher to check and lock the load.' : !ckDone ? 'Do the truck checklist first.' : 'Count what is on the truck against the list above. If it matches, tap Load received. If not, tell base before you leave.'}</div>
       <button class="btn primary big" id="pd-receive" style="margin-top:10px" ${s.locked && ckDone ? '' : 'disabled'}>✅ Load received</button></div>`;
@@ -6134,8 +6280,8 @@ async function openPredepart(key){
     <div class="sheet-b">
       ${checkHtml}
       <div class="f" style="font-weight:600;color:var(--ink);margin:4px 2px">${n2} · The load — checked by the dispatcher</div>
-      ${s.locked ? `<div class="okbox">🔒 Checked and locked by <b>${esc(t.row.load_locked_name || 'the dispatcher')}</b> at ${hm12(t.row.load_locked_at)} — items, quantity and quality.
-        ${canUnlockLoad() && !s.departed ? `<div style="margin-top:8px"><button class="btn" id="pd-unlock">🔓 Unlock${state.preview ? ' (practice — as supervisor)' : ''}</button></div>` : ''}</div>`
+      ${s.locked ? `<div class="okbox">🔒 Checked and locked by <b>${esc(t.row.load_locked_name || 'the dispatcher')}</b> at ${fmtTime(t.row.load_locked_at)} — items, quantity and quality.
+        ${loadUndoHtml(t, s)}</div>`
         : s.departed ? '' : '<div class="infobox">⏳ The dispatcher hasn’t locked the load yet. You’ll be notified when it’s ready.</div>'}
       ${loadHtml}
       ${recvHtml}
@@ -6171,10 +6317,7 @@ async function openPredepart(key){
       toast('Load received — you can depart. The clients are told you are on the way.' + (state.preview?.sim ? ' (practice — nobody was actually told)' : ''), 'ok'); closeOverlay(); loadField(); }
     catch { b.disabled = false; b.textContent = '✅ Load received'; }
   });
-  $('pd-unlock')?.addEventListener('click', () => askText('Unlock the load check', 'Why is it being unlocked? The dispatcher must check and lock it again; the driver is told.', 'e.g. recount — 2 boards short at loading', async reason => {
-    await withRetry('Unlocking', () => sb.rpc('job_trip_unlock', { p_date: t.date, p_truck: t.truck_id, p_trip: t.trip_no, p_reason: reason }), 1);
-    toast('Unlocked — the dispatcher must check and lock it again', 'ok'); state.field = await fetchFieldData(state.field.date); loadField(); openPredepart(key);
-  }));
+  bindLoadUndo(k => k === t.key ? t : null, t.date, async () => { state.field = await fetchFieldData(state.field.date); loadField(); openPredepart(key); });
 }
 
 /* ===== Load check (Rommel 2026-12-02): the Load Checker's screen — the day's trucks, each checked against the approved
@@ -6201,10 +6344,12 @@ async function loadLoadCheck(){
       <ol class="ft" style="margin:6px 0 6px 18px;padding:0">${t.jobs.map(j => `<li>${esc(j.client_name || j.quotation_serial)} <span class="mono">${esc(j.quotation_serial)}</span> — ${
         !OPEN_ST.includes(j.status) ? esc(STATUS_LABEL[j.status] || j.status) : j.load_issue && j.status === 'scheduled' ? '<b style="color:var(--bad)">back with the warehouse</b>'
         : unprepared(j) ? 'not prepared yet' : j.load_check?.all || s.locked ? '✓ checked' : 'to check'}</li>`).join('')}</ol>
-      ${can ? `<button class="btn ${s.locked ? '' : 'primary '}big" data-ldk="${esc(t.key)}">📦 ${s.locked ? 'View load' : 'Check &amp; lock load'}</button>` : ''}</div>`;
+      ${can ? `<button class="btn ${s.locked ? '' : 'primary '}big" data-ldk="${esc(t.key)}">📦 ${s.locked ? 'View load' : 'Check &amp; lock load'}</button>` : ''}${loadUndoHtml(t, s)}</div>`;
   };
   box.innerHTML = trips.length ? trips.map(card).join('') : `<div class="card pad muted">No trucks are scheduled on ${esc(fmtDate(date).replace(/<[^>]+>/g, ''))}.</div>`;
   box.querySelectorAll('[data-ldk]').forEach(b => b.addEventListener('click', () => openLoadSheet(date, b.dataset.ldk)));
+  const byKey = k => trips.map(x => x[0]).find(x => x.key === k);
+  bindLoadUndo(byKey, date, () => loadLoadCheck());
 }
 
 /* ===== My delegations (Rommel 2026-12-02): anyone can hand one of their own positions to someone else until they switch it
@@ -6321,8 +6466,8 @@ async function openLoadSheet(date, key){
   document.querySelector('#overlay .sheet').innerHTML = `<div class="sheet-h"><button class="x" data-close aria-label="Back">‹</button><h2>📦 Loading — ${esc(t.truck.label || 'Truck')} · Trip ${t.trip_no}</h2></div>
     <div class="sheet-b">
       <div class="ft">${esc(fmtDate(date).replace(/<[^>]+>/g, ''))} · ${dropsTxt(sn.count, t.jobs.length)}. Carry out the approved plan: crew, check the load, lock it.</div>
-      ${s.locked ? `<div class="okbox">🔒 Locked by <b>${esc(t.row.load_locked_name || 'dispatch')}</b> at ${hm12(t.row.load_locked_at)}. ${s.received ? `Driver received it at ${hm12(t.row.load_received_at)}${t.row.load_received_name ? ' (' + esc(t.row.load_received_name) + ')' : ''}.` : 'Waiting for the driver to receive it.'}
-        ${canUnlockLoad() && !s.departed ? `<div style="margin-top:8px"><button class="btn" id="ld-unlock">🔓 Unlock${state.preview ? ' (practice — as supervisor)' : ''}</button></div>` : ''}</div>` : s.departed ? '<div class="warnbox">This trip already left.</div>' : ''}
+      ${s.locked ? `<div class="okbox">🔒 Locked by <b>${esc(t.row.load_locked_name || 'dispatch')}</b> at ${fmtTime(t.row.load_locked_at)}. ${s.received ? `Driver received it at ${fmtTime(t.row.load_received_at)}${t.row.load_received_name ? ' (' + esc(t.row.load_received_name) + ')' : ''}.` : 'Waiting for the driver to receive it.'}
+        ${loadUndoHtml(t, s)}</div>` : s.departed ? '<div class="warnbox">This trip already left.</div>' : ''}
       ${crewHtml}
       <div class="f" style="font-weight:600;color:var(--ink);margin:4px 2px">B · Check the load <span class="ft">— the right item, the right quantity, no quality issue</span></div>
       ${!ro ? '<div class="row-btns" style="margin:0"><button class="btn" id="ld-allall">✓ Everything on this trip is correct</button></div>' : ''}
@@ -6370,9 +6515,7 @@ async function openLoadSheet(date, key){
       toast('Load locked — the driver was told to receive it' + (state.preview?.sim ? ' (practice)' : ''), 'ok'); reopen(); }
     catch { b.disabled = false; b.textContent = '🔒 Lock the load'; }
   });
-  $('ld-unlock')?.addEventListener('click', () => askText('Unlock the load check', `${t.truck.label} · Trip ${t.trip_no}. The dispatcher must check and lock it again; the driver is told.`, 'e.g. recount — 2 boards short at loading', async reason => {
-    await withRetry('Unlocking', () => sb.rpc('job_trip_unlock', { p_date: date, p_truck: t.truck_id, p_trip: t.trip_no, p_reason: reason }), 1);
-    toast('Unlocked — check and lock it again', 'ok'); reopen(); }));
+  bindLoadUndo(k => k === t.key ? t : null, date, d => { if (d?.moved) { closeOverlay(); if (state.view === 'load') loadLoadCheck(); } else reopen(); });
 }
 function openLoadProblem(job, back){
   const lines = outcomeLines(job);
@@ -6526,15 +6669,15 @@ async function openTripsPanel(date = localDate()){
     const s = tripState(t), req = t.notices.filter(n => n.kind === 'order_request' && n.status === 'pending'), acks = t.notices.filter(n => n.kind === 'reorder');
     const back = t.row?.gps_back_at || t.row?.back_at;
     return `<div class="card" style="padding:12px;margin-bottom:10px"><div class="trip-h"><b>🚚 ${esc(t.truck.label || 'Truck')} · Trip ${t.trip_no}</b>
-        <span class="ft">${dropsTxt(stopNumbers(t.jobs).count, t.jobs.length)} · ${s.done ? (back ? 'back at base ' + hm12(back) : t.row?.return_sent_at ? 'returning to base (' + hm12(t.row.return_sent_at) + ')' : 'all drops done') : s.departed ? 'on the road' : 'at the base'}</span></div>
-      <div class="ft" style="margin:4px 0">${s.company ? (t.check ? `Truck checklist ✓ ${hm12(t.check.created_at)} by ${esc(t.check.actor_name || '')}${t.check.fails ? ` — <b style="color:var(--bad)">${t.check.fails} not OK</b>: ${esc((t.check.results || []).filter(x => x.v === 'bad').map(x => x.label + (x.note ? ' (' + x.note + ')' : '')).join(', '))}` : ' — all OK'}` : 'Truck checklist: not done yet') + ' · ' : ''}
-        Load ${s.locked ? `<b>🔒 locked by ${esc(t.row.load_locked_name || 'dispatch')} ${hm12(t.row.load_locked_at)}</b> · ${s.received ? `received by the driver ${hm12(t.row.load_received_at)}` : s.departed ? '<b style="color:var(--bad)">left without receiving</b>' : 'waiting for the driver to receive it'}` : s.departed ? '<b style="color:var(--bad)">left without a load check</b>' : `checked ${s.ticked}/${t.jobs.length} — not locked`}${t.jobs.some(j => j.load_issue && j.status === 'scheduled') ? ' · <b style="color:var(--bad)">↩️ back with the warehouse</b>' : ''}
+        <span class="ft">${dropsTxt(stopNumbers(t.jobs).count, t.jobs.length)} · ${s.done ? (back ? 'back at base ' + fmtTime(back) : t.row?.return_sent_at ? 'returning to base (' + fmtTime(t.row.return_sent_at) + ')' : 'all drops done') : s.departed ? 'on the road' : 'at the base'}</span></div>
+      <div class="ft" style="margin:4px 0">${s.company ? (t.check ? `Truck checklist ✓ ${fmtTime(t.check.created_at)} by ${esc(t.check.actor_name || '')}${t.check.fails ? ` — <b style="color:var(--bad)">${t.check.fails} not OK</b>: ${esc((t.check.results || []).filter(x => x.v === 'bad').map(x => x.label + (x.note ? ' (' + x.note + ')' : '')).join(', '))}` : ' — all OK'}` : 'Truck checklist: not done yet') + ' · ' : ''}
+        Load ${s.locked ? `<b>🔒 locked by ${esc(t.row.load_locked_name || 'dispatch')} ${fmtTime(t.row.load_locked_at)}</b> · ${s.received ? `received by the driver ${fmtTime(t.row.load_received_at)}` : s.departed ? '<b style="color:var(--bad)">left without receiving</b>' : 'waiting for the driver to receive it'}` : s.departed ? '<b style="color:var(--bad)">left without a load check</b>' : `checked ${s.ticked}/${t.jobs.length} — not locked`}${t.jobs.some(j => j.load_issue && j.status === 'scheduled') ? ' · <b style="color:var(--bad)">↩️ back with the warehouse</b>' : ''}
         ${office && !s.departed && s.open.some(j => j.status === 'scheduled') ? ` <button class="btn ${s.locked ? '' : 'primary'}" data-ldk="${esc(t.key)}">📦 ${s.locked ? 'View load' : 'Check &amp; lock load'}</button>` : ''}
-        ${s.locked && canUnlockLoad() && s.open.some(j => j.status === 'scheduled') ? ` <button class="btn" data-unl="${esc(t.key)}">🔓 Unlock</button>` : ''}</div>
+</div>${loadUndoHtml(t, s)}
       <ol class="ft" style="margin:4px 0 4px 18px;padding:0">${t.jobs.map(j => `<li>${esc(j.client_name || j.quotation_serial)} — ${esc(STATUS_LABEL[j.status] || j.status)}${j.delivery_outcome && j.delivery_outcome !== 'full' ? ' · ' + esc(OUTCOME_LABEL[j.delivery_outcome]) : ''}</li>`).join('')}</ol>
-      ${req.map(n => `<div class="warnbox" style="margin-top:6px">↪️ <b>${esc(n.created_by_name || 'Driver')}</b> asks to do <b>${esc(t.jobs.find(j => j.id === n.job_id)?.client_name || 'another drop')}</b> next — ${esc(ORDER_REASON[n.reason] || n.reason)}${n.note ? ': ' + esc(n.note) : ''} <span class="ft">(${hm12(n.created_at)})</span>
+      ${req.map(n => `<div class="warnbox" style="margin-top:6px">↪️ <b>${esc(n.created_by_name || 'Driver')}</b> asks to do <b>${esc(t.jobs.find(j => j.id === n.job_id)?.client_name || 'another drop')}</b> next — ${esc(ORDER_REASON[n.reason] || n.reason)}${n.note ? ': ' + esc(n.note) : ''} <span class="ft">(${fmtTime(n.created_at)})</span>
         ${office ? `<div class="row-btns" style="margin-top:6px"><button class="btn ok" data-apr="${esc(n.id)}">Approve</button><button class="btn" data-dec="${esc(n.id)}">Decline</button></div>` : ''}</div>`).join('')}
-      ${acks.slice(0, 3).map(n => `<div class="ft" style="margin-top:4px">🔀 Drop order changed ${hm12(n.created_at)} — ${n.status === 'pending' ? '<b>driver hasn’t confirmed yet</b>' : n.status === 'ok' ? `driver: OK, got it (${hm12(n.resolved_at)})` : `<b style="color:var(--bad)">driver’s concern:</b> ${esc(n.response_note || '')}`}</div>`).join('')}
+      ${acks.slice(0, 3).map(n => `<div class="ft" style="margin-top:4px">🔀 Drop order changed ${fmtTime(n.created_at)} — ${n.status === 'pending' ? '<b>driver hasn’t confirmed yet</b>' : n.status === 'ok' ? `driver: OK, got it (${fmtTime(n.resolved_at)})` : `<b style="color:var(--bad)">driver’s concern:</b> ${esc(n.response_note || '')}`}</div>`).join('')}
     </div>`;
   }).join('') : '<div class="muted">No trips on this day.</div>';
   document.querySelector('#overlay .modal').innerHTML = `<div class="chart-h" style="margin:0 0 8px"><h2 style="margin:0">🚚 Trips — ${esc(fmtDate(date).replace(/<[^>]+>/g, ''))}</h2>
@@ -6545,9 +6688,7 @@ async function openTripsPanel(date = localDate()){
   $('tp-date').addEventListener('change', e => openTripsPanel(e.target.value));
   const byKey = k => trips.find(t => t.key === k);
   document.querySelectorAll('[data-ldk]').forEach(b => b.addEventListener('click', () => openLoadSheet(date, b.dataset.ldk)));
-  document.querySelectorAll('[data-unl]').forEach(b => b.addEventListener('click', () => { const t = byKey(b.dataset.unl);
-    askText('Unlock the load check', `${t.truck.label} · Trip ${t.trip_no}. The dispatcher must check and lock it again; the driver is told.`, 'e.g. recount — 2 boards short at loading', async reason => {
-      await withRetry('Unlocking', () => sb.rpc('job_trip_unlock', { p_date: t.date, p_truck: t.truck_id, p_trip: t.trip_no, p_reason: reason }), 1); toast('Unlocked — the driver was told', 'ok'); openTripsPanel(date); }); }));
+  bindLoadUndo(byKey, date, () => openTripsPanel(date));
   const resolve = async (id, st, note) => { await withRetry('Saving', () => sb.rpc('job_trip_notice_resolve', { p_id: id, p_status: st, p_note: note || null }), 1); toast(st === 'approved' ? 'Approved — the drop order was changed and the driver told' : 'Declined — the driver was told', 'ok'); openTripsPanel(date); };
   document.querySelectorAll('[data-apr]').forEach(b => b.addEventListener('click', async () => { b.disabled = true; try { await resolve(b.dataset.apr, 'approved'); } catch { b.disabled = false; } }));
   document.querySelectorAll('[data-dec]').forEach(b => b.addEventListener('click', () => askText('Decline the request', 'Tell the driver why (optional but helpful).', 'e.g. Acme is waiting — keep the order', note => resolve(b.dataset.dec, 'declined', note))));
@@ -6995,7 +7136,7 @@ async function loadPkPrep(){
         <span class="pp-chip">${prepChip(r).replace(/ · \d+\/\d+/, '')}</span><span class="pp-caret">${open ? '▾' : '▸'}</span>
       </button>
       ${open ? `<div class="pp-body">
-        ${r.load_issue ? `<div class="warnbox" style="margin:0 0 6px">↩️ <b>Fix before loading</b> — the dispatcher found: ${esc(r.load_issue.label || '')}: ${esc(r.load_issue.note || '')} <span class="ft">(${esc(r.load_issue.by_name || '')}, ${hm12(r.load_issue.at)})</span><div class="ft">Prepare the unticked items again, then tick them. The dispatcher checks them again before loading.</div></div>` : ''}
+        ${r.load_issue ? `<div class="warnbox" style="margin:0 0 6px">↩️ <b>Fix before loading</b> — the dispatcher found: ${esc(r.load_issue.label || '')}: ${esc(r.load_issue.note || '')} <span class="ft">(${esc(r.load_issue.by_name || '')}, ${fmtTime(r.load_issue.at)})</span><div class="ft">Prepare the unticked items again, then tick them. The dispatcher checks them again before loading.</div></div>` : ''}
         <div class="ld-lines">${prepLinesHtml(r, canPrepTick())}</div>
         ${r.notes ? `<div class="ft" style="white-space:pre-wrap;margin-top:6px">📝 ${esc(r.notes)}</div>` : ''}
         ${prepReqBox(r)}
@@ -7453,7 +7594,7 @@ function pkShowNumber(v){
   openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true" style="text-align:center">
     <div class="muted">Queue number</div><div class="pk-big">${esc(v.label)}</div>
     <div>${esc(v.client_name || '')}${v.courier ? ' · ' + esc(pkRiderText(v) || pkRiderTag(v)) : ''}</div>
-    <div class="ft" style="margin:8px 0">${v.counted ? `Timer started ${hm12(v.arrived_at)} — target ${pkTarget(v.company)} min${v.so_count > 1 ? ' per SO' : ''}.` : 'Not timed (' + (v.is_balance ? 'balance pick-up' : 'late ticket') + ').'} Next: enter the SI and notify the warehouse.</div>
+    <div class="ft" style="margin:8px 0">${v.counted ? `Timer started ${fmtTime(v.arrived_at)} — target ${pkTarget(v.company)} min${v.so_count > 1 ? ' per SO' : ''}.` : 'Not timed (' + (v.is_balance ? 'balance pick-up' : 'late ticket') + ').'} Next: enter the SI and notify the warehouse.</div>
     <div class="row-btns" style="justify-content:center"><button class="btn primary" id="pkn-si">Enter SI now</button><button class="btn" data-close>Later</button></div></div>`);
   bindClose(); $('pkn-si').addEventListener('click', () => openPkVisit(v.id));
   if (/^pk-/.test(state.view)) loadPk(state.view);
@@ -7605,7 +7746,7 @@ function pkArriveSelected(only){
   const os = ids.map(id => state.pkOrders.find(o => o.id === id));
   openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true"><h2 style="margin-top:0">Client arrived</h2>
     <div>${os.map(o => `<div><b>${esc(o.so_no)}</b> · ${esc(o.client_name || '')} ${pkCutTag(o)}${o.status === 'balance' ? ' <span class="tag info">Balance</span>' : ''}</div>`).join('')}</div>
-    ${(() => { const rc = os.find(o => o.rider_cancelled)?.rider_cancelled; return rc ? `<div class="pk-alarm" style="margin-top:8px">🛵 ${esc(rc.label || '')} — ${esc(rc.rider || 'the courier')} cancelled at ${esc(hm12(rc.at))}: ${esc(rc.reason || '')}. Enter the new rider — the clock starts now.</div>` : ''; })()}
+    ${(() => { const rc = os.find(o => o.rider_cancelled)?.rider_cancelled; return rc ? `<div class="pk-alarm" style="margin-top:8px">🛵 ${esc(rc.label || '')} — ${esc(rc.rider || 'the courier')} cancelled at ${esc(fmtTime(rc.at))}: ${esc(rc.reason || '')}. Enter the new rider — the clock starts now.</div>` : ''; })()}
     ${pkRiderFields('pka', (() => { const rc = os.find(o => o.rider_cancelled)?.rider_cancelled; return rc ? { rider_service: rc.service, rider_service_other: rc.other } : {}; })())}
     <label class="f" style="margin-top:8px">Client name<input class="i" id="pka-name" value="${esc(os[0]?.client_name || '')}"></label>
     <div class="ft" style="margin-top:6px">${os.length > 1 ? `One queue number for the ${os.length} SOs. The time is divided by ${os.length}.` : 'The timer starts now.'}</div>
@@ -7632,7 +7773,7 @@ async function openPkVisit(id){
                  ['Ready for loading', v.ready_at, v.ready_name], ['Loaded & released', v.loaded_at, v.loaded_name]];
   let prev = null;
   const tl = steps.map(([t, at, who]) => { const d = at && prev ? pkMins(prev, at) : null; if (at) prev = at;
-    return `<li class="${at ? 'done' : ''}"><b>${t}</b> ${at ? `${hm12(at)}${who ? ' · ' + esc(who) : ''}${d != null ? ` <span class="ft">+${fmtN1(d)} min</span>` : ''}` : '<span class="ft">—</span>'}</li>`; }).join('');
+    return `<li class="${at ? 'done' : ''}"><b>${t}</b> ${at ? `${fmtTime(at)}${who ? ' · ' + esc(who) : ''}${d != null ? ` <span class="ft">+${fmtN1(d)} min</span>` : ''}` : '<span class="ft">—</span>'}</li>`; }).join('');
   const siEdit = pkCan('sales_support') && ['waiting','notified'].includes(v.status);
   const m = document.querySelector('#overlay .modal');
   m.innerHTML = `<div class="chart-h" style="margin:0 0 6px"><h2 style="margin:0">${esc(v.label)} · ${esc(v.client_name || '')}</h2><span data-pk-timer="${esc(v.id)}">${pkTimer(v)}</span></div>
@@ -7640,7 +7781,7 @@ async function openPkVisit(id){
     ${v.courier ? `<div class="card pad" style="margin:8px 0;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>🛵 <b>${esc(pkRiderText(v) || 'Rider details not entered yet')}</b></span>
       ${(v.rider_history || []).length ? `<details><summary class="ft">${v.rider_history.length} earlier rider${v.rider_history.length > 1 ? 's' : ''}</summary>${v.rider_history.map(h => `<div class="ft">${esc(pkRiderText({ rider_service: h.service, rider_service_other: h.other, rider_name: h.name, rider_vehicle: h.vehicle, rider_plate: h.plate }))} — replaced ${esc(fmtTime(h.replaced_at))} by ${esc(h.replaced_by || '')}: ${esc(h.reason || '')}</div>`).join('')}</details>` : ''}
       ${pkCan('sales_support', 'logistics') && !['done','cancelled'].includes(v.status) ? '<span style="margin-left:auto;display:flex;gap:6px"><button class="btn" id="pkv-rider">✎ Change rider</button><button class="btn" id="pkv-ridercx" style="color:var(--bad)">🚫 Courier cancelled</button></span>' : ''}</div>` : ''}
-    ${(v._grp || []).length > 1 ? `<div class="card pad" style="margin:8px 0">👥 <b>Timed together</b> — ${esc(v.client_name || 'this client')} had ${v._grp.length} queue numbers in at the same time (${v.grp_so} SOs). Promptness is their whole stay ÷ all SOs${v.status === 'done' ? ` = <b>${fmtN1(v.per_so)} min per SO</b>` : ''}.${simpleTable(['No.', 'SOs', 'Arrived', 'Released', 'Own time per SO'], v._grp.map(x => [`${x.id === v.id ? '<b>' : ''}${esc(x.label)}${x.id === v.id ? '</b>' : ''}`, x.so_count, hm12(x.arrived_at), x.first_loaded_at || x.loaded_at ? hm12(x.first_loaded_at || x.loaded_at) : '—', x.own_per_so != null ? fmtN1(x.own_per_so) + ' min' : '—']), { html: true })}</div>` : ''}
+    ${(v._grp || []).length > 1 ? `<div class="card pad" style="margin:8px 0">👥 <b>Timed together</b> — ${esc(v.client_name || 'this client')} had ${v._grp.length} queue numbers in at the same time (${v.grp_so} SOs). Promptness is their whole stay ÷ all SOs${v.status === 'done' ? ` = <b>${fmtN1(v.per_so)} min per SO</b>` : ''}.${simpleTable(['No.', 'SOs', 'Arrived', 'Released', 'Own time per SO'], v._grp.map(x => [`${x.id === v.id ? '<b>' : ''}${esc(x.label)}${x.id === v.id ? '</b>' : ''}`, x.so_count, fmtTime(x.arrived_at), x.first_loaded_at || x.loaded_at ? fmtTime(x.first_loaded_at || x.loaded_at) : '—', x.own_per_so != null ? fmtN1(x.own_per_so) + ' min' : '—']), { html: true })}</div>` : ''}
     ${v.status === 'done' && v.counted && v.within === false ? `<div class="pk-alarm" style="margin:8px 0">⏱ <b>Over target.</b> Why: ${v.over_reason ? pkOverTxt(v) : '<span style="color:var(--bad)">not given yet</span>'}</div>` : ''}
     <ol class="pk-tl">${tl}</ol>
     ${orders.map(o => { const vo = v.pk_visit_orders.find(x => x.order_id === o.id);
@@ -8583,7 +8724,7 @@ function pkrDetailDraw(){
   const box = $('pkr-d-tbl'); if (!box) return;
   const rs = pkrDetailRows(), f = state.pkrF, all = (state.pkRep.visitRows || []).length;
   $('pkr-d-n').textContent = rs.length === all ? `${all} visit${all === 1 ? '' : 's'}` : `${rs.length} of ${all} visits`;
-  const tm = t => t ? hm12(t) : '—', cls = { Within: 'ok', Over: 'bad', 'Not timed': 'mute' };
+  const tm = t => t ? fmtTime(t) : '—', cls = { Within: 'ok', Over: 'bad', 'Not timed': 'mute' };
   const shown = rs.slice(0, 500);
   box.innerHTML = rs.length ? `<div class="tbl-wrap"><table class="rt pkr-d"><thead><tr>${PKR_COLS.map(([k, h]) => `<th data-sort="${k}" style="cursor:pointer;white-space:nowrap" aria-sort="${f.sort === k ? (f.dir === 'asc' ? 'ascending' : 'descending') : 'none'}">${esc(h)}${f.sort === k ? (f.dir === 'asc' ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>
     ${shown.map(r => `<tr data-pkv="${esc(r.id)}" style="cursor:pointer" title="What happened">
@@ -8601,8 +8742,8 @@ function pkrDetailDraw(){
 }
 const pkrDetailSheet = rows => [['Date', 'Client', 'Site', 'Company', 'Queue no.', 'Timed together (numbers)', 'SOs', 'Odoo tickets', 'SO count', 'Arrived', 'SI sent', 'Ready', 'Released',
   'Stay (min)', 'Minutes per SO', 'Result', 'Released by', 'Why over target'],
-  ...rows.map(r => [r.day, r.client, PK_SITE[r.site] || r.site, r.company, r.nums, r.n, r.sos, r.tickets, r.soCount, r.arrived ? hm12(r.arrived) : '', r.si ? hm12(r.si) : '',
-    r.ready ? hm12(r.ready) : '', r.released ? hm12(r.released) : '', r.stay ?? '', r.perSo ?? '', r.result, r.by, r.result === 'Over' ? (r.why || 'not given') : ''])];
+  ...rows.map(r => [r.day, r.client, PK_SITE[r.site] || r.site, r.company, r.nums, r.n, r.sos, r.tickets, r.soCount, r.arrived ? fmtTime(r.arrived) : '', r.si ? fmtTime(r.si) : '',
+    r.ready ? fmtTime(r.ready) : '', r.released ? fmtTime(r.released) : '', r.stay ?? '', r.perSo ?? '', r.result, r.by, r.result === 'Over' ? (r.why || 'not given') : ''])];
 
 async function exportPkReport(){
   const R = state.pkRep; if (!R) return toast('Load the report first', 'error');
@@ -12160,7 +12301,7 @@ async function openTripSheet(date, truckId = ''){
         const out = trk ? tr?.gps_left_at : (tr?.gps_left_at || tr?.departed_at), lateBy = out && tg ? minsOf(hmManila(out)) - minsOf(tg) : null;
         const early = tr?.departed_at && tr?.gps_left_at ? Math.round((new Date(tr.gps_left_at) - new Date(tr.departed_at)) / 6e4) : null;
         return `<div class="ts-trip">
-          <div class="ts-trip-h"><div><b>Trip ${n}</b>${tr?.ticket_no ? ` <span class="mono" data-tk="${esc(t.id)}|${n}" data-no="1">#${esc(tr.ticket_no)}</span>` : `<span data-tk="${esc(t.id)}|${n}"></span>`} <span class="ft">· ${stops.length} stop${stops.length > 1 ? 's' : ''} · ${Math.round(w).toLocaleString('en-PH')} / ${Number(t.max_weight_kg).toLocaleString('en-PH')} kg · ${pcs} boards ${gone ? '' : ` · ${tr?.load_locked_at ? `<b>🔒 load locked by ${esc(tr.load_locked_name || 'the dispatcher')} ${hm12(tr.load_locked_at)}${tr.load_received_at ? ' · received ' + hm12(tr.load_received_at) : ''}</b>` : `load checked ${loaded}/${stops.length}`}`}</span>
+          <div class="ts-trip-h"><div><b>Trip ${n}</b>${tr?.ticket_no ? ` <span class="mono" data-tk="${esc(t.id)}|${n}" data-no="1">#${esc(tr.ticket_no)}</span>` : `<span data-tk="${esc(t.id)}|${n}"></span>`} <span class="ft">· ${stops.length} stop${stops.length > 1 ? 's' : ''} · ${Math.round(w).toLocaleString('en-PH')} / ${Number(t.max_weight_kg).toLocaleString('en-PH')} kg · ${pcs} boards ${gone ? '' : ` · ${tr?.load_locked_at ? `<b>🔒 load locked by ${esc(tr.load_locked_name || 'the dispatcher')} ${fmtTime(tr.load_locked_at)}${tr.load_received_at ? ' · received ' + fmtTime(tr.load_received_at) : ''}</b>` : `load checked ${loaded}/${stops.length}`}`}</span>
               <div class="ft" style="margin-top:3px">Leave by ${office && !out ? `<input class="i no-print" type="time" style="width:auto;display:inline-block;padding:2px 6px" data-tgt="${esc(t.id)}|${n}" value="${esc(tg || '')}" aria-label="Trip ${n} target departure"><span class="print-only">${tg ? fmtHM(tg) : '—'}</span>` : `<b>${tg ? fmtHM(tg) : '—'}</b>`}
                 ${out ? ` · <b>left ${fmtHM(hmManila(out))}</b>${tr?.gps_left_at ? ' (GPS)' : ''}${lateBy != null ? (lateBy > DISPATCH_GRACE ? ` <span style="color:var(--bad)">${lateBy} min late${tr?.late_reason ? ' — ' + esc(LATE_DISPATCH[tr.late_reason]) : ''}</span>${!tr?.late_reason && office ? ` <select class="i no-print" style="width:auto;display:inline-block;padding:2px 6px" data-lr="${esc(t.id)}|${n}" aria-label="Reason trip ${n} left late"><option value="">Why late? — pick a reason</option>${Object.entries(LATE_DISPATCH).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select>` : ''}` : ' <span style="color:var(--ok)">on time</span>') : ''}${tr?.gps_back_at ? ` · back ${fmtHM(hmManila(tr.gps_back_at))} (GPS)` : ''}` : ''}
                 ${trk ? ` · <span class="tag info">📍 GPS-timed</span>` : ` · <span class="tag">Manual time — set the driver (with their phone tracker) or an in-truck phone</span>`}
@@ -15176,6 +15317,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-02-load-undo', date: '2 Dec 2026', items: [
+    { icon: '🔓', title: 'Undo a locked load — with approval', show: 'office',
+      text: 'A mistake in a locked load, or a truck that broke down before leaving? On the truck’s card (Load check, Trips, or the loading sheet) tap 🔓 Ask to unlock or 🚚 Ask to move to another truck, with the reason. The Logistics Manager (or whoever covers for them in My delegations) or an admin approves; then the load is checked and locked again. Once the truck has left it can no longer be undone. Practise it in 🎓 Practice › “Undo a locked load”.' }] },
   { id: '2026-12-02-positions', date: '2 Dec 2026', items: [
     { icon: '🔒', title: 'Load check screen', show: 'office',
       text: 'The Load Checker (Roy for WCLI and MSSI, Rodelio for CWLI) now opens HATID on 📦 Load check: the day’s trucks and their drops. Tap Check & lock load, check every line against the approved schedule — right item, right quantity, no damage — and lock it; the driver then receives the load. Schedulers, supervisors and managers can still lock a load from the same tab. Practise it in 🎓 Practice › “Full delivery”.' },

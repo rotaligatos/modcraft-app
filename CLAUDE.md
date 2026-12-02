@@ -14474,3 +14474,23 @@ gets a focused screen; anyone can hand a job to someone else for a while.
 - Backups: `job_staff_backup_20261202` (HATID), `jobboard_users_backup_20261202` (Modcraft).
 - Tests: `tools/sim_hatid_positions.mjs`, `tools/sim_cc_hatid_positions.mjs` (replace the retired
   sim_cc_hatid_pk_roles / sim_cc_hatid_undo, whose form fields are gone). SQL: `supabase_hatid_positions.sql`.
+
+### 2026-12-02 — HATID: undo a locked load (unlock / move to another truck) with approval
+Rommel: a mistake in a locked load, or a truck that breaks down after loading, needs a way back, approved by the
+Logistics Manager (delegable to the supervisor); re-check on the new truck; only before the truck leaves.
+- **Database** (`supabase_hatid_load_requests.sql`, migrations `hatid_load_requests` + `hatid_load_requests_notify_managers`,
+  HATID project): table `job_load_requests` (kind unlock|move, trip, to_truck/to_trip, reason, status
+  pending|approved|declined|cancelled, companies, info {kg_move, kg_there, max_kg, to_label}); RLS read by pool access,
+  no direct writes; one pending per trip. RPCs `job_load_request` (office only; reason required; locked and not left;
+  an approver asking is approved at once), `job_load_decide`, `job_load_cancel`. Approver = admin, or `log_manager`
+  (own position or an active delegation) covering every company on the trip; legacy rows (positions null) → manager.
+  Move: old trip unlocked, scheduled drops appended to the target trip, load check cleared, events `load_moved`,
+  both trucks' drivers + office + requester told. Notifications go to log_manager holders/delegates, admins only if none.
+- ⚠ `job_trip_unlock` now refuses anyone who is not an approver — supervisors (`steps review`) no longer unlock
+  directly; Michael hands over Logistics Manager in My delegations to let Erma approve.
+- **hatid.html**: `loadApprover`, `tripCos`, `tripKg`, `loadUndoHtml`, `bindLoadUndo`, `loadReqToast`, `openLoadMove`;
+  buttons on Load check cards, Trips panel, loading sheet and pre-departure (replaces the old `canUnlockLoad` buttons).
+  `fetchFieldData` reads `job_load_requests`; `fieldTrips` sets `t.loadReqs`. `job_load_requests` added to SIM_TABLES;
+  practice mocks + scenario `d-load-move` (Load Checker asks, Manager approves). What's new `2026-12-02-load-undo`.
+- The broken truck is NOT marked unavailable automatically (do that in Fleet).
+- Test `tools/sim_hatid_load_undo.mjs` (25 checks); other sim_hatid_* and verify pass.
