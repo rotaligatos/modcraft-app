@@ -14555,3 +14555,13 @@ discount reduces the price again (both apply). A warning in the override window 
   count only when charged (`_chargeMatHw()`), outsourced items always (they are always billed), carcass mode when
   materials are charged; reads `qAreas` so the Final Quotation answers for its own scope. Smoke check added.
   Reported on QT-W00000469 (Champion Fine Tooling, Subsidiary WCLI → materials not charged → "Total Fabrication").
+
+## Installation review — decisions (Rommel, 2026-12-03, no code changes)
+- Overhead 70/30 split stays: deliberate allocation, each side covers the other's shortfall.
+- Charging per cabinet is fine; per-type PPIC capacity confirmed used (general 3/day only for types with no
+  figure, cutting-list mode, and jobs under 3 cabinets).
+- Assembly ₱850 on top of installation is INTENDED: installation pricing does not include assembly.
+  PPIC per-type capacities must therefore mean "install only", without assembly.
+- Meals/allowance for 4 people stays (supervisor + designer join on site; outside Metro they stay full-time;
+  in Metro the extra is kept as a buffer for when the client asks for them). Do not "fix" this.
+- QA/QC capacity 24 per person per day is correct (not 20).
