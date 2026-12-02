@@ -8364,6 +8364,30 @@ const PROFILES = {
                 .map(c => window._msgIsRequestEcho({ ctx: c })),
           [true, true, true, true, false, false, false, false, false]);
       }
+      /* 2026-12-02: site fees out of the day rate; only ticked fees, per install day. */
+      if (typeof window._siteFeesTicked === 'function') {
+        check('Installation site fees: none unless ticked; ticked fee x install days; old pricing kept when off',
+          () => {
+            const w = window, k = { IC: w.INST_COST, A: w.qAreas, M: w.qFabMode, SF: w.qSiteFees };
+            try {
+              const za = Object.assign({}, k.IC.zoneAddons, { zs: { perDiem: 0, accommodation: 0, qaqcDays: 1 } });
+              w.INST_COST = Object.assign({}, k.IC, { zoneAddons: za, contingency: 0, profitMargin: 0,
+                siteFees: [{ label: 'Elevator', cost: 500 }, { label: 'Permit', cost: 400 }] });
+              w.qFabMode = 'carcass';
+              w.qAreas = [{ name: 'A', items: [{ type: 'Kitchen Base Cabinet', qty: 9 }], svcItems: [], bomItems: [] }];
+              const cap = w._ppicCapacity('Kitchen Base Cabinet'), days = Math.max(1, Math.ceil(9 / cap - 1e-9));
+              w.qSiteFees = {};
+              const old = w.getInstCostByType('zs'), old2 = w.getInstCostByType('zs', { siteJob: false });
+              const none = w.getInstCostByType('zs', { siteJob: true });
+              const noFees = w._instCalcForZone('zs', 'Kitchen Base Cabinet', { sitePerJob: true }) * 9;
+              w.qSiteFees = { Elevator: true };
+              const one = w.getInstCostByType('zs', { siteJob: true });
+              return { asIssued: Math.round(old - old2), noneTicked: Math.round(none - noFees),
+                       elevatorOnly: Math.round(one - none) === 500 * days, days: w._instSiteLast.days === days };
+            } finally { w.INST_COST = k.IC; w.qAreas = k.A; w.qFabMode = k.M; w.qSiteFees = k.SF; }
+          },
+          { asIssued: 0, noneTicked: 0, elevatorOnly: true, days: true });
+      }
       /* 2026-12-02: QA/QC out of the day rate, charged per job by cabinets ÷ 20 + zone travel days. */
       if (typeof window._instQaqcDays === 'function') {
         check('Installation QA/QC: per job, days = cabinets/20 rounded up + zone extra days; old pricing kept when off',

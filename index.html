@@ -4040,6 +4040,8 @@ var qInstStayFix = false;
 var fqInstStayFix = false;
 var qInstQaqcJob = false;   // QA/QC charged once per job (see _instQaqcJobOn)
 var fqInstQaqcJob = false;
+var qInstSiteJob = false;   // site fees only when ticked (see _instSiteJobOn)
+var fqInstSiteJob = false;
 var qInstWorkers = 0;   // legacy installation workers override (kept for old saved states)
 var qInstDays = 0;      // legacy installation days override (kept for old saved states)
 var qInstRegion = 'z1';  // installation zone key — drives per-unit install price from rate matrix
@@ -6739,15 +6741,79 @@ function _instQaqcDays(zoneKey,units){
   var zd=_instZoneAddon(zoneKey,_ppicCapacity()).qaqcDays;
   return insp+Math.max(0,(zd||1)-1);
 }
+// Site & access fees (Rommel, 2026-12-02): elevator/stair, parking/permit and after-hours were
+// inside the day rate, so every job paid all three every install day. With opt.siteJob they leave
+// the day rate and only the fees ticked on the quotation's Installation card (qSiteFees, keyed
+// by the fee label in Settings) are charged, per install day, with Settings contingency + margin.
+// Install days = team-days the job takes (sum of qty x size factor / per-type capacity), rounded up.
+var qSiteFees = {};
+var _instSiteLast = {amt:0, days:0, perDay:0};
+function _instTeamDays(){
+  var units=getInstallCarcassUnits(); if(!(units>0)) return 0;
+  if(units<3) return 3/(_ppicCapacity()||1);
+  if(qFabMode==='services') return units/(_ppicCapacity()||1);
+  var d=0;
+  for(var a=0;a<qAreas.length;a++){
+    if(qFabMode==='carcass'){
+      (qAreas[a].items||[]).forEach(function(it){ var c=_ppicCapacity(it.type)||1; d+=(it.qty||0)/c; });
+    } else {
+      (qAreas[a].bomItems||[]).forEach(function(b){ var c=_ppicCapacity(b.type)||1;
+        var f=(typeof _bomInstFactor==='function')?_bomInstFactor(b):1; d+=(b.qty||1)*f/c; });
+    }
+  }
+  return d;
+}
+function _siteFeesTicked(){
+  return (INST_COST.siteFees||[]).filter(function(f){ return f&&qSiteFees[f.label]; });
+}
 function getInstCostByType(zoneKey,opt){
+  var core=_instCostByTypeCore(zoneKey,opt);
+  _instSiteLast={amt:0, days:0, perDay:0};
+  if(!(opt&&opt.siteJob)||!(core>0)) return core;
+  var perDay=_siteFeesTicked().reduce(function(s,f){ return s+(parseFloat(f.cost)||0)*(parseFloat(f.count)||1); },0);
+  if(!(perDay>0)) return core;
+  var mult=(1+(INST_COST.contingency||0)/100)*(1+(INST_COST.profitMargin||0)/100);
+  var days=Math.max(1,Math.ceil(_instTeamDays()-1e-9));
+  _instSiteLast={amt:perDay*mult*days, days:days, perDay:perDay*mult};
+  return core+_instSiteLast.amt;
+}
+function _instSiteJobOn(locked,fq){
+  var on=fq?fqInstSiteJob:qInstSiteJob;
+  if(locked&&!on) return false;
+  if(!locked){ if(fq) fqInstSiteJob=true; else qInstSiteJob=true; }
+  return true;
+}
+function _setSiteFee(label,on){
+  qSiteFees[label]=!!on; if(!on) delete qSiteFees[label];
+  logActivity('Site & access fee '+(on?'added':'removed')+': '+label+'.');
+  if(qStage===2) recalcFQ(); else recalc();
+}
+function _siteFeeTicksHtml(stage){
+  var fees=INST_COST.siteFees||[]; if(!fees.length) return '';
+  var locked=stage===2?!!fqLocked:!!qLocked;
+  var on=stage===2?fqInstSiteJob:qInstSiteJob;
+  if(locked&&!on) return '';   // issued before this: its fees are inside the day rate
+  var h='<div style="border-top:.5px dotted var(--border);margin-top:4px;padding-top:4px">'
+    +'<div style="font-size:11px;color:var(--text2);margin-bottom:2px"><i class="ti ti-building" style="font-size:10px"></i> Site &amp; access fees (tick only what this site needs)</div>';
+  fees.forEach(function(f){
+    if(!f||!f.label) return;
+    var lb=String(f.label).replace(/'/g,"\\'").replace(/"/g,'&quot;');
+    h+='<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);padding:1px 0">'
+      +'<input type="checkbox"'+(qSiteFees[f.label]?' checked':'')+(locked?' disabled':'')+' onchange="_setSiteFee(\''+lb+'\',this.checked)">'
+      +escHtml(f.label)+' <span style="opacity:.7">('+fmtMoney(parseFloat(f.cost)||0)+'/day)</span></label>';
+  });
+  if(_instSiteLast.amt>0) h+='<div style="font-size:11px;color:var(--text);padding-top:2px">Charged: '+fmtMoney(_instSiteLast.perDay)+' × '+_instSiteLast.days+' install day'+(_instSiteLast.days===1?'':'s')+' = <b>'+fmtMoney(_instSiteLast.amt)+'</b> (included in Labor)</div>';
+  return h+'</div>';
+}
+function _instCostByTypeCore(zoneKey,opt){
   var _fix=!!(opt&&opt.fix), _st=_fix?_instStayParts(zoneKey,opt.planner):{all:0,drop:0,keep:0};
-  var _qo=(opt&&opt.qaqcJob)?{qaqcPerJob:true}:null;
+  var _qo=(opt&&(opt.qaqcJob||opt.siteJob))?{qaqcPerJob:!!opt.qaqcJob,sitePerJob:!!opt.siteJob}:null;
   var fallback=_instCalcForZone(zoneKey, null, _qo)-_st.drop;
   var totalUnits=getInstallCarcassUnits();
   // QA/QC per job (Rommel, 2026-12-02): days = cabinets ÷ what one QA/QC person checks a day
   // (rounded up), plus the zone's extra days for travel (zone QA/QC days − 1), each day charged
   // at the QA/QC checklist cost.
-  var _qJob=(_qo&&totalUnits>0)?_instCalc(_qo).qaqcJob*_instQaqcDays(zoneKey,totalUnits):0;
+  var _qJob=(_qo&&_qo.qaqcPerJob&&totalUnits>0)?_instCalc(_qo).qaqcJob*_instQaqcDays(zoneKey,totalUnits):0;
   // Minimum installation charge. Rommel, 2026-08-13: "when the number of units required is
   // less than 3 use the base price per region as minimum x 3." Confirmed twice over: floored
   // against the TOTAL carcass count across the WHOLE quotation (every type combined, not each
@@ -7069,6 +7135,7 @@ function renderInstCardLines(ni,laborCost,unitPrice,units,qaqcAmt,workAccom,perD
     h+='<div style="font-size:10px;color:var(--text2);padding:2px 0 4px;opacity:.7"><i class="ti ti-hotel" style="font-size:10px"></i> '+escHtml(qInstPlanner.detail.hotelName)
       +(qInstPlanner.isTourist?' · 🏖️ Tourist area':'')+'</div>';
   }
+  h+=_siteFeeTicksHtml(1);
   if(!workAccom&&!perDiem&&!qaqcAccom){
     h+='<div style="font-size:11px;color:var(--text2);padding:4px 0;border-top:.5px dotted var(--border);margin-top:4px"><i class="ti ti-info-circle" style="font-size:10px"></i> Export accommodation from the <button class="btn" onclick="navigate(\'production\');setTimeout(function(){setProdTab(\'mobility\');},100)" style="font-size:10px;padding:1px 6px;margin-left:2px">Mobility Planner</button> to split working-night costs here</div>';
   }
@@ -7706,7 +7773,7 @@ function initQuotation() {
   _updateProjLocationLock(false);
   if(el('fab-date'))el('fab-date').value='';
   if(el('inst-date'))el('inst-date').value='';
-  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false;
+  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false; qInstSiteJob=false; fqInstSiteJob=false; qSiteFees={};
   qInstWorkers=0; qInstDays=0;
   qClientSupplyMat=false; qChargeMatHw=null; qClientSupplyMatList=[]; qClientMatMultOverride=0;
   qInstRegion='metro'; qInstRegionManual=false;
@@ -11792,7 +11859,7 @@ function _recalcCore(fast) {
   // on whether there's anything to actually supervise.
   var qaqcBase=(ni&&instUnits>0)?calcQAQCCost(mobZoneIdx):0;
   // Installation cost: per-unit price from the Installation cost breakdown
-  var instLaborCost = ni ? getInstCostByType(qInstRegion,{planner:qInstPlanner,fix:_instStayFixOn(!!qLocked,false),qaqcJob:_instQaqcJobOn(!!qLocked,false)}) : 0;
+  var instLaborCost = ni ? getInstCostByType(qInstRegion,{planner:qInstPlanner,fix:_instStayFixOn(!!qLocked,false),qaqcJob:_instQaqcJobOn(!!qLocked,false),siteJob:_instSiteJobOn(!!qLocked,false)}) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(qInstRegion);
   // Planner-sourced installation costs
   var instPlannerWorkAccom = ni&&qInstPlanner ? (qInstPlanner.workNightAccom||0) : 0;
@@ -26320,7 +26387,8 @@ function _instCalc(opt) {
   // QA/QC once per job (Rommel, 2026-12-02): the checklist is done once at turnover, not every
   // install day. With opt.qaqcPerJob it leaves the day rate; getInstCostByType adds it once.
   var qaqcInDay = (opt&&opt.qaqcPerJob) ? 0 : instQaqcT;
-  var subtotal  = adminDaily + laborT + breakInBase + lunchT + dinnerT + allowT + consT + siteFeesT + qaqcInDay;
+  var siteInDay = (opt&&opt.sitePerJob) ? 0 : siteFeesT;   // site fees: only ticked ones, per job (see _siteFeesTicked)
+  var subtotal  = adminDaily + laborT + breakInBase + lunchT + dinnerT + allowT + consT + siteInDay + qaqcInDay;
   var contAmt   = subtotal * (INST_COST.contingency||0) / 100;
   var margAmt   = subtotal * (INST_COST.profitMargin||0) / 100;
   var total     = subtotal + contAmt + margAmt;
@@ -26654,6 +26722,7 @@ function renderInstCostBreakdown(w, navHtml) {
   h += sectionCard('ti-tools','Consumables','consumables',INST_COST.consumables,'inst-cons-disp','var(--navy)');
   // ── Site Fees ─────────────────────────────────────────────────────────────
   h += sectionCard('ti-building-skyscraper','Site & Access Fees','siteFees',INST_COST.siteFees,'inst-site-disp','#7c3aed');
+  h += '<div style="font-size:11px;color:var(--text2);margin:-6px 0 10px;padding:0 4px"><i class="ti ti-info-circle" style="font-size:10px"></i> Cost per install day. On quotations priced from 2 Dec 2026 these are not in the day rate: each one is charged only when ticked on the quotation Installation card, for each install day, with the contingency and margin on this page.</div>';
   // ── Installation QA/QC ────────────────────────────────────────────────────
   h += '<div class="card" style="margin-bottom:10px">';
   h += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:var(--wash-navy);border-radius:10px 10px 0 0;border-bottom:.5px solid var(--border)">';
@@ -27700,7 +27769,7 @@ function captureQuotationSnapshot(){
     outMarkup:qOutMarkup,outContingency:qOutContingency,outBuffer:qOutBuffer,
     vatApproved:qVatApproved,discApproved:qDiscApproved,discPct:qDiscPct,discScope:JSON.parse(JSON.stringify(qDiscScope)),premApproved:qPremApproved,
     locked:qLocked,saved:qSaved,sentStatus:qSentStatus,sentAt:qSentAt,
-    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob,
+    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
     instWorkers:qInstWorkers,instDays:qInstDays,
     instRegion:qInstRegion,
     mobTransport:qMobTransport?JSON.parse(JSON.stringify(qMobTransport)):null,
@@ -27744,7 +27813,7 @@ function restoreQuotationSnapshot(snap){
   if(snap.locked!==undefined){qLocked=snap.locked;qSaved=snap.saved||false;qSentStatus=snap.sentStatus||'';qSentAt=snap.sentAt||'';}
   if(snap.initLockedAt!==undefined){qInitLockedAt=snap.initLockedAt||'';qInitApprovedAt=snap.initApprovedAt||'';fqLockedAt=snap.finalLockedAt||'';qClosedAt=snap.closedAt||'';}
   if(snap.fqStarted!==undefined) fqStarted=!!snap.fqStarted;
-  qProjectSize=snap.projectSize||0; qInstStayFix=!!snap.instStayFix; fqInstStayFix=!!snap.fqInstStayFix; qInstQaqcJob=!!snap.instQaqcJob; fqInstQaqcJob=!!snap.fqInstQaqcJob; qMatRoundOn=!!snap.matRoundOn; fqMatRoundOn=(snap.fqMatRoundOn!==undefined)?!!snap.fqMatRoundOn:!!snap.matRoundOn;   // per option: an option issued before rounding stays as issued
+  qProjectSize=snap.projectSize||0; qInstStayFix=!!snap.instStayFix; fqInstStayFix=!!snap.fqInstStayFix; qInstQaqcJob=!!snap.instQaqcJob; fqInstQaqcJob=!!snap.fqInstQaqcJob; qInstSiteJob=!!snap.instSiteJob; fqInstSiteJob=!!snap.fqInstSiteJob; if(snap.siteFees) qSiteFees=JSON.parse(JSON.stringify(snap.siteFees)); qMatRoundOn=!!snap.matRoundOn; fqMatRoundOn=(snap.fqMatRoundOn!==undefined)?!!snap.fqMatRoundOn:!!snap.matRoundOn;   // per option: an option issued before rounding stays as issued
   qInstWorkers=snap.instWorkers||0; qInstDays=snap.instDays||0;
   qInstRegion=snap.instRegion||'z1'; if(qInstRegion==='metro')qInstRegion='z1'; if(qInstRegion==='outside')qInstRegion='z2';
   qInstRegionManual=!!(snap.instRegion); // treat saved zone as manual (user explicitly set it at some point)
@@ -31124,6 +31193,7 @@ function renderFQInstCardLines(ni,laborCost,unitPrice,units,qaqcAmt,workAccom,pe
     h+='<div style="font-size:10px;color:var(--text2);padding:2px 0 4px;opacity:.7"><i class="ti ti-hotel" style="font-size:10px"></i> '+escHtml(fqInstPlanner.detail.hotelName)
       +(fqInstPlanner.isTourist?' · 🏖️ Tourist area':'')+'</div>';
   }
+  h+=_siteFeeTicksHtml(2);
   if(!workAccom&&!perDiem&&!qaqcAccom){
     h+='<div style="font-size:11px;color:var(--text2);padding:4px 0;border-top:.5px dotted var(--border);margin-top:4px"><i class="ti ti-info-circle" style="font-size:10px"></i> Export accommodation from the <button class="btn" onclick="navigate(\'production\');setTimeout(function(){setProdTab(\'mobility\');},100)" style="font-size:10px;padding:1px 6px;margin-left:2px">Mobility Planner</button> to split working-night costs here</div>';
   }
@@ -31754,7 +31824,7 @@ function _recalcFQCore() {
 
   var assmRate=fqAssmRateOverride!==null?fqAssmRateOverride:(aCF.assemblyCostPerUnit||CF.assemblyCostPerUnit||850);
   // Full installation cost chain — mirrors Stage 1 recalc()
-  var instLaborCost = ni ? getInstCostByType(fqInstRegion,{planner:fqInstPlanner,fix:_instStayFixOn(!!fqLocked,true),qaqcJob:_instQaqcJobOn(!!fqLocked,true)}) : 0;
+  var instLaborCost = ni ? getInstCostByType(fqInstRegion,{planner:fqInstPlanner,fix:_instStayFixOn(!!fqLocked,true),qaqcJob:_instQaqcJobOn(!!fqLocked,true),siteJob:_instSiteJobOn(!!fqLocked,true)}) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(fqInstRegion);
   var fqZoneIdx = ni ? (function(){ for(var _zi=0;_zi<INST_ZONES.length;_zi++){if(INST_ZONES[_zi].key===fqInstRegion) return _zi;} return 0; })() : 0;
   // Same "nothing entered yet" gate as Stage 1.
@@ -42228,7 +42298,7 @@ function getFullQuotationState(){
     siteVisit:JSON.parse(JSON.stringify(qSiteVisit)),
     fabCont:JSON.parse(JSON.stringify(qFabCont||{pct:null,mode:'line'})),
     lockedRates:qLockedRates?JSON.parse(JSON.stringify(qLockedRates)):null,
-    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob,
+    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
     // Neither of these was persisted before. revisedFrom drives the "Revised from:"
     // line on the printout, so it was silently lost whenever a quotation was
     // reopened; revisionPending is the unlock-owes-a-revision flag, which has to
@@ -42643,7 +42713,7 @@ function restoreFullQuotationState(state){
   qLockedRates=state.lockedRates?JSON.parse(JSON.stringify(state.lockedRates)):null;
   _renderFrozenRatePill();
   _fabContLast=qFabCont.pct; syncFabContUI();
-  qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qInstQaqcJob=!!state.instQaqcJob; fqInstQaqcJob=!!state.fqInstQaqcJob; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
+  qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qInstQaqcJob=!!state.instQaqcJob; fqInstQaqcJob=!!state.fqInstQaqcJob; qInstSiteJob=!!state.instSiteJob; fqInstSiteJob=!!state.fqInstSiteJob; qSiteFees=(state.siteFees&&typeof state.siteFees==='object')?JSON.parse(JSON.stringify(state.siteFees)):{}; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
   qRevisedFrom=state.revisedFrom||'';
   qAdditionalFrom=state.additionalFrom||'';
   qRevisionPending=!!state.revisionPending;
