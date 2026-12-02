@@ -14549,3 +14549,9 @@ discount reduces the price again (both apply). A warning in the override window 
 - **2026-12-03 — "pair" unit added** (`68f5f43`): Outsource rows (`renderOutsourceSection`) and typed-in BOM item rows
   (free-text mode in `renderBOMSection`) now offer **pair**, between set and lot. Both unit lists are hand-written
   `<option>` strings in two places — add a new unit to both.
+- **2026-12-03 — printout column header follows billed material** (`043a794`, `576a49f`): the last column of the
+  area/type/lump print modes reads **"Total Material & Fabrication"** only when the quotation actually bills material,
+  else **"Total Fabrication"** (Rommel). `_quotBillsMaterials()` (next to `_chargeMatHw`): regular materials/hardware
+  count only when charged (`_chargeMatHw()`), outsourced items always (they are always billed), carcass mode when
+  materials are charged; reads `qAreas` so the Final Quotation answers for its own scope. Smoke check added.
+  Reported on QT-W00000469 (Champion Fine Tooling, Subsidiary WCLI → materials not charged → "Total Fabrication").
