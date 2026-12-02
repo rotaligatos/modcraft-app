@@ -14320,3 +14320,53 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
   planner-only `ceb-luz` / `ceb-min` (picked from location); a zone from the other set is ignored. `_isHomeZone`
   uses it. QT-C00000039 had sat on Manila Z3, bypassing the Metro Cebu no-accommodation rule.
 - **CWLI Luzon/Mindanao zones set up (Rommel, 2026-12-02), as copies until CWLI pricing is final:** calculator `ceb-luz` = Manila Z3 lines, `ceb-min` = Manila Z4 lines (incl. BARMM); installation `cebuLuz` 1000/1500/3d, `cebuMin` 1200/2000/3d (`INST_ZONE_ADDON_DEFAULTS` back-fills them into saved settings). Suggested from the location. Revise when CWLI pricing is set.
+
+## What was changed on 2026-12-02 (session — QT-W00000460 investigation, crew food/lodging, quotation log)
+Commits `61f190e`, `f7aca86`, `af377b4`, `9e4acd0`, all live.
+
+### QT-W00000460 (Estudio La Fuerza, Ilocos Norte) — why mobilization and installation were high
+Driven against the saved state; the breakdown reproduced the stored figures to the peso.
+- **Installation day rate ₱24,236/team-day**: admin overhead ₱7,833/day (Settings overhead × 30% install mix ÷ 26 days),
+  QA/QC checklist ₱3,550 and site fees ₱1,050 charged EVERY day, then Settings' own 15% contingency + 30% margin, then the
+  quotation's 10/30/30. Not changed — a settings question for Rommel.
+- **Size factor**: display shelves 3258×1563 = 5.76×; Fridge Cabinet reference is 850×500×370 (the fridge-top box), so a
+  full-height fridge reads 3.48×. Not changed.
+- **Headboard "qty 0" is NOT a bug** (I first called it one): a new area seeds a BOM line at qty 0, the screen shows
+  `qty||1` = 1, and every calculation uses 1. Consistent. Slatwall has no PPIC capacity (falls back to 3/day).
+- **Mobilization 3 trips** was typed by Jhover (calculator default is 1). 14 cabinets ≈ 7 m³ and 39 boards ≈ 1.4 t fit
+  one truck; each trip = ₱23,100 before markup (~₱55,800 on the total). AI priced a 10-wheeler at ₱18,000, above the zone
+  max ₱15,000. Nothing in the app tells the estimator how much truck a job needs (Logistics DB never connected).
+  Rommel is asking Jhover. Not changed.
+
+### Crew food and lodging no longer billed twice or grown by size (`61f190e`)
+The zone add-on (per diem + accommodation per cabinet, Settings → Zone add-ons) was charged on top of the per diem and
+working-night lodging exported from the Mobility Planner, and multiplied by the cabinet size factor. W460: ₱58,674 before
+markup, ₱141,787 off the total — confirmed live when Rommel unlocked it (now QT-W00000460.R1, ₱1,249,988.03).
+- `_instStayParts(zone, planner)`: planner per diem > 0 drops the zone per diem; planner workNightAccom > 0 drops the zone
+  accommodation. The QA/QC extra-day add-on is unchanged.
+- `getInstCostByType(zoneKey, opt)`: BOM mode adds the kept zone food/lodging once per cabinet; labor still × size factor.
+- `_instStayFixOn` + `qInstStayFix`/`fqInstStayFix` (per stage; state + option snapshots `instStayFix`/`fqInstStayFix`):
+  a quotation locked before this keeps its issued figure until unlocked — same pattern as `qMatRoundOn`.
+- Same overlap on QT-W00000390 (AIZA TRANSONA) and QT-W00000140 (IIE Home Depot), both open; they drop when next saved.
+
+### Quotation activity log = changes to that quotation only (`f7aca86`, `af377b4`, `9e4acd0`)
+Report: "Message sent to Raven / Khristine" showed on W460. Not a new rule: since 2026-08-15 `logActivity(action)` with no
+serial files on the OPEN quotation, so anything done while a quotation happened to be open landed on it (649 message
+lines before September alone). Rommel: the log is for changes to that quotation only.
+- Now logged against no quotation (`''`): messages (all, including app-sent), theme, signature upload/remove, client record
+  edits, assigned company, catalogue/price-list/hardware updates, price catalogue sync, Project List / lock-date / credits /
+  duplicate-row repairs, Designers Support loads and AI reads, Drive/Storage backup saves.
+- Repairs about one quotation now name it: bulk delete, series renumber, duplicate row, restored row.
+- `_NOT_QUOT_LOG` / `_isQuotLogLine`: the panel hides those kinds of lines, including old ones (permanent activity_log
+  untouched). A line with an attachment is always shown.
+- f7aca86's mention-based message rule was replaced the same day; its helpers are gone.
+- ⚠ Rule for new code: `logActivity(text)` with no serial = the open quotation. Pass `''` for anything that is not a change
+  to the open quotation, or the quotation's own serial when acting on another one.
+- Attachments on reasons are unaffected (22 recorded, last 2026-12-01).
+
+# OPEN — added 2026-12-02 (the 2026-11-28 session-5 list above still stands)
+- Jhover to confirm W460's trip count (1 trip likely; unlock, change trips, relock).
+- Settings questions raised, not decided: installation day rate (overhead/QA-QC/site fees per day + double margin),
+  Fridge Cabinet reference size, Slatwall PPIC capacity, the 30% discount buffer on everything.
+- W460 is set as Subsidiary (no VAT) though Estudio La Fuerza looks like an outside client.
+- First real quotation log view after the log change not yet seen.
