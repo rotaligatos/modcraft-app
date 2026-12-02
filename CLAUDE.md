@@ -14494,3 +14494,11 @@ Logistics Manager (delegable to the supervisor); re-check on the new truck; only
   practice mocks + scenario `d-load-move` (Load Checker asks, Manager approves). What's new `2026-12-02-load-undo`.
 - The broken truck is NOT marked unavailable automatically (do that in Fleet).
 - Test `tools/sim_hatid_load_undo.mjs` (25 checks); other sim_hatid_* and verify pass.
+- **Same day — 3 photos before locking a load** (Rommel: "similar to pick up"). `supabase_hatid_load_photos.sql`
+  (migration `hatid_load_photos`): `job_trips.load_photos text[]`; `job_trip_update` lock needs 3–5 paths under
+  `loads/<truck>/` that exist in job-media storage, stores them on the trip and on the `load_confirmed` events
+  (`photo_urls`). Unlock (`job_trip_unlock_do`) clears them and keeps the old paths on the `load_unlocked` event, so the
+  re-check takes new photos. Also the old `unlock` patch path in `job_trip_update` now uses `job_load_can_approve`.
+  hatid.html: loading sheet section "C · Photos and lock" (`ldPh`, state.ldPhotos[key] survives the sheet's redraws,
+  uploaded only when Lock is pressed, MIN/MAX_PHOTOS = 3/5), locked view shows them. Practice step `ld-photos` added to
+  the full-delivery scenario; sim mock enforces it. Fixed `ld-allall` (currentTarget null after await).

@@ -76,6 +76,21 @@ ok(await page.evaluate(() => SIM.jobs.filter(j => j.truck_id === 't-b' && j.trip
 ok(await page.evaluate(() => { const r = SIM.job_trips.find(x => x.truck_id === 't-a'); return r && !r.load_locked_at; }), 'old trip unlocked');
 ok(await page.evaluate(() => SIM.job_events.some(e => e.event_type === 'load_moved')), 'history records the move');
 ok(page.errs.length === 0, 'no page errors (move) ' + page.errs.join(' | '));
+// ---- re-check on Truck B: 3 photos needed before locking ----
+await page.evaluate(() => { prGo(3); }); await page.waitForTimeout(1000);
+await page.evaluate(() => { SIM.job_truck_drivers.push({ id: 'd-b', day: localDate(), staff_id: 'practice-drv', truck_id: 't-b' }); openLoadSheet(localDate(), 't-b|1'); });
+await page.waitForSelector('#ld-lock'); await page.waitForTimeout(400);
+await page.evaluate(() => { const b = document.getElementById('ld-allall'); b && b.click(); }); await page.waitForTimeout(800);
+ok(await page.locator('#ld-lock').isDisabled() && /at least 3 photos/.test(await page.locator('#ld-why').innerText()), 'lock stays off until 3 photos');
+const fail0 = await page.evaluate(() => simRpc('job_trip_update', { p_date: localDate(), p_truck: 't-b', p_trip: 1, p_patch: { lock: true } }).then(r => r.error?.message));
+ok(/3 photos/.test(fail0 || ''), 'locking without photos is refused');
+await page.click('#ld-sample'); await page.waitForTimeout(500);
+ok(await page.locator('#ld-th img').count() === 3 && !(await page.locator('#ld-lock').isDisabled()), '3 photos → lock enabled');
+if (process.env.SHOT) { await page.locator('#ld-lock').scrollIntoViewIfNeeded(); await page.screenshot({ path: process.env.SHOT + '/photos.png' }); }
+await page.click('#ld-lock'); await page.waitForTimeout(1500);
+ok(await page.evaluate(() => { const r = SIM.job_trips.find(x => x.truck_id === 't-b' && x.trip_no === 1); return !!r?.load_locked_at && r.load_photos?.length === 3 && r.load_photos.every(p => p.startsWith('loads/t-b/')); }), 'locked with the 3 photos stored on the trip');
+ok(await page.locator('#ld-locked-th img').count() === 3, 'locked sheet shows the photos');
+ok(page.errs.length === 0, 'no page errors (photos) ' + page.errs.join(' | '));
 // ---- decline + an approver unlocking at once ----
 await practice(page);
 await page.evaluate(() => prGo(3)); await page.waitForTimeout(1200);
