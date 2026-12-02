@@ -14448,3 +14448,29 @@ margin as cost).
 - Deferred by Rommel: the Cost Report fix (count Settings' margin as profit) is moot now that it is 0; the earlier
   report question can be dropped unless the boxes are ever set again.
 - Still open from the day-rate review: overhead resting on 1 team (PPIC teamsPerDay 1), meals for 4 vs wages for 2.
+
+
+### 2026-12-02 — HATID positions, Load Checker screen, My delegations
+Rommel: one person holds several positions, each for its own companies; the Load Checker (Roy WCLI/MSSI, Rodelio CWLI)
+gets a focused screen; anyone can hand a job to someone else for a while.
+- **Positions** — `job_staff.positions` (HATID project) and `jobboard_users.positions` (Modcraft, the master):
+  `[{p, co}]`, co null = all the person's companies. Catalogue = table `job_positions` (keep `JB_POS` in
+  command-center.html and `POS_LABEL` in hatid.html in step). Trigger `job_staff_apply_positions` works out `role`,
+  `companies`, `pickup_roles`, `can_approve_undo`, `duty_cos` (companies a duty applies to when narrower — e.g. Michael
+  `{"wh_manager":["CWLI"]}`) and `can_see_costs = costs_own OR position costs`. positions NULL = older row, nothing derived.
+- **Per-company duties**: `job_duty_ok(s, duty, company)`; patched pk_notify, pk_allow_late, job_ss_notify,
+  job_load_problem, ticket_undo_is_approver (admins no longer asked/notified; still decide via ticket_undo_can override
+  and can pass a request on). Micko = Warehouse Manager MSSI+WCLI, Michael = Admin + Logistics Manager + Warehouse
+  Manager CWLI only.
+- **Delegations**: table `job_delegations`; RPCs `job_deleg_info / job_deleg_set / job_deleg_end`; cron
+  `hatid-deleg-expire` (*/5) ends ones past their end date. A delegated job is added by the trigger (never lifts a person
+  above office-staff tier — no Settings for a cover). Only your own positions can be handed over (no re-delegation).
+  HATID: 👤 (now on every screen size; clicking your name opens it too) › 🤝 My delegations. Command Center shows
+  "Covering: …" from job-staff-sync `status`.
+- **Load check screen** (`screen-load`, tab 📦 Load check): office people see it next to their tabs; `checkerOnly()`
+  (load_checker and no office position) sees only it (+ own pick-up jobs). Reuses `openLoadSheet`.
+- A person with `positions = []` and nothing handed over sees "No job handed to you yet" (temporary staff).
+- job-staff-sync v14 copies positions + costs_own; source now in `supabase/functions/job-staff-sync/index.ts`.
+- Backups: `job_staff_backup_20261202` (HATID), `jobboard_users_backup_20261202` (Modcraft).
+- Tests: `tools/sim_hatid_positions.mjs`, `tools/sim_cc_hatid_positions.mjs` (replace the retired
+  sim_cc_hatid_pk_roles / sim_cc_hatid_undo, whose form fields are gone). SQL: `supabase_hatid_positions.sql`.

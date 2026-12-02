@@ -142,6 +142,15 @@ function jbPkFields(u,idp){ var o=function(list,cur){return list.map(function(x)
   return fld('Pick-up jobs','<span'+(idp?' id="'+idp+'Pk"':'')+' style="display:flex;flex-wrap:wrap;gap:4px 10px">'+JB_PK.filter(function(x){return x[0];}).map(function(x){
       return '<label class="chk"><input type="checkbox" class="f-pkr" value="'+x[0]+'"'+(mine.indexOf(x[0])>=0?' checked':'')+'>'+x[1]+'</label>'; }).join('')+'</span>')
     +fld('Pick-up site','<select class="f-pksite"'+(idp?' id="'+idp+'PkSite"':'')+' style="width:100%">'+o(JB_PKSITE,u&&u.pickup_site)+'</select>'); }
+function jbSiteField(u,idp){ var o=JB_PKSITE.map(function(x){return '<option value="'+x[0]+'"'+(((u&&u.pickup_site)||'')===x[0]?' selected':'')+'>'+x[1]+'</option>'}).join('');
+  return fld('Pick-up site','<select class="f-pksite"'+(idp?' id="'+idp+'PkSite"':'')+' style="width:100%">'+o+'</select>'); }
+// Older single-role rows → a first guess at positions (shown for checking; only saved when the admin saves)
+function jbLegacyPos(u){ var cos=jbCos(u), l=[];
+  var map={admin:'admin',manager:'manager',dispatcher:(u.schedule_steps||[]).length?'supervisor':'scheduler',field:'driver',viewer:'view_only'};
+  if(map[u.role]) l.push({p:map[u.role],co:u.role==='admin'?null:cos});
+  jbPkRoles(u).forEach(function(k){ var p={sales_support:'sales_support',warehouse:'warehouse',logistics:'pk_logistics',wh_manager:'wh_manager'}[k];
+    if(p&&!l.some(function(x){return x.p===p;})) l.push({p:p,co:cos}); });
+  return {positions:l}; }
 function jbPkRoles(u){ if(!u) return []; var r=Array.isArray(u.pickup_roles)&&u.pickup_roles.length?u.pickup_roles:(u.pickup_role?[u.pickup_role]:[]);
   return JB_PK.map(function(k){return k[0];}).filter(function(k){return k&&r.indexOf(k)>=0;}); }
 // → {pickup_roles, pickup_role (main = first)} from the ticked boxes
@@ -152,6 +161,86 @@ function jbPkLabel(u){ var r=jbPkRoles(u); return r.length?r.map(function(v){var
 var JB_UNDO_TIP='Approves HATID requests to undo a step processed by mistake. Admins always can. The approver can hand it to a supervisor from HATID (Undo requests → While you are away).';
 var JB_STEPS=[['review','Review'],['confirm','Confirm'],['approve','Approve']];
 var JB_SYNC_URL='https://nssviuuagtlvxjvvvagt.supabase.co/functions/v1/job-staff-sync';
+/* Positions (Rommel 2026-12-02): one person can hold several, each for some companies — e.g. Michael:
+   Admin · Logistics Manager · Warehouse Manager (CWLI only). The role, companies, pick-up jobs and undo
+   approval are worked out from the list (same rules as HATID's job_staff_apply_positions trigger, which
+   also adds any delegation someone handed the person in HATID → My delegations).
+   [key, label, tier, duties, always sees costs, hint] — keep in step with public.job_positions in HATID. */
+var JB_POS=[
+  ['admin','Admin','admin',[],true,'Everything, including Settings'],
+  ['log_manager','Logistics Manager','manager',[],true,'Approves delivery plans and requests'],
+  ['wh_manager','Warehouse Manager','manager',['wh_manager'],true,'Late tickets, undo approvals, warehouse requests'],
+  ['manager','Manager (other)','manager',[],true,'Everything except Settings'],
+  ['supervisor','Logistics Supervisor','dispatcher',[],true,'Scheduler work + supervisor approvals'],
+  ['wh_supervisor','Warehouse Supervisor','dispatcher',['warehouse'],true,'Confirms prepared items + office tools'],
+  ['scheduler','Scheduler','dispatcher',[],false,'Tickets, Day planner, delivery schedules, trips'],
+  ['load_checker','Load Checker','dispatcher',[],false,'Checks each truck load against the approved schedule'],
+  ['sales_support','Sales Support','pickup',['sales_support'],false,'Pick-up tickets and client arrival'],
+  ['warehouse','Warehouse (outbound)','pickup',['warehouse'],false,'Confirms prepared items (pick-ups and deliveries)'],
+  ['pk_logistics','Pick-up Logistics','pickup',['logistics'],false,'Loads pick-ups and takes the photos'],
+  ['driver','Driver','field',[],false,'My truck, checklist, deliveries'],
+  ['view_only','View only','viewer',[],false,'Looks only, changes nothing']];
+var JB_TIER_RANK={admin:6,manager:5,dispatcher:4,viewer:3,pickup:2,field:1};
+function jbPosDef(k){ return JB_POS.find(function(x){ return x[0]===k; }); }
+function jbPosList(u){ return Array.isArray(u&&u.positions)?u.positions.filter(function(x){ return x&&jbPosDef(x.p); }):null; }
+function jbPosNorm(list){ return (list||[]).map(function(x){ var co=Array.isArray(x.co)&&x.co.length?x.co.slice().sort():null; return {p:x.p,co:x.p==='admin'?null:co}; })
+  .sort(function(a,b){ return JB_POS.findIndex(function(k){return k[0]===a.p;})-JB_POS.findIndex(function(k){return k[0]===b.p;}); }); }
+// positions → the columns HATID's older screens read (mirrors the database trigger; delegations are added there)
+function jbDerive(list){
+  var rank=0, role=null, all=false, cos=[], duties={}, costs=false;
+  (list||[]).forEach(function(x){ var d=jbPosDef(x.p); if(!d) return;
+    var co=d[2]==='admin'||!Array.isArray(x.co)||!x.co.length?null:x.co;
+    if(JB_TIER_RANK[d[2]]>rank){ rank=JB_TIER_RANK[d[2]]; role=d[2]; }
+    if(!co) all=true; else co.forEach(function(c){ if(cos.indexOf(c)<0) cos.push(c); });
+    if(d[4]) costs=true;
+    d[3].forEach(function(k){ duties[k]=true; }); });
+  if(!role) return {role:'pickup',companies:null,pickup_roles:null,pickup_role:null,can_approve_undo:false,posCosts:false,none:true};
+  var pk=Object.keys(duties).sort();
+  var main=['sales_support','warehouse','wh_manager','logistics'].find(function(k){ return pk.indexOf(k)>=0; })||null;
+  return {role:role,companies:all||role==='admin'?null:cos.sort(),pickup_roles:pk.length?pk:null,pickup_role:main,can_approve_undo:pk.indexOf('wh_manager')>=0,posCosts:costs};
+}
+function jbPosLabel(x){ var d=jbPosDef(x.p); return (d?d[1]:x.p)+(x.co&&x.co.length&&x.p!=='admin'?' ('+x.co.join(', ')+')':''); }
+function jbPosLabels(u){ var l=jbPosList(u); if(!l) return null; return l.length?jbPosNorm(l).map(jbPosLabel):[]; }
+// The positions editor: one row per position — what it is and which companies it covers
+function jbPosRow(x){ x=x||{p:'',co:null};
+  var opts='<option value="">— pick a position —</option>'+JB_POS.map(function(k){ return '<option value="'+k[0]+'" title="'+esc(k[5])+'"'+(k[0]===x.p?' selected':'')+'>'+k[1]+'</option>'; }).join('');
+  var all=!x.co||!x.co.length, adm=x.p==='admin';
+  return '<div class="f-posrow" style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:4px 0;padding:6px 8px;border:1px solid var(--line,#ddd);border-radius:8px">'
+    +'<select class="f-pos" style="min-width:190px" onchange="jbPosChanged(this)">'+opts+'</select>'
+    +'<span class="f-poscos" style="display:flex;flex-wrap:wrap;gap:4px 10px'+(adm?';opacity:.5':'')+'">'
+    +'<label class="chk"><input type="checkbox" class="f-pcall" onchange="jbPosCoAll(this)"'+(all?' checked':'')+(adm?' disabled':'')+'>All companies</label>'
+    +JB_COS.map(function(k){ return '<label class="chk"><input type="checkbox" class="f-pco" value="'+k[0]+'"'+(!all&&x.co.indexOf(k[0])>=0?' checked':'')+(all||adm?' disabled':'')+' onchange="jbPosChanged(this)">'+k[1]+'</label>'; }).join('')
+    +'</span><span class="muted f-poshint" style="font-size:12px">'+esc(x.p&&jbPosDef(x.p)?jbPosDef(x.p)[5]:'')+'</span>'
+    +'<button type="button" class="btn" style="margin-left:auto" title="Remove this position" onclick="var r=this.closest(\'.f-posrow\'),root=r.closest(\'tr\')||r.closest(\'.card\');r.remove();jbPosChanged(root)">✕</button></div>'; }
+function jbPosEditor(u){ var l=jbPosList(u)||[];
+  return '<div class="f-poslist">'+(l.length?jbPosNorm(l).map(jbPosRow).join(''):jbPosRow())+'</div>'
+    +'<button type="button" class="btn" style="margin-top:4px" onclick="var w=this.previousElementSibling;w.insertAdjacentHTML(\'beforeend\',jbPosRow());jbPosChanged(w)">+ Add a position</button>'
+    +' <span class="muted" style="font-size:12px">A person can hold several positions, each for its own companies. They can also hand a position to someone else from HATID → My delegations.</span>'; }
+function jbPosCoAll(cb){ var r=cb.closest('.f-posrow');
+  [].forEach.call(r.querySelectorAll('.f-pco'),function(c){ c.disabled=cb.checked||cb.disabled; if(cb.checked) c.checked=false; }); jbPosChanged(cb); }
+function jbPosChanged(elm){ var root=!elm?null:(elm.classList&&(elm.classList.contains('card')||elm.tagName==='TR'))?elm:(elm.closest?(elm.closest('tr')||elm.closest('.card')):null); if(!root) return;
+  [].forEach.call(root.querySelectorAll('.f-posrow'),function(r){ var k=r.querySelector('.f-pos').value, d=jbPosDef(k), adm=k==='admin';
+    var h=r.querySelector('.f-poshint'); if(h) h.textContent=d?d[5]:'';
+    var all=r.querySelector('.f-pcall'); all.disabled=adm; if(adm) all.checked=true;
+    r.querySelector('.f-poscos').style.opacity=adm?'.5':'';
+    [].forEach.call(r.querySelectorAll('.f-pco'),function(c){ c.disabled=all.checked||adm; if(all.checked) c.checked=false; }); });
+  var dv=jbDerive(jbReadPos(root)||[]), fld=dv.role==='field';
+  [].forEach.call(root.querySelectorAll('.f-step'),function(c){ c.disabled=fld; if(fld) c.checked=false; });
+  jbCostSync(root);
+  var sm=root.querySelector('.f-possum'); if(sm) sm.innerHTML=jbDeriveSummary(dv);
+}
+// → [{p,co}] from the editor, or false with a message when a row is incomplete
+function jbReadPos(root){ var out=[], bad=null;
+  [].forEach.call(root.querySelectorAll('.f-posrow'),function(r){ var k=r.querySelector('.f-pos').value; if(!k) return;
+    if(out.some(function(x){ return x.p===k; })){ bad='“'+jbPosDef(k)[1]+'” is listed twice — keep one row and tick all its companies there.'; return; }
+    var all=r.querySelector('.f-pcall').checked||k==='admin', co=all?null:picked(r,'f-pco');
+    if(!all&&!co.length){ bad='Tick the companies for “'+jbPosDef(k)[1]+'”, or All companies.'; return; }
+    out.push({p:k,co:co}); });
+  if(bad){ jbReadPos.err=bad; return false; } jbReadPos.err=''; return out; }
+function jbDeriveSummary(dv){ if(dv.none) return '<span class="muted">No position yet — this person sees nothing in HATID until someone delegates a job to them.</span>';
+  var tier={admin:'Admin',manager:'Manager',dispatcher:'Office staff',viewer:'View only',pickup:'Pick-up',field:'Driver'}[dv.role];
+  return '<span class="muted">Works out as: <b>'+tier+'</b> · '+(dv.companies?dv.companies.join(', '):'all companies')+(dv.pickup_roles?' · pick-up jobs: '+dv.pickup_roles.map(function(v){ var x=JB_PK.find(function(k){return k[0]===v}); return x?x[1]:v; }).join(', '):'')
+    +(dv.can_approve_undo?' · approves undo requests':'')+(dv.posCosts?' · sees costs':'')+'</span>'; }
 
 var _qTab=new URLSearchParams(location.search).get('tab');
 var ME=null, TAB=({sign:'sign',hatid:'jb',shelfsync:'ss',ss:'ss',access:'cc',cc:'cc',deleg:'pmes',log:'mc',people:'people',mc:'mc',pmes:'pmes',ks:'ks',jb:'jb',web:'web',website:'web',tickets:'tk',tk:'tk'})[_qTab]||'people', D={modcraft:[],ks:[],pmes:[],jb:[],ss:[],cc:[],caps:[],stages:[],log:[],shadow:[]};
@@ -1017,6 +1106,13 @@ function jbState(u){
   if(!s) return u.active?'<span class="pill p-off">no login yet</span>':'<span class="pill p-none">none</span>';
   var co=jbCos(u), sc=Array.isArray(s.companies)&&s.companies.length?s.companies.slice().sort():(s.company?[s.company]:null),
       steps=u.role==='field'?[]:(u.schedule_steps||[]).slice().sort();
+  var pl=jbPosList(u);
+  if(pl){ var pos=JSON.stringify(jbPosNorm(pl))===JSON.stringify(jbPosNorm(jbPosList(s)||[]));
+    var same2=pos&&!!s.active===!!u.active&&(s.title||'')===(u.title||'')&&JSON.stringify((s.schedule_steps||[]).slice().sort())===JSON.stringify(jbDerive(pl).role==='field'?[]:(u.schedule_steps||[]).slice().sort())
+      &&!!s.costs_own===!!u.can_see_costs&&(s.pickup_site||null)===(u.pickup_site||null);
+    var cov=(s.covering||[]).map(function(c){ return jbPosLabel(c)+' for '+(c.from||'someone'); });
+    return (same2?'<span class="pill p-on">in sync</span>':'<span class="pill p-off">out of sync</span>')+(s.has_signature?' <span class="muted" title="Has a saved signature">✍</span>':'')
+      +(cov.length?'<div class="muted" style="font-size:11px;white-space:normal" title="Delegated in HATID → My delegations">Covering: '+esc(cov.join('; '))+'</div>':''); }
   var same=s.role===u.role&&JSON.stringify(sc)===JSON.stringify(co)&&!!s.active===!!u.active&&(s.title||'')===(u.title||'')&&JSON.stringify((s.schedule_steps||[]).slice().sort())===JSON.stringify(steps)&&!!s.can_see_costs===!!u.can_see_costs&&JSON.stringify(jbPkRoles(s))===JSON.stringify(u.role==='field'?[]:jbPkRoles(u))&&(s.pickup_site||null)===(u.pickup_site||null)&&!!s.can_approve_undo===!!u.can_approve_undo;
   return (same?'<span class="pill p-on">in sync</span>':'<span class="pill p-off">out of sync</span>')+(s.has_signature?' <span class="muted" title="Has a saved signature">✍</span>':'');
 }
@@ -1030,9 +1126,13 @@ function jbRoleChanged(sel){
 }
 // Supervisor and up (Admin, Manager, or anyone who signs schedules) always sees costs; the box only matters for others
 function jbSupUp(role,steps){ return role==='admin'||role==='manager'||(steps||[]).length>0; }
-function jbCostSync(tr){ var cc=tr.querySelector('.f-cost'), r=tr.querySelector('.f-role'); if(!cc||!r) return;
-  var always=jbSupUp(r.value,r.value==='field'?[]:picked(tr,'f-step')); if(always){ cc.checked=true; } else if(cc.disabled){ cc.checked=!!cc.dataset.own; } cc.disabled=always; }
-function jbCostBox(u){ var always=jbSupUp(u.role,u.role==='field'?[]:u.schedule_steps);
+function jbCostSync(tr){ var cc=tr.querySelector('.f-cost'), r=tr.querySelector('.f-role'); if(!cc) return;
+  var pl=tr.querySelector('.f-poslist')?(jbReadPos(tr)||[]):null, dv=pl?jbDerive(pl):null;
+  if(!dv&&!r) return;
+  var always=dv?(dv.posCosts||(dv.role!=='field'&&picked(tr,'f-step').length>0)):jbSupUp(r.value,r.value==='field'?[]:picked(tr,'f-step')); if(always){ cc.checked=true; } else if(cc.disabled){ cc.checked=!!cc.dataset.own; } cc.disabled=always; }
+function jbCostsAlways(u){ var pl=jbPosList(u); if(pl){ var dv=jbDerive(pl); return dv.posCosts||(dv.role!=='field'&&(u.schedule_steps||[]).length>0); }
+  return jbSupUp(u.role,u.role==='field'?[]:u.schedule_steps); }
+function jbCostBox(u){ var always=jbCostsAlways(u);
   return '<input type="checkbox" class="f-cost" data-own="'+(u.can_see_costs?'1':'')+'" title="Order values, cost totals and rate tables'+(always?' — supervisors and up always have this':'')+'"'+(always||u.can_see_costs?' checked':'')+(always?' disabled':'')+'>'; }
 function jbCopyPw(){ if(!JB.msg) return; var t='HATID login\nEmail: '+JB.msg.email+'\nPassword: '+JB.msg.pw;
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast('Copied');},function(){toast('Copy failed — select the text instead');}); }
@@ -1046,15 +1146,16 @@ async function jbAfterSave(email){
   JB.staff=null;
 }
 async function saveJb(i){
-  var u=D.jb[i], tr=el('jb-'+i), role=tr.querySelector('.f-role').value;
-  var cos=jbPickCos(tr,role); if(cos===false) return toast('Tick the companies this person covers, or All companies.');
-  var patch={name:tr.querySelector('.f-name').value.trim(),role:role,companies:cos,company:cos?JB_CO_FULL[cos[0]]:null,
+  var u=D.jb[i], tr=el('jb-'+i), pos=jbReadPos(tr); if(pos===false) return toast(jbReadPos.err);
+  var dv=jbDerive(pos), role=dv.role, cos=dv.none?jbCos(u):dv.companies;
+  if(dv.none&&!confirm((u.name||u.email)+' will hold no position, so HATID shows them nothing until someone delegates a job to them. Save anyway?')) return;
+  var own=tr.querySelector('.f-cost'); own=own.disabled?!!own.dataset.own:own.checked;
+  var patch={name:tr.querySelector('.f-name').value.trim(),positions:jbPosNorm(pos),role:role,companies:cos,company:cos?JB_CO_FULL[cos[0]]:null,
     title:tr.querySelector('.f-title').value.trim()||null,schedule_steps:role==='field'?[]:picked(tr,'f-step'),
-    can_see_costs:tr.querySelector('.f-cost').checked,
-    pickup_role:jbPkPick(tr,role).pickup_role,pickup_roles:jbPkPick(tr,role).pickup_roles,pickup_site:tr.querySelector('.f-pksite').value||null,
-    can_approve_undo:!!tr.querySelector('.f-undo').checked,
+    can_see_costs:own,
+    pickup_role:dv.pickup_role,pickup_roles:dv.pickup_roles,pickup_site:tr.querySelector('.f-pksite').value||null,
+    can_approve_undo:dv.can_approve_undo,
     active:tr.querySelector('.f-act').checked,notes:tr.querySelector('.f-notes').value.trim()||null};
-  if(role==='pickup'&&!patch.pickup_role) return toast('Pick-up only: tick the person’s pick-up job(s).');
   if(u.active&&!patch.active&&!confirm('Switch off '+(u.name||u.email)+'’s HATID access? Their login for other apps is not affected.')) return;
   // Email change (Rommel 2026-11-04): HATID moves the same login to the new address first, then this list is
   // renamed. If the rename fails, HATID is moved back, so the two never point at different people.
@@ -1080,12 +1181,14 @@ async function saveJb(i){
 async function addJb(){
   var e=norm(el('jbNewEmail').value); if(!validEmail(e)) return toast('Enter a valid email.');
   var name=el('jbNewName').value.trim(); if(!name) return toast('Enter the name.');
-  var role=el('jbNewRole').value;
-  var cos=jbPickCos(el('jb-new')||document,role); if(cos===false) return toast('Tick the companies this person covers, or All companies.');
-  var row={email:e,name:name,role:role,companies:cos,company:cos?JB_CO_FULL[cos[0]]:null,title:el('jbNewTitle').value.trim()||null,
-    schedule_steps:role==='field'?[]:picked(el('jbNewSteps'),'f-step'),can_see_costs:!!el('jbNewCost').checked,
-    pickup_role:jbPkPick(el('jbNewPk'),role).pickup_role,pickup_roles:jbPkPick(el('jbNewPk'),role).pickup_roles,pickup_site:el('jbNewPkSite').value||null,can_approve_undo:!!el('jbNewUndo').checked};
-  if(role==='pickup'&&!row.pickup_role) return toast('Pick-up only: tick the person’s pick-up job(s).');
+  var root=el('jb-new')||document, pos=jbReadPos(root); if(pos===false) return toast(jbReadPos.err);
+  var dv=jbDerive(pos), role=dv.role, cos=dv.companies;
+  if(dv.none){ if(!confirm(name+' will hold no position, so HATID shows them nothing until someone delegates a job to them (e.g. temporary staff). Add anyway?')) return;
+    cos=jbPickCos(root,'pickup'); if(cos===false) return toast('Tick the companies this person will work for, or All companies.'); }
+  var own=el('jbNewCost'); own=own.disabled?false:own.checked;
+  var row={email:e,name:name,positions:jbPosNorm(pos),role:role,companies:cos,company:cos?JB_CO_FULL[cos[0]]:null,title:el('jbNewTitle').value.trim()||null,
+    schedule_steps:role==='field'?[]:picked(el('jbNewSteps'),'f-step'),can_see_costs:own,
+    pickup_role:dv.pickup_role,pickup_roles:dv.pickup_roles,pickup_site:el('jbNewPkSite').value||null,can_approve_undo:dv.can_approve_undo};
   JB.busy=true; draw();
   var r=await supa.from('jobboard_users').insert(row);
   if(r.error){ JB.busy=false; draw(); return toast(dbErr(r.error)); }
@@ -1574,25 +1677,25 @@ function viewJb(){
     form=editCard('jb-new','Add a HATID user','<div class="grid-add">'
       +fld('Google account (email)','<input id="jbNewEmail" placeholder="name@… or name@gmail.com" style="width:100%">')
       +fld('Name','<input id="jbNewName" style="width:100%">')
-      +fld('Role','<select id="jbNewRole" class="f-role" style="width:100%" onchange="jbRoleChanged(this)">'+roleOpts('dispatcher')+'</select>')
-      +fld('Companies','<div id="jbNewCos">'+jbCoBoxes(null,false)+'</div>')
       +fld('Title (printed under signature)','<input id="jbNewTitle" style="width:100%" placeholder="e.g. FG Scheduler">')
-      +jbPkFields(null,'jbNew')
-      +'</div><div class="sub" style="margin-top:10px">Signs delivery schedules</div><div id="jbNewSteps">'+jbStepBoxes([],false)+'</div>'
-      +'<label class="chk" style="margin-top:8px;display:inline-block"><input type="checkbox" id="jbNewCost"> Sees costs &amp; rates (supervisors and up always do)</label>'
-      +'<br><label class="chk" style="margin-top:6px;display:inline-block" title="'+JB_UNDO_TIP+'"><input type="checkbox" id="jbNewUndo" class="f-undo"> Approves undo requests (warehouse manager)</label>','addJb()','jb');
+      +jbSiteField(null,'jbNew')
+      +'</div><div class="sub" style="margin-top:10px">Positions</div>'+jbPosEditor({positions:[]})+'<div class="f-possum" style="margin-top:4px"></div>'
+      +'<div class="sub" style="margin-top:6px">Companies, only if no position yet (temporary staff who wait for a delegation)</div><div id="jbNewCos">'+jbCoBoxes(null,false)+'</div>'
+      +'<div class="sub" style="margin-top:10px">Signs delivery schedules</div><div id="jbNewSteps">'+jbStepBoxes([],false)+'</div>'
+      +'<label class="chk" style="margin-top:8px;display:inline-block"><input type="checkbox" id="jbNewCost" class="f-cost"> Sees costs &amp; rates (managers and supervisors always do)</label>','addJb()','jb');
   } else if(e!=null&&D.jb[e]){
     var u=D.jb[e];
     form=editCard('jb-'+e,'Edit '+esc(u.name||u.email)+' <span class="mono muted">'+esc(u.email)+'</span>','<div class="grid-add">'
       +fld('Name','<input class="f-name" value="'+esc(u.name)+'" style="width:100%">')
       +fld('Google account (email)','<input class="f-email" value="'+esc(u.email)+'" style="width:100%" title="Changing it moves the same HATID login to the new address — history, signature and passcode stay">')
-      +fld('Role','<select class="f-role" style="width:100%" onchange="jbRoleChanged(this)">'+roleOpts(u.role)+'</select>')
-      +fld('Companies','<div>'+jbCoBoxes(jbCos(u),u.role==='admin')+'</div>')
       +fld('Title (printed under signature)','<input class="f-title" value="'+esc(u.title)+'" style="width:100%" placeholder="e.g. Logistics Supervisor">')
       +fld('Notes','<input class="f-notes" value="'+esc(u.notes)+'" style="width:100%">')
-      +jbPkFields(u)
-      +'</div><div class="sub" style="margin-top:10px">Signs delivery schedules</div><div>'+jbStepBoxes(u.schedule_steps,u.role==='field')+'</div>'
-      +'<label class="chk" style="margin-top:8px">'+jbCostBox(u)+' Sees costs &amp; rates</label> <label class="chk" title="'+JB_UNDO_TIP+'"><input type="checkbox" class="f-undo"'+(u.can_approve_undo?' checked':'')+'>Approves undo requests</label> <label class="chk"><input type="checkbox" class="f-act"'+(u.active?' checked':'')+'>Active (can sign in)</label>'
+      +jbSiteField(u)
+      +'</div><div class="sub" style="margin-top:10px">Positions</div>'+jbPosEditor(jbPosList(u)?u:jbLegacyPos(u))
+      +'<div class="f-possum" style="margin-top:4px">'+jbDeriveSummary(jbDerive(jbPosList(u)||jbLegacyPos(u).positions))+'</div>'
+      +(jbPosList(u)?'':'<div class="note" style="margin-top:6px">This person still has the older single-role setup. The positions above are a best guess from it — check them and Save.</div>')
+      +'<div class="sub" style="margin-top:10px">Signs delivery schedules</div><div>'+jbStepBoxes(u.schedule_steps,jbDerive(jbPosList(u)||jbLegacyPos(u).positions).role==='field')+'</div>'
+      +'<label class="chk" style="margin-top:8px">'+jbCostBox(u)+' Sees costs &amp; rates</label> <label class="chk"><input type="checkbox" class="f-act"'+(u.active?' checked':'')+'>Active (can sign in)</label>'
       +'<div class="sub" style="margin-top:14px">Signature &amp; signing passcode</div><div id="jbSig"></div>','saveJb('+e+')','jb','removeJb('+e+')','Remove from HATID');
     if(JBS.email!==norm(u.email)) setTimeout(function(){ jbLoadSigner(norm(u.email)); },0); else setTimeout(jbDrawSigner,0);
   }
@@ -1604,20 +1707,20 @@ function viewJb(){
   var extra='<button class="btn" '+(JB.busy?'disabled':'')+' onclick="jbSyncAll()">'+(JB.busy?'Working…':'Sync everyone to HATID')+'</button>'
     +'<button class="btn" onclick="JB.staff=null;draw()">Check again</button>'
     +'<a class="btn" style="text-decoration:none" href="hatid.html" target="_blank" rel="noopener">Open HATID ↗</a>';
-  return msg+'<div class="card"><p class="sub" style="margin:0"><b>Admin</b>: everything. <b>Manager</b>: everything incl. cost reports. <b>Dispatcher</b>: jobs, trucks, rates, prepares delivery schedules. '
-    +'<b>Field crew</b>: phone view for drivers and helpers. <b>Office viewer</b>: sees and signs delivery schedules only. <b>Pick-up only</b>: HATID Pick-up mode only. '
-    +'<b>Pick-up job</b> (any role): Sales Support loads tickets, logs arrivals and SIs; Warehouse prepares and releases to Logistics; Logistics loads and takes photos; Warehouse Manager also allows late tickets. '
+  return msg+'<div class="card"><p class="sub" style="margin:0"><b>Positions</b> — a person can hold several, each for its own companies (e.g. Warehouse Manager for CWLI only). '
+    +JB_POS.map(function(k){ return '<b>'+k[1]+'</b>: '+esc(k[5]); }).join('. ')+'. '
+    +'Managers and supervisors always see costs; for others tick “Sees costs”. Anyone can hand one of their positions to someone else for a while from HATID → My delegations (shown here as “Covering”). '
     +'<b>Signs schedules</b>: Review = logistics supervisor, Confirm = admin office supervisor, Approve = manager. Sign-in is with Google; saving updates HATID at once.</p>'
     +(JB.err?'<div class="note err" style="margin-top:8px">'+esc(JB.err)+' <button class="btn" onclick="JB.err=\'\';JB.staff=null;draw()">Try again</button></div>':'')+'</div>'
     +form+'<div class="card">'+listBar("openEd('jb','add')",'+ Add user',extra)
-    +'<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Role</th><th>Title</th><th>Signs</th><th>Pick-up</th><th>Costs</th><th>Status</th><th>In HATID</th><th></th></tr></thead><tbody>'
+    +'<div class="tbl-wrap"><table><thead><tr><th>Name</th><th>Email</th><th>Company</th><th>Positions</th><th>Title</th><th>Signs</th><th>Pick-up</th><th>Costs</th><th>Status</th><th>In HATID</th><th></th></tr></thead><tbody>'
     +D.jb.map(function(u,i){
       if(!jbPassCo(u)) return '';
-      var rl=(JB_ROLES.find(function(r){return r[0]===u.role})||[u.role,u.role])[1];
+      var pls=jbPosLabels(u), rl=pls?(pls.length?pls.join(' · '):'No position (waits for a delegation)'):(JB_ROLES.find(function(r){return r[0]===u.role})||[u.role,u.role])[1];
       var steps=(u.schedule_steps||[]).map(function(s){var x=JB_STEPS.find(function(k){return k[0]===s});return x?x[1]:s});
-      var costs=jbSupUp(u.role,u.role==='field'?[]:u.schedule_steps)||u.can_see_costs;
+      var costs=jbCostsAlways(u)||u.can_see_costs;
       return '<tr'+sAttr([u.name,u.email,rl,u.company,jbCoLabel(u),u.title,steps.join(' '),u.notes],!u.active)+(u.active?'':' class="off"')+'><td><b>'+esc(u.name||'—')+'</b></td><td class="mono">'+esc(u.email)+'</td>'
-        +'<td>'+esc(jbCoLabel(u))+'</td><td>'+rolePill({role:rl,active:u.active},u.role==='admin')+'</td><td>'+esc(u.title||'—')+'</td>'
+        +'<td>'+esc(jbCoLabel(u))+'</td><td>'+(pls?tagList(pls.length?pls:['No position']):rolePill({role:rl,active:u.active},u.role==='admin'))+'</td><td>'+esc(u.title||'—')+'</td>'
         +'<td>'+tagList(steps)+'</td><td>'+(jbPkLabel(u)?esc(jbPkLabel(u)):'<span class="muted">—</span>')+(u.can_approve_undo?' <span class="pill p-on" title="'+JB_UNDO_TIP+'">↩ undo approver</span>':'')+'</td><td>'+(costs?'Yes':'<span class="muted">No</span>')+'</td><td>'+actPill(u.active)+'</td>'
         +'<td style="white-space:nowrap">'+jbState(u)+'</td><td><button class="btn" '+(JB.busy?'disabled ':'')+'onclick="openEd(\'jb\','+i+')">Edit</button></td></tr>'}).join('')
     +'</tbody></table></div></div>';
