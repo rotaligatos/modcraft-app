@@ -14312,3 +14312,12 @@ prefer the cheapest. More truckers may come, so it is built for any number. FM G
 - **2026-12-01 — Dashboard Overall box + full-width pages.** The Today card's first box is now **Overall** (all
   types, same figures; click opens the Report's All tab). HATID `main` and the day bar no longer cap at 1200px —
   every page uses the full screen width (padding 24px).
+
+## What was changed on 2026-12-01/02 (session — override Reject, remove accommodation, planner zones by company)
+- Override window gained **Reject** (`rejectOverrideFromModal` → `doApprovalAction(idx,'rejected',src)`; doApprovalAction takes optional `{pin,reason,errId,ev,modal}`).
+- Mobilization accommodation removable in calculator mode (`_mobRemoveAccom`): card + calculator.
+- Planner zone follows the quotation's company (`_mobPlannerZone`): Cebu jobs see only ceb-a/b/c/ii + new
+  planner-only `ceb-luz` / `ceb-min` (picked from location); a zone from the other set is ignored. `_isHomeZone`
+  uses it. QT-C00000039 had sat on Manila Z3, bypassing the Metro Cebu no-accommodation rule.
+- **WAITING ON CWLI PRICING (Rommel):** the calculator's Cebu set (MOB_ZONES.cebu) has no Luzon/Mindanao zone,
+  so a CWLI job there is costed with Metro Cebu lines. Add those zones only once CWLI pricing is final.
