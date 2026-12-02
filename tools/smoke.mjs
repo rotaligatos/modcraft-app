@@ -1909,7 +1909,8 @@ const PROFILES = {
         }, { fieldGone: true, overrideGone: true, oldTemplateIgnoredSafely: true,
              /* 2026-12-02: QA/QC moved out of the day rate to once per job (instBase -460.83 = 5 units x
                 P241.67 per-unit QA/QC share - 1 QA/QC day P747.50). Baseline re-pinned for that intended change. */
-             stage1: [65054.84, 18555.43, 4250], stage2: [61918.84, 18555.43, 4250] });
+             /* same day: per-job QA/QC uses contingency + margin side by side like the day rate (500 x 1.45, not x 1.495): -22.50 */
+             stage1: [65029.64, 18532.93, 4250], stage2: [61893.64, 18532.93, 4250] });
       /* Rommel, 2026-09-21 (QT-W00000183): the client already approved the Initial Quotation, and a
          Settings-wide change made afterward (installation team reduced) shifted what the Final
          Quotation computed for Mobilization & Installation -- fabrication itself never moved (that
@@ -8387,7 +8388,7 @@ const PROFILES = {
               const zeroNow = Math.round(w._pCalc.instRateMargin || 0);
               const old = w._crWithInstRateMargin({ instBase: 11495, qaqcBase: 0, revenueExVat: 20000, directCost: 15000 },
                 { lockedRates: { instCost: { contingency: 15, profitMargin: 30, zoneAddons: {} } }, pCalc: { totU: 2 }, instRegion: 'z1' });
-              const oldOk = Math.round(old.instRateMargin) === 3806 && Math.round(old.profit) === 8806 && old.instRateMarginEst === true;
+              const oldOk = Math.round(old.instRateMargin) === 3567 && Math.round(old.profit) === 8567 && old.instRateMarginEst === true;
               const untouched = w._crWithInstRateMargin({ instBase: 1000, instRateMargin: 0 }, { lockedRates: { instCost: { contingency: 15, profitMargin: 30 } } }).instRateMargin === 0;
               return { live, directCostExcludesIt: dc, zeroNow, oldEstimated: oldOk, newReportUntouched: untouched };
             } finally { w.INST_COST = k.IC; w.qAreas = k.A; w.qFabMode = k.M; if (svc && keepSvc != null) svc.value = keepSvc; }
