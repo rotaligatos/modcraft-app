@@ -8344,6 +8344,20 @@ const PROFILES = {
           { same: { clears: 0, updates: 0, reps: 1 }, priced: { clears: 1, updates: 1 }, shorter: { clears: 1, updates: 1 },
             extraCol: { clears: 1, updates: 1 }, readFailed: { clears: 1, updates: 1 } });
       }
+      /* 2026-12-02: "Message sent to …" went into whatever quotation was open. */
+      if (typeof window._msgLogSerial === 'function') {
+        check('Messages log on the quotation they are about, not on whatever is open',
+          () => {
+            const w = window, keep = w.qSerial;
+            try {
+              w.qSerial = 'QT-W00000460.R1';
+              return [w._msgLogSerial('signature_request:checked:QT-W00000460'), w._msgLogSerial('delegation'),
+                      w._msgAboutOpenQuot('Please check the pricing'), w._msgAboutOpenQuot('Pls check W460 mobilization'),
+                      w._msgAboutOpenQuot('see QT-W00000460'), w._msgAboutOpenQuot('W4601 is different')];
+            } finally { w.qSerial = keep; }
+          },
+          ['QT-W00000460', '', '', 'QT-W00000460', 'QT-W00000460', '']);
+      }
       /* 2026-12-02 QT-W00000460: zone per diem + accommodation billed on top of the planner's,
          and grown by cabinet size. Fix removes what the planner covers, adds the rest once per
          cabinet, and leaves a quotation priced without the fix (opt.fix false) as issued. */
