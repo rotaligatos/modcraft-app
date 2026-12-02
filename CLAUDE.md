@@ -14428,3 +14428,23 @@ every install day, grown by cabinet size (~₱11,500 before markup on W460). Rom
   "CWLI Forward · Pinay Transport" (100 boards of 18mm, 6,000 kg), "CWLI 10-wheeler · Pinay Transport" (500 boards,
   10,000 kg), all 3PL, trip rates, 3 trips/day (copied from the Bongo/Elf trucks — edit in Fleet if different). The Forward
   and 10-wheeler rates were loaded on 2026-12-01 but no truck of those sizes existed, so the truck list never offered them.
+
+
+### Same day — installation marked up once (Settings 15% + 30% set to 0, no code change)
+Installation was marked up in two places: Settings → Cost Breakdown → Installation (Contingency 15%, Profit margin 30%,
+built into the per-cabinet rate) AND Cost Factors (inst contingency 10%, buffer 30%, markup 30%, plus the 30% discount
+buffer). ₱100 of real installation cost reached the client as ≈ ₱361; fabrication and mobilization are marked up only
+in Cost Factors. Example (Kitchen Base, Metro Manila, day cost ₱12,115 ÷ 4/day = ₱3,028.66): client ₱10,942.47 →
+₱7,319.37; real profit 72% → 59%; the Cost Report showed 59% before and shows 59% after (it had counted Settings'
+margin as cost).
+- Rommel chose the price drop (option "remove the duplicate and let prices drop" over "same price, markup ≈ 94%").
+- Done by Rommel in the app (Save settings writes Sheet + Supabase). Verified in Supabase 2026-12-02 09:35 UTC:
+  `instCost.contingency = 0`, `profitMargin = 0`. Locked quotations keep their price — `_capturePricingRates` freezes
+  INST_COST at lock. QA/QC per job and ticked site fees use the same two fields, so they are at real cost now too.
+- Same save: `qaqcCabPerDay = 24` (agreed figure was 20) — flagged to Rommel, his call.
+- Estimated W460 effect once unlocked: ≈ ₱117,000 off its ₱1,036,326.
+- Dashboard revenue / won value will fall with prices (they add quotation totals).
+- ⚠ Do not re-add a contingency/margin on the Installation page; installation profit lives in Cost Factors only.
+- Deferred by Rommel: the Cost Report fix (count Settings' margin as profit) is moot now that it is 0; the earlier
+  report question can be dropped unless the boxes are ever set again.
+- Still open from the day-rate review: overhead resting on 1 team (PPIC teamsPerDay 1), meals for 4 vs wages for 2.
