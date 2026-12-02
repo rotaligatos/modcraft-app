@@ -8344,6 +8344,29 @@ const PROFILES = {
           { same: { clears: 0, updates: 0, reps: 1 }, priced: { clears: 1, updates: 1 }, shorter: { clears: 1, updates: 1 },
             extraCol: { clears: 1, updates: 1 }, readFailed: { clears: 1, updates: 1 } });
       }
+      /* 2026-12-02 QT-W00000460: zone per diem + accommodation billed on top of the planner's,
+         and grown by cabinet size. Fix removes what the planner covers, adds the rest once per
+         cabinet, and leaves a quotation priced without the fix (opt.fix false) as issued. */
+      if (typeof window._instStayParts === 'function') {
+        check('Installation: planner food/lodging replaces the zone add-on; zone food/lodging not grown by size',
+          () => {
+            const w = window, k = { IC: w.INST_COST, A: w.qAreas, M: w.qFabMode };
+            try {
+              w.INST_COST = Object.assign({}, k.IC, { zoneAddons: Object.assign({}, k.IC.zoneAddons, { zt: { perDiem: 1000, accommodation: 1200, qaqcDays: 1 } }) });
+              w.qFabMode = 'bom';
+              w.qAreas = [{ name: 'A', items: [], svcItems: [], bomItems: [{ type: 'Kitchen Base Cabinet', qty: 3, size: { w: 1600, h: 880, d: 580 } }] }];
+              const old = w.getInstCostByType('zt');
+              const oldOpt = w.getInstCostByType('zt', { fix: false, planner: { perDiem: 9, workNightAccom: 9 } });
+              const noPl = w.getInstCostByType('zt', { fix: true, planner: null });
+              const both = w.getInstCostByType('zt', { fix: true, planner: { perDiem: 9, workNightAccom: 9 } });
+              const pdOnly = w.getInstCostByType('zt', { fix: true, planner: { perDiem: 9 } });
+              const f = w._bomInstFactor(w.qAreas[0].bomItems[0]);
+              return { asIssued: Math.round(oldOpt - old), sizeGrowthGone: Math.round(old - noPl) === Math.round(2200 * 3 * (f - 1)),
+                       plannerBoth: Math.round(noPl - both), plannerPdOnly: Math.round(noPl - pdOnly) };
+            } finally { w.INST_COST = k.IC; w.qAreas = k.A; w.qFabMode = k.M; }
+          },
+          { asIssued: 0, sizeGrowthGone: true, plannerBoth: 6600, plannerPdOnly: 3000 });
+      }
       return out;
     }
   },

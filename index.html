@@ -4035,6 +4035,9 @@ var qMatRoundOn = false;
 // rounding on for an Initial issued before rounding existed, so the issued Initial displayed and
 // reprinted with figures the client never received.
 var fqMatRoundOn = false;
+// Crew food/lodging fix (2026-12-02, see _instStayParts): true once priced with it while open.
+var qInstStayFix = false;
+var fqInstStayFix = false;
 var qInstWorkers = 0;   // legacy installation workers override (kept for old saved states)
 var qInstDays = 0;      // legacy installation days override (kept for old saved states)
 var qInstRegion = 'z1';  // installation zone key — drives per-unit install price from rate matrix
@@ -6700,8 +6703,30 @@ function instPriceUnitForType(region,cabinetType){
 }
 // Returns total installation labor cost across all areas, per cabinet type × zone
 // Uses _instCalcForZone(zone, type) so complexity is embedded in per-type capacity
-function getInstCostByType(zoneKey){
-  var fallback=_instCalcForZone(zoneKey, null);
+// Crew food and lodging (Rommel, 2026-12-02, QT-W00000460). The zone add-on adds per diem and
+// accommodation per cabinet, and the Mobility Planner exports the crew's real per diem and
+// working-night lodging into the same installation charge, so both were billed. With opt.fix on:
+// a part the planner has exported (per diem, working-night lodging) is not added again from the
+// zone, and the zone's food and lodging is added once per cabinet, never grown by cabinet size
+// (installation labor still grows). The QA/QC extra-day part of the add-on is unchanged.
+// opt.fix comes from _instStayFixOn: a quotation locked before this keeps its issued figure.
+function _instStayParts(zoneKey,planner){
+  var za=(INST_COST.zoneAddons||{})[zoneKey]||{};
+  var pd=parseFloat(za.perDiem)||0, acc=parseFloat(za.accommodation)||0;
+  var drop=0;
+  if(planner&&(+planner.perDiem||0)>0) drop+=pd;
+  if(planner&&(+planner.workNightAccom||0)>0) drop+=acc;
+  return {all:pd+acc, drop:drop, keep:pd+acc-drop};
+}
+function _instStayFixOn(locked,fq){
+  var on=fq?fqInstStayFix:qInstStayFix;
+  if(locked&&!on) return false;   // issued before this fix: keep it as issued
+  if(!locked){ if(fq) fqInstStayFix=true; else qInstStayFix=true; }
+  return true;
+}
+function getInstCostByType(zoneKey,opt){
+  var _fix=!!(opt&&opt.fix), _st=_fix?_instStayParts(zoneKey,opt.planner):{all:0,drop:0,keep:0};
+  var fallback=_instCalcForZone(zoneKey, null)-_st.drop;
   var totalUnits=getInstallCarcassUnits();
   // Minimum installation charge. Rommel, 2026-08-13: "when the number of units required is
   // less than 3 use the base price per region as minimum x 3." Confirmed twice over: floored
@@ -6732,7 +6757,7 @@ function getInstCostByType(zoneKey){
     if(qFabMode==='carcass'){
       var items=qAreas[a].items||[];
       for(var i=0;i<items.length;i++){
-        var rate=_instCalcForZone(zoneKey, items[i].type);
+        var rate=_instCalcForZone(zoneKey, items[i].type)-_st.drop;
         total+=rate*(items[i].qty||0);
       }
     } else { // bom
@@ -6741,7 +6766,8 @@ function getInstCostByType(zoneKey){
         var rate=_instCalcForZone(zoneKey, bi[i].type);
         var _if=(typeof _bomInstFactor==='function')?_bomInstFactor(bi[i]):1;
         if(Math.abs(_if-1)>1e-9) _instAdjusted=true;
-        total+=rate*(bi[i].qty||1)*_if;
+        if(_fix) total+=(rate-_st.all)*(bi[i].qty||1)*_if+_st.keep*(bi[i].qty||1);   // food/lodging not grown by size
+        else total+=rate*(bi[i].qty||1)*_if;
       }
     }
   }
@@ -7660,7 +7686,7 @@ function initQuotation() {
   _updateProjLocationLock(false);
   if(el('fab-date'))el('fab-date').value='';
   if(el('inst-date'))el('inst-date').value='';
-  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qMatRoundOn=false; fqMatRoundOn=false;
+  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false;
   qInstWorkers=0; qInstDays=0;
   qClientSupplyMat=false; qChargeMatHw=null; qClientSupplyMatList=[]; qClientMatMultOverride=0;
   qInstRegion='metro'; qInstRegionManual=false;
@@ -11746,7 +11772,7 @@ function _recalcCore(fast) {
   // on whether there's anything to actually supervise.
   var qaqcBase=(ni&&instUnits>0)?calcQAQCCost(mobZoneIdx):0;
   // Installation cost: per-unit price from the Installation cost breakdown
-  var instLaborCost = ni ? getInstCostByType(qInstRegion) : 0;
+  var instLaborCost = ni ? getInstCostByType(qInstRegion,{planner:qInstPlanner,fix:_instStayFixOn(!!qLocked,false)}) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(qInstRegion);
   // Planner-sourced installation costs
   var instPlannerWorkAccom = ni&&qInstPlanner ? (qInstPlanner.workNightAccom||0) : 0;
@@ -27647,7 +27673,7 @@ function captureQuotationSnapshot(){
     outMarkup:qOutMarkup,outContingency:qOutContingency,outBuffer:qOutBuffer,
     vatApproved:qVatApproved,discApproved:qDiscApproved,discPct:qDiscPct,discScope:JSON.parse(JSON.stringify(qDiscScope)),premApproved:qPremApproved,
     locked:qLocked,saved:qSaved,sentStatus:qSentStatus,sentAt:qSentAt,
-    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn,
+    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix,
     instWorkers:qInstWorkers,instDays:qInstDays,
     instRegion:qInstRegion,
     mobTransport:qMobTransport?JSON.parse(JSON.stringify(qMobTransport)):null,
@@ -27691,7 +27717,7 @@ function restoreQuotationSnapshot(snap){
   if(snap.locked!==undefined){qLocked=snap.locked;qSaved=snap.saved||false;qSentStatus=snap.sentStatus||'';qSentAt=snap.sentAt||'';}
   if(snap.initLockedAt!==undefined){qInitLockedAt=snap.initLockedAt||'';qInitApprovedAt=snap.initApprovedAt||'';fqLockedAt=snap.finalLockedAt||'';qClosedAt=snap.closedAt||'';}
   if(snap.fqStarted!==undefined) fqStarted=!!snap.fqStarted;
-  qProjectSize=snap.projectSize||0; qMatRoundOn=!!snap.matRoundOn; fqMatRoundOn=(snap.fqMatRoundOn!==undefined)?!!snap.fqMatRoundOn:!!snap.matRoundOn;   // per option: an option issued before rounding stays as issued
+  qProjectSize=snap.projectSize||0; qInstStayFix=!!snap.instStayFix; fqInstStayFix=!!snap.fqInstStayFix; qMatRoundOn=!!snap.matRoundOn; fqMatRoundOn=(snap.fqMatRoundOn!==undefined)?!!snap.fqMatRoundOn:!!snap.matRoundOn;   // per option: an option issued before rounding stays as issued
   qInstWorkers=snap.instWorkers||0; qInstDays=snap.instDays||0;
   qInstRegion=snap.instRegion||'z1'; if(qInstRegion==='metro')qInstRegion='z1'; if(qInstRegion==='outside')qInstRegion='z2';
   qInstRegionManual=!!(snap.instRegion); // treat saved zone as manual (user explicitly set it at some point)
@@ -31695,7 +31721,7 @@ function _recalcFQCore() {
 
   var assmRate=fqAssmRateOverride!==null?fqAssmRateOverride:(aCF.assemblyCostPerUnit||CF.assemblyCostPerUnit||850);
   // Full installation cost chain — mirrors Stage 1 recalc()
-  var instLaborCost = ni ? getInstCostByType(fqInstRegion) : 0;
+  var instLaborCost = ni ? getInstCostByType(fqInstRegion,{planner:fqInstPlanner,fix:_instStayFixOn(!!fqLocked,true)}) : 0;
   var instUnitPrice = ni&&instUnits>0 ? instLaborCost/instUnits : instPriceUnitFor(fqInstRegion);
   var fqZoneIdx = ni ? (function(){ for(var _zi=0;_zi<INST_ZONES.length;_zi++){if(INST_ZONES[_zi].key===fqInstRegion) return _zi;} return 0; })() : 0;
   // Same "nothing entered yet" gate as Stage 1.
@@ -42168,7 +42194,7 @@ function getFullQuotationState(){
     siteVisit:JSON.parse(JSON.stringify(qSiteVisit)),
     fabCont:JSON.parse(JSON.stringify(qFabCont||{pct:null,mode:'line'})),
     lockedRates:qLockedRates?JSON.parse(JSON.stringify(qLockedRates)):null,
-    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn,
+    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix,
     // Neither of these was persisted before. revisedFrom drives the "Revised from:"
     // line on the printout, so it was silently lost whenever a quotation was
     // reopened; revisionPending is the unlock-owes-a-revision flag, which has to
@@ -42583,7 +42609,7 @@ function restoreFullQuotationState(state){
   qLockedRates=state.lockedRates?JSON.parse(JSON.stringify(state.lockedRates)):null;
   _renderFrozenRatePill();
   _fabContLast=qFabCont.pct; syncFabContUI();
-  qProjectSize=state.projectSize||0; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
+  qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
   qRevisedFrom=state.revisedFrom||'';
   qAdditionalFrom=state.additionalFrom||'';
   qRevisionPending=!!state.revisionPending;
