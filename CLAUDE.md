@@ -14502,3 +14502,47 @@ Logistics Manager (delegable to the supervisor); re-check on the new truck; only
   hatid.html: loading sheet section "C · Photos and lock" (`ldPh`, state.ldPhotos[key] survives the sheet's redraws,
   uploaded only when Lock is pressed, MIN/MAX_PHOTOS = 3/5), locked view shows them. Practice step `ld-photos` added to
   the full-delivery scenario; sim mock enforces it. Fixed `ld-allall` (currentTarget null after await).
+
+## What was changed on 2026-12-02/03 (session continued — verification, report fix, site visit)
+
+### Double-check of today's installation changes (Rommel asked)
+Loaded QT-W00000460.R2's real saved state + live CONFIG into old (`d48edca`) and new code headless and compared with
+an independent hand calculation. R2 reproduces its locked total exactly (₱1,036,326.22); stay fix (−₱58,670), QA/QC
+per job, unlocked price (₱901,050) all match within ₱1. **Found my own error:** Settings → Installation adds
+contingency and margin SIDE BY SIDE (both % of the subtotal: ₱100 → ₱145), as the day rate always did; the per-job
+QA/QC, ticked site fees and the report estimate had compounded them (×1.495). Fixed (`2c85710`). Two quotations locked
+today with the compounded QA/QC (QT-W00000460.R2, QT-C00000041) keep it via `qInstQaqcSide`/`opt.qaqcCompound`.
+⚠ My earlier explanations to Rommel used ₱149.50/₱361 — the real figures are ₱145/≈₱350.
+
+### Cost Report: installation margin built into the rate (`7f1012d`, corrected `2c85710`)
+Old quotations locked with Settings 15%/30% carry that inside instBase; the report counted it as cost.
+`_instRateMargin` → `_pCalc.instRateMargin` (both stages); `_directCostFromPCalc` subtracts it; reports saved before are
+estimated by `_crWithInstRateMargin` from frozen rates (marked estimated). Line "less: installation margin built into
+the rate". 72 quotations affected, 4 won (W52 44.1%, W183 66.2%, W234 51.2%, M154 27.1% margin after fix).
+
+### Discount buffer vs discount (explained, no change)
+Buffer is added first and never shrinks; the discount comes off after. Lowering the buffer in an override after a
+discount reduces the price again (both apply). A warning in the override window was offered; Rommel: not now.
+
+### Site visit: free, deduction of a paid site visit, number of visits (`dcce016`, `f1f5d03`)
+- **Billing: Charged / Free of charge** (both stages). Free → `getSiteVisitCost()` 0, printout "Site visit — free of
+  charge ₱0.00" (`_pCalc.svFree`, `svFreeValue`). `getSiteVisitValue()` = would-be cost.
+- **No. of visits** (`qSiteVisit.visits`, default 1): each visit charged = visits × locations × areas × fee; printout
+  "Site visit (N visits)" (`_svLabel`). Older saves = 1 visit.
+- **"Deduct a site visit already paid"** box (always visible on the card, both stages): ONE site visit quotation per
+  project (Rommel). Staff enter its number; **no typed amount** (Rommel: "not acceptable"). `_svCreditLookup` checks:
+  exists, `siteVisit.onlyRequest`, same client (`_svNormName` — lowercase, punctuation removed, bizname or name), issued
+  (`locked||fqLocked`), not already deducted on another quotation (query `quotation_states` on
+  `state->svCredit/fqSvCredit->>serial`). Only then `verified:true` and amount = that quotation's grand − VAT.
+  Any failure deducts nothing and says why; not connected → refuses (fails closed).
+- Applied after discount, BEFORE VAT (Rommel's choice): "Less: site visit fee already paid (QT-…)".
+- Per stage: `qSvCredit` (Initial) and `fqSvCredit` (Final; null = follows the Initial until changed), saved in state
+  (`svCredit`, `fqSvCredit`). `_svCreditAmt` requires `verified`.
+- What's new entry, Lami guide line, training scenario 16. Smoke checks: free/credit/per-stage, visits, and the five
+  refusal cases + valid case of the lookup.
+- Not yet run against a real site-visit-only quotation in the live app.
+
+# OPEN — added 2026-12-03
+- First real use of the site visit deduction and free billing.
+- Still open from the day-rate review: overhead resting on 1 team (PPIC teamsPerDay 1), meals for 4 vs wages for 2.
+- `qaqcCabPerDay` saved as 24 (agreed 20) — Rommel's call.
