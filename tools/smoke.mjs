@@ -8354,6 +8354,14 @@ const PROFILES = {
                 .map(window._isQuotLogLine),
           [false, false, false, false, true, true, true]);
       }
+      /* 2026-12-02: the envelope no longer repeats what the bell shows. */
+      if (typeof window._msgIsRequestEcho === 'function') {
+        check('Envelope hides request/signature messages the bell already shows; keeps person-to-person and alerts',
+          () => ['approval_request:discount:QT-W1','signature_request:checked:QT-W1','approval_result:unlock:QT-W1',
+                 'signature_declined:noted:QT-W1','QT-W00000460','','no_approver:discount','pin_reset','delegation']
+                .map(c => window._msgIsRequestEcho({ ctx: c })),
+          [true, true, true, true, false, false, false, false, false]);
+      }
       /* 2026-12-02 QT-W00000460: zone per diem + accommodation billed on top of the planner's,
          and grown by cabinet size. Fix removes what the planner covers, adds the rest once per
          cabinet, and leaves a quotation priced without the fix (opt.fix false) as issued. */
