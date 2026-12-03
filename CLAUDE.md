@@ -14662,3 +14662,35 @@ discount reduces the price again (both apply). A warning in the override window 
   is noted in the ticket's instructions. Test `tools/sim_hatid_pk_sitechk.mjs`. WCLI-Annex (danica.regalario@) has NO default
   pick-up site (Plant 1 by fallback) — set it to Annex in Command Center › HATID so the box works when she hasn't picked Annex on screen.
   📍 Change location only moves a ticket between sites that serve its company; it can't fix a wrong company.
+
+## What was changed on 2026-12-03 (session — hardware supplier costs, per-company profit split, `756e185`)
+Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now drives hardware margin. Live 3 Dec evening.
+- **Supabase (Modcraft project)**: `hardware_costs` (name, unit, supplier, supplier_price, discount_pct, promo_buy,
+  promo_free, cost_override, generated `cost` = price×(1−disc)×buy/(buy+free), is_current, source 'modcraft'|later
+  'keystone'), unique (lower(btrim(name)), lower(btrim(supplier))). `cost_settings` key `WCLI_MSSI_DISCOUNTS`
+  (woodgrain_plywood 45, white_plywood 40, mdf_pb 37, raw_board 30, hardware 30 + hardware_confirmed false;
+  edgeband/hpl/compact_laminate/colour_plywood null). `hardware_cost_snapshots(serial pk, costs jsonb)` written by
+  RPC `hw_cost_snapshot(serial)` (security definer, any staff, copies server-side, returns nothing).
+  All read only via `app_can_view_costs()` = Admin/Director/Manager (tested: Staff/outsider 0 rows). File
+  `supabase_hardware_costs.sql`. 87 rows loaded from "Pricelist new hardware 10012026.xlsx" incl. confirmed twins.
+- **Rules (Rommel)**: margin = (selling − discounted cost)/selling; free goods ARE part of the cost; no cost → the
+  material margin % (30%). Materials stay at the %. Supplier and selling prices are VAT-ex. No catalogue items removed.
+- **App**: `HW_COSTS`/`_hwLoadCosts` (cost viewers only), `_mhParts` (pure; services/BOM/carcass templates),
+  `_fabMaterialMarginTotal` now = billed materials % + hardware real cost; gate is `_chargeMatHw()` only (WCLI
+  ticked now counts — whole-project view). `_fabCarcassMargin` uses real hardware cost (`mhMargin`).
+  `_odooMatHwMargin`: WCLI Subsidiary unticked → margin shown beside the profit, never in it.
+  Frozen costs follow `qLockedRates` (`_freezeRates` → `_hwFreezeCosts`; restore → `_hwLoadFrozen`).
+  Override window: `#ccf-mh-lines` (`_ccfPaintMhLines`), "Material margin %" box = materials only.
+  Cost Report: `_crApplyMatHw` re-works the margin from saved state with frozen-or-today's costs (old 30%
+  snapshots swapped, client figures untouched); `_crCompanySplit`/`_crSplitHtml` "Profit by company":
+  CWL home → CWLI all; WCL home → WCLI all; MSSI + WCLI Subsidiary → MSSI services/install, WCLI material+hardware
+  (incl. Odoo); MSSI Direct (and CWLI Subsidiary, my assumption) → MSSI keeps WCLI's discount, WCLI hardware rest,
+  WCLI materials "no cost data yet". `_matDiscClass` sorts material lines (unsorted → "discount not set").
+  Settings › Price Database › Hardware › Supplier costs (`renderHardwareCosts`, saves per row, rename carries cost).
+  What's new `show:'costs'` (new audience). Lami guide line. Two smoke checks.
+- Catalogue: Toilet Partition Black (L/R) Set 150mm ₱925 → ₱1,275; added Flush Handle (S32.ALP133.128.SL) ₱280
+  (Sheet + price_hardware).
+- Effect seen: QT-W00000472 (WCLI ticked) 58.0% → 63.6%; QT-C00000039 35.3% → 35.4%.
+- Open: hardware discount WCLI→MSSI to confirm; edge band/HPL/compact/coloured plywood discounts; CWLI-Subsidiary
+  split assumption; no training scenario; the phone/override "request model" path still carries the requester's
+  cost view.
