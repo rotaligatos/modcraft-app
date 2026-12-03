@@ -5796,6 +5796,55 @@ const PROFILES = {
             return r;
           } finally { w.qAreas = sv.areas; w.qFabMode = sv.mode; w.qChargeMatHw = sv.chg; if (cs) { cs.innerHTML = sv.opts; cs.value = sv.c; } if (ct) ct.value = sv.t; }
         }, { cwl: 3000, wcl: 0, direct: 3000, cwlNotCharged: 0 });
+      /* 2026-12-03: hardware uses its real supplier cost (Settings → Price Database → Hardware →
+         Supplier costs); no cost = the margin %. Materials stay on the %. Rommel's sheet formula for
+         a promo: price x (1-disc) x buy / (buy+free). WCLI jobs ticked now count (whole project);
+         unticked show as the Odoo margin beside the profit, never inside it. */
+      if (typeof window._mhParts === 'function')
+        check('hardware margin uses the real supplier cost; materials and costless hardware stay on the %', () => {
+          const w = window, ct = document.getElementById('cl-type'), cs = document.getElementById('cl-company-sel');
+          const sv = { areas: w.qAreas, mode: w.qFabMode, chg: w.qChargeMatHw, hw: w.HW_COSTS, t: ct && ct.value, c: cs && cs.value, opts: cs && cs.innerHTML };
+          try {
+            const r = {};
+            r.promoCost = Math.round(w._hwcCostOf({ supplier_price: 23, discount_pct: 25, promo_buy: 100, promo_free: 20 }) * 1000) / 1000;
+            r.plainCost = w._hwcCostOf({ supplier_price: 150, discount_pct: 25 });
+            r.blank = w._hwcCostOf({ supplier_price: null });
+            w.HW_COSTS = { 'hinge  x': 112.5 };   // key with odd spacing must still match
+            w.HW_COSTS = w._hwBuildMap([{ name: ' Hinge   X ', cost: 112.5 }]);
+            w.qFabMode = 'services'; w.qChargeMatHw = null;
+            w.qAreas = [{ name: 'A', items: [], svcItems: [], matItems: [{ name: 'Board', qty: 10, price: 1000 }],
+                          hwItems: [{ name: 'hinge x', qty: 10, price: 160 }, { name: 'Unknown handle', qty: 2, price: 100 }] }];
+            cs.innerHTML = '<option>Cebu World Laminate, Inc.</option><option>World Class Laminate, Inc.</option>';
+            ct.value = 'Direct';
+            // materials 30% of 10,000 = 3,000 · hinge (160-112.5)x10 = 475 · handle 30% of 200 = 60
+            r.direct = Math.round(w._fabMaterialMarginTotal());
+            ct.value = 'Subsidiary'; cs.value = 'World Class Laminate, Inc.';
+            r.wclUnticked = Math.round(w._fabMaterialMarginTotal()); r.wclOdoo = Math.round(w._odooMatHwMargin());
+            w.qChargeMatHw = true;
+            r.wclTicked = Math.round(w._fabMaterialMarginTotal()); r.wclTickedOdoo = Math.round(w._odooMatHwMargin());
+            const p = w._mhParts({ areas: w.qAreas, fabMode: 'services', pct: 30, costs: w.HW_COSTS });
+            r.counts = [p.hwCosted, p.hwAssumed];
+            return r;
+          } finally { w.qAreas = sv.areas; w.qFabMode = sv.mode; w.qChargeMatHw = sv.chg; w.HW_COSTS = sv.hw; if (cs) { cs.innerHTML = sv.opts; cs.value = sv.c; } if (ct) ct.value = sv.t; }
+        }, { promoCost: 14.375, plainCost: 112.5, blank: null, direct: 3535, wclUnticked: 0, wclOdoo: 3535, wclTicked: 3535, wclTickedOdoo: 0, counts: [1, 1] });
+      if (typeof window._crApplyMatHw === 'function')
+        check('Cost Report swaps the old 30% material+hardware margin for the real one; client figures untouched', () => {
+          const w = window, sv = w.COST_SPLIT;
+          try {
+            w.COST_SPLIT = { woodgrain_plywood: 45, white_plywood: 40, mdf_pb: 37, raw_board: 30, hardware: 30, hardware_confirmed: false };
+            const state = { serial: 'QT-M00000001', client: { type: 'Direct', homeCompany: 'Module Systems and Services, Inc.' }, fabMode: 'services',
+              areas: [{ matItems: [{ name: 'Real White PB 4x8 2F (18mm, Matte)', qty: 10, price: 1000 }], hwItems: [{ name: 'hinge x', qty: 10, price: 160 }] }] };
+            // an old (v1) snapshot: 30% on materials + hardware = 3,480 inside the profit
+            const cr = { stage: 1, grand: 30000, vatAmt: 0, revenueExVat: 30000, directCost: 20000, profit: 10000, fabMaterialMargin: 3480, materialMarginPct: 30 };
+            const out = w._crApplyMatHw(cr, state, { 'hinge x': 112.5 });
+            const ms = out.split.rows.find(x => x.co === 'MSSI'), wc = out.split.rows.find(x => x.co === 'WCLI');
+            return { grand: out.grand, rev: out.revenueExVat, profit: Math.round(out.profit), mat: Math.round(out.fabMaterialMargin),
+              mssi: Math.round(ms.total), wcliHw: Math.round(wc.lines[0].amt), wcliMat: wc.lines[1].amt,
+              cls: w._matDiscClass('Acacia Plywood 4x8 2F (18mm)') + '|' + w._matDiscClass('Raw Boards 4x8 18mm MDF') + '|' + w._matDiscClass('Edge band 22mm') };
+          } finally { w.COST_SPLIT = sv; }
+        }, // new margin: materials 3,000 + hinge 475 = 3,475 (was 3,480) → profit 9,995
+           // MSSI: services 9,995-3,475 = 6,520 + 37% of 10,000 = 3,700 + 30% of 1,600 = 480 → 10,700 · WCLI hardware 475-480 = -5
+           { grand: 30000, rev: 30000, profit: 9995, mat: 3475, mssi: 10700, wcliHw: -5, wcliMat: null, cls: 'woodgrain_plywood|raw_board|edgeband' });
       /* 2026-09-24 egress: whole tables were re-downloaded every 45-60 s and the free 5 GB/month
          ran out in about a week. A poll must ask "changed?" first and reuse what it has. */
       if (typeof window._supaCachedSelect === 'function')

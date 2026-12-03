@@ -2114,6 +2114,8 @@ Everything not in the file is removed. To add a few items instead, use the save 
             </div>
           <!-- Editable hardware catalogue. Deliberately NOT offered for Materials: that table is 153k rows. -->
           <div id="hw-catalog-wrap" style="border:.5px solid var(--border);border-radius:10px;padding:14px"></div>
+          <!-- Supplier costs: private, Admin/Director/Manager only (hardware_costs). Drawn by renderHardwareCosts. -->
+          <div id="hw-cost-wrap" style="display:none;border:.5px solid var(--border);border-radius:10px;padding:14px;margin-top:12px"></div>
         </div>
         <div id="pdb-panel-templates" style="display:none">
           <div id="pdb-tpl-wrap"></div>
@@ -2687,6 +2689,7 @@ Everything not in the file is removed. To add a few items instead, use the save 
           <div id="ccf-grand-sub" style="font-size:10px;color:var(--text2);margin-top:1px">what the client sees</div>
         </div>
       </div>
+      <div id="ccf-mh-lines" style="display:none;margin:-6px 0 14px;padding:8px 12px;border:.5px solid var(--border);border-radius:8px;font-size:12px;line-height:1.7"></div>
       <div class="alert alert-warn" style="margin-bottom:14px"><i class="ti ti-alert-triangle"></i>These values override the global cost factors for <strong>this quotation only</strong>. The override is logged against your user.</div>
       <div style="margin-bottom:14px">
         <div style="font-size:11px;font-weight:600;color:var(--navy);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Fabrication</div>
@@ -2739,7 +2742,7 @@ Everything not in the file is removed. To add a few items instead, use the save 
           <div>
             <label class="fld">Material margin in price (%) <span id="ccf-def-matMargin" style="font-size:10px;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0"></span></label>
             <input type="number" id="ccf-matMargin" min="0" max="99" style="height:32px" oninput="_ccfUpdateProfit()">
-            <div style="font-size:10px;color:var(--muted);margin-top:2px">Share of the catalogue material &amp; hardware price that is margin, not cost. Reporting only &mdash; the client&rsquo;s total does not change. Direct clients only.</div>
+            <div style="font-size:10px;color:var(--muted);margin-top:2px">Share of the catalogue material price that is margin, not cost &mdash; materials only; hardware uses its real supplier cost (or this % where none is set yet). Reporting only &mdash; the client&rsquo;s total does not change.</div>
           </div>
         </div>
         <div class="g3" style="display:none"><!-- kept for legacy compat -->
@@ -3993,6 +3996,7 @@ function _fqRedrawKeepFocus(){
 function _freezeRates(why){
   if(qLockedRates) return;                    // already frozen — a re-lock must not re-price
   qLockedRates=_capturePricingRates();
+  if(typeof _hwFreezeCosts==='function') _hwFreezeCosts();
   logActivity('Pricing rates frozen at lock'+(why?' ('+why+')':'')+'.');
   _renderFrozenRatePill();
 }
@@ -10893,6 +10897,7 @@ function _syncHardwareFromDb(){
 }
 function _hwCatSet(i,field,val){
   var it=HARDWARE_CAT[i]; if(!it) return;
+  if(field==='name'&&it._origName===undefined) it._origName=it.name||'';
   it[field]=(field==='price')?(parseFloat(val)||0):String(val);
   _hwCatDirty=true;
   var d=el('hw-cat-dirty'); if(d) d.style.display='inline';
@@ -10910,6 +10915,151 @@ function removeHardwareItem(i){
   });
 }
 function _hwCatSetFilter(v){ _hwCatFilter=String(v||'').trim().toLowerCase(); renderHardwareCatalog(true); }
+// ── Supplier costs (Rommel, 2026-12-03) ─────────────────────────────────────────────────────
+// What each hardware item costs us, beside its selling price. Kept in the database only (the
+// Google Sheet is open to every user) and shown only to Admin/Director/Manager. The item list is
+// still the catalogue above — this attaches a cost to each item, it adds no items. Built so that
+// KEYSTONE can later write here too (source column).
+var _hwcFilter='', _hwcOnlyMissing=false, _hwcSaveT={};
+function _hwcRowFor(name){
+  var k=_hwKey(name), best=null;
+  HW_COST_ROWS.forEach(function(r){ if(_hwKey(r.name)===k&&r.is_current!==false&&(!best||(r.updated_at||'')>(best.updated_at||''))) best=r; });
+  return best;
+}
+function _hwcCostOf(r){
+  if(!r) return null;
+  if(r.cost_override!=null&&r.cost_override!=='') return +r.cost_override;
+  if(r.supplier_price==null||r.supplier_price==='') return null;
+  var sp=+r.supplier_price, d=(+r.discount_pct||0)/100, b=+r.promo_buy||0, f=+r.promo_free||0;
+  return (b>0&&f>0)?sp*(1-d)*b/(b+f):sp*(1-d);
+}
+function renderHardwareCosts(keepFocus){
+  var w=el('hw-cost-wrap'); if(!w) return;
+  if(typeof canViewCostReport!=='function'||!canViewCostReport()){ w.style.display='none'; return; }
+  w.style.display='';
+  if(!HW_COSTS_LOADED){
+    w.innerHTML='<div style="font-size:12px;color:var(--text2)"><i class="ti ti-loader"></i> Loading supplier costs…</div>';
+    _hwLoadCosts().then(function(ok){ if(ok&&HW_COSTS_LOADED) renderHardwareCosts(); else w.innerHTML='<div style="font-size:12px;color:var(--text2)">Supplier costs need the fast database — Settings → Company &amp; DB → Connect now.</div>'; });
+    return;
+  }
+  var pct=+CF.materialMarginPct||0;
+  var cat=(HARDWARE_CAT.length?HARDWARE_CAT:dbHardware)||[];
+  var seen={}, items=[];
+  cat.forEach(function(it){ var k=_hwKey(it.name); if(!k||seen[k]) return; seen[k]=1; items.push(it); });
+  var nCost=0; items.forEach(function(it){ if(_hwcCostOf(_hwcRowFor(it.name))!=null) nCost++; });
+  var shown=items.filter(function(it){
+    if(_hwcFilter&&_hwKey(it.name).indexOf(_hwcFilter)<0) return false;
+    if(_hwcOnlyMissing&&_hwcCostOf(_hwcRowFor(it.name))!=null) return false;
+    return true;
+  });
+  var COLS='minmax(200px,2fr) 80px 110px 90px 70px 56px 56px 96px 120px';
+  var hd=function(t,al){ return '<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em'+(al?';text-align:'+al:'')+'">'+t+'</span>'; };
+  var h='<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">'
+    +'<div style="font-size:11px;font-weight:600;color:var(--navy);text-transform:uppercase;letter-spacing:.05em"><i class="ti ti-lock"></i> Supplier costs '
+    +'<span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text2)">— '+nCost+' of '+items.length+' items have a cost · private (Admin, Director, Manager)</span></div>'
+    +'<div style="display:flex;gap:8px;align-items:center">'
+    +'<label style="font-size:12px;display:flex;gap:4px;align-items:center"><input type="checkbox" '+(_hwcOnlyMissing?'checked':'')+' onchange="_hwcOnlyMissing=this.checked;renderHardwareCosts()"> No cost yet</label>'
+    +'<input id="hwc-search" value="'+escHtml(_hwcFilter)+'" placeholder="Search…" oninput="_hwcFilter=_hwKey(this.value);renderHardwareCosts(true)" style="height:30px;font-size:12px;width:180px"></div></div>'
+    +'<div style="font-size:11px;color:var(--text2);margin-bottom:8px">Discounted cost = supplier price less discount, spread over the free pieces when a promo applies (buy N, get M free). '
+    +'Margin = (selling − discounted cost) ÷ selling. Items with no cost count at '+pct+'% margin until one is entered. Saved as you type. Used only for profit figures — no client price changes.</div>'
+    +_hwcDiscCardHtml()
+    +'<div style="display:grid;grid-template-columns:'+COLS+';gap:6px;margin:10px 0 4px;padding:0 2px">'
+    +hd('Hardware')+hd('Selling','right')+hd('Supplier')+hd('Supplier price','right')+hd('Disc %','right')+hd('Buy','right')+hd('Free','right')+hd('Disc. cost','right')+hd('Margin','right')+'</div>'
+    +'<div style="max-height:460px;overflow-y:auto;padding-right:4px">';
+  shown.forEach(function(it){
+    var r=_hwcRowFor(it.name)||{}, cost=_hwcCostOf(r), sell=+it.price||0;
+    var key=escHtml(String(it.name).replace(/'/g,"\\'"));
+    var mg=(cost!=null&&sell>0)?((sell-cost)/sell*100):null;
+    var below=(r.supplier_price!=null&&r.supplier_price!==''&&sell>0&&sell<+r.supplier_price);
+    var inp=function(f,v,wd,ph){ return '<input data-hwc="'+f+'" value="'+(v==null?'':escHtml(String(v)))+'" placeholder="'+(ph||'')+'" oninput="_hwcEdit(this,\''+key+'\')" style="height:28px;font-size:12px;'+(wd?'text-align:right;padding-right:5px':'')+'">'; };
+    h+='<div data-hwc-row="'+escHtml(_hwKey(it.name))+'" style="display:grid;grid-template-columns:'+COLS+';gap:6px;margin-bottom:4px;align-items:center">'
+      +'<span style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+escHtml(it.name)+(r.notes?' — '+escHtml(r.notes):'')+'">'+escHtml(it.name)+'</span>'
+      +'<span style="font-size:12px;text-align:right">'+fmtMoney(sell)+'</span>'
+      +inp('supplier',r.supplier,false,'Supplier')
+      +inp('supplier_price',r.supplier_price,true,'—')
+      +inp('discount_pct',(r.discount_pct||r.discount_pct===0)?r.discount_pct:'',true,'0')
+      +inp('promo_buy',r.promo_buy,true,'')
+      +inp('promo_free',r.promo_free,true,'')
+      +'<span data-hwc-cost style="font-size:12px;text-align:right;font-weight:600">'+(cost==null?'—':fmtMoney(cost))+'</span>'
+      +'<span data-hwc-mg style="font-size:12px;text-align:right">'+_hwcMgHtml(mg,pct,below)+'</span>'
+      +'</div>';
+  });
+  if(!shown.length) h+='<div style="font-size:12px;color:var(--text2);padding:6px 2px">Nothing matches.</div>';
+  h+='</div>';
+  w.innerHTML=h;
+  if(keepFocus){ var f=el('hwc-search'); if(f){ f.focus(); f.setSelectionRange(f.value.length,f.value.length); } }
+}
+function _hwcMgHtml(mg,pct,below){
+  if(mg==null) return '<span style="color:var(--text2)">'+pct+'% assumed</span>';
+  var col=mg<0?'var(--coral)':mg<20?'var(--amber)':'var(--teal)';
+  return '<b style="color:'+col+'">'+mg.toFixed(1)+'%</b>'+(below?'<div style="font-size:10px;color:var(--coral)">below supplier price</div>':'');
+}
+// One edit = save that item's cost (debounced). Updates the row in place so typing is never interrupted.
+function _hwcEdit(inp,name){
+  var row=inp.closest('[data-hwc-row]'); if(!row) return;
+  var vals={}; row.querySelectorAll('input[data-hwc]').forEach(function(i){ vals[i.getAttribute('data-hwc')]=i.value.trim(); });
+  var num=function(v){ return v===''?null:(isFinite(+v)?+v:null); };
+  var rec={supplier:vals.supplier||'',supplier_price:num(vals.supplier_price),discount_pct:num(vals.discount_pct)||0,
+           promo_buy:num(vals.promo_buy),promo_free:num(vals.promo_free)};
+  if(!(rec.promo_buy>0)) rec.promo_buy=null;
+  if(!(rec.promo_free>=0)||rec.promo_free===null) rec.promo_free=(rec.promo_free===0?0:null);
+  var cost=_hwcCostOf(rec), it=null, k=_hwKey(name);
+  ((HARDWARE_CAT.length?HARDWARE_CAT:dbHardware)||[]).some(function(x){ if(_hwKey(x.name)===k){ it=x; return true; } });
+  var sell=it?(+it.price||0):0;
+  var c=row.querySelector('[data-hwc-cost]'); if(c) c.textContent=cost==null?'—':fmtMoney(cost);
+  var m=row.querySelector('[data-hwc-mg]'); if(m) m.innerHTML=_hwcMgHtml((cost!=null&&sell>0)?((sell-cost)/sell*100):null,+CF.materialMarginPct||0,rec.supplier_price!=null&&sell>0&&sell<rec.supplier_price);
+  if(rec.discount_pct<0||rec.discount_pct>=100){ showToast('Discount must be between 0 and 99.'); return; }
+  clearTimeout(_hwcSaveT[k]);
+  _hwcSaveT[k]=setTimeout(function(){ _hwcSave(name,rec); },700);
+}
+function _hwcSave(name,rec){
+  if(!supaReady()||!supa){ showToast('Not saved — connect the fast database first.'); return; }
+  var cur=_hwcRowFor(name);
+  var body=Object.assign({},rec,{name:name,unit:(function(){ var u=''; ((HARDWARE_CAT.length?HARDWARE_CAT:dbHardware)||[]).some(function(x){ if(_hwKey(x.name)===_hwKey(name)){ u=x.unit||''; return true; } }); return u; })(),
+    updated_by:(gUser&&(gUser.name||gUser.email))||'',updated_at:new Date().toISOString(),source:'modcraft'});
+  var q=cur?supa.from('hardware_costs').update(body).eq('id',cur.id).select():supa.from('hardware_costs').insert(body).select();
+  q.then(function(r){
+    if(r.error){ showToast('Cost not saved — '+r.error.message); return; }
+    var saved=(r.data&&r.data[0])||null; if(!saved) return;
+    if(cur){ var i=HW_COST_ROWS.indexOf(cur); if(i>=0) HW_COST_ROWS[i]=saved; } else HW_COST_ROWS.push(saved);
+    HW_COSTS=_hwBuildMap(HW_COST_ROWS);
+    logActivity('Hardware cost updated: '+name+' — '+(saved.cost==null?'no cost':fmtMoney(saved.cost))+(saved.supplier?' ('+saved.supplier+')':''),'');
+  }).catch(function(e){ showToast('Cost not saved — '+(e&&e.message||'connection')); });
+}
+// A catalogue rename carries the item's cost along, so the two never drift apart.
+function _hwCostsFollowRenames(list){
+  if(!supaReady()||!supa||!HW_COSTS_LOADED) return;
+  (list||[]).forEach(function(it){
+    if(it._origName===undefined||_hwKey(it._origName)===_hwKey(it.name)||!String(it.name||'').trim()) return;
+    var cur=_hwcRowFor(it._origName); if(!cur) return;
+    supa.from('hardware_costs').update({name:String(it.name).trim(),updated_at:new Date().toISOString()}).eq('id',cur.id).then(function(r){
+      if(!r.error){ cur.name=String(it.name).trim(); HW_COSTS=_hwBuildMap(HW_COST_ROWS); }
+    });
+  });
+}
+// WCLI → MSSI discounts (Rommel, 2026-12-03). Blank = not set yet; the per-company split then says so.
+function _hwcDiscCardHtml(){
+  var D=COST_SPLIT||{}, keys=['woodgrain_plywood','white_plywood','colour_plywood','mdf_pb','raw_board','edgeband','hpl','compact_laminate','hardware'];
+  var h='<details style="border:.5px solid var(--border);border-radius:8px;padding:8px 10px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--navy)">WCLI → MSSI discounts (for the per-company profit split)</summary>'
+    +'<div style="font-size:11px;color:var(--text2);margin:6px 0">On a Direct job quoted by MSSI, WCLI sells materials and hardware to MSSI at this discount off the selling price. Blank = not set yet.</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:6px">';
+  keys.forEach(function(k){
+    h+='<label style="font-size:11px">'+escHtml(MAT_DISC_LABELS[k])+' (%)<input data-disc="'+k+'" type="number" min="0" max="99" step="0.1" value="'+(D[k]==null?'':D[k])+'" style="height:28px;width:100%;margin-top:2px"></label>';
+  });
+  h+='</div><label style="font-size:11px;display:flex;gap:5px;align-items:center;margin-top:6px"><input id="disc-hw-ok" type="checkbox" '+(D.hardware_confirmed?'checked':'')+'> Hardware discount confirmed</label>'
+    +'<button class="btn btn-primary" onclick="_hwcSaveDisc()" style="font-size:12px;padding:4px 10px;margin-top:6px">Save discounts</button></details>';
+  return h;
+}
+function _hwcSaveDisc(){
+  if(!supaReady()||!supa){ showToast('Connect the fast database first.'); return; }
+  var v=Object.assign({},COST_SPLIT||{});
+  document.querySelectorAll('#hw-cost-wrap input[data-disc]').forEach(function(i){
+    var x=i.value.trim(); v[i.getAttribute('data-disc')]=(x===''?null:Math.max(0,Math.min(99,+x||0)));
+  });
+  var ok=el('disc-hw-ok'); v.hardware_confirmed=!!(ok&&ok.checked);
+  supa.from('cost_settings').upsert({key:'WCLI_MSSI_DISCOUNTS',value:v,updated_by:(gUser&&(gUser.name||gUser.email))||'',updated_at:new Date().toISOString()},{onConflict:'key'})
+    .then(function(r){ if(r.error){ showToast('Not saved — '+r.error.message); return; } COST_SPLIT=v; showToast('Discounts saved.'); logActivity('WCLI → MSSI discounts updated.',''); });
+}
 function renderHardwareCatalog(keepFocus){
   var w=el('hw-catalog-wrap'); if(!w) return;
   var dupes={},seen={};
@@ -10971,6 +11121,7 @@ function _saveHardwareToPriceDb(){
   return priceDbClear('Hardware!A:Z')
     .then(function(){ return priceDbUpdate('Hardware!A1',rows); })
     .then(function(){
+      _hwCostsFollowRenames(HARDWARE_CAT);
       dbHardware=clean.slice();
       HARDWARE_CAT=clean.slice();
       _hwCatDirty=false;
@@ -14197,6 +14348,27 @@ function _ccfUpdateProfitNow() {
   // They agree to the centavo by construction, but the approver should still know which they are.
   if(gsEl) gsEl.textContent=(snap.vatAmt>0?('incl. VAT '+fmtMoney(snap.vatAmt)):'no VAT on this quotation')
     +(fromModel?' · from the request':'');
+  _ccfPaintMhLines(fromModel?null:snap.mh, estProfit);
+}
+// Materials and hardware margin on their own lines (Rommel, 2026-12-03: "seeing profit for materials
+// and hardware in the override wouldn't hurt"). Part of the profit above, not added to it — except
+// the Odoo line on a WCLI job with materials unticked, which is shown beside it.
+function _ccfPaintMhLines(mh,profit){
+  var w=el('ccf-mh-lines'); if(!w) return;
+  if(!mh||!(mh.parts.matSell||mh.parts.hwSell)){ w.style.display='none'; w.innerHTML=''; return; }
+  var p=mh.parts, h='';
+  if(mh.charged){
+    if(p.matSell) h+='<div style="display:flex;justify-content:space-between;gap:10px"><span>Materials margin <span style="color:var(--text2);font-size:11px">(assumed '+mh.pct+'% of price)</span></span><b>'+fmtMoney(p.matMargin)+'</b></div>';
+    if(p.hwSell) h+='<div style="display:flex;justify-content:space-between;gap:10px"><span>Hardware margin <span style="color:var(--text2);font-size:11px">('
+      +p.hwCosted+' at real supplier cost'+(p.hwAssumed?', '+p.hwAssumed+' no cost yet at '+mh.pct+'%':'')+')</span></span><b>'+fmtMoney(p.hwMargin)+'</b></div>';
+    h+='<div style="font-size:10px;color:var(--text2)">Included in the profit above.</div>';
+  }
+  if(mh.odoo){
+    h+='<div style="display:flex;justify-content:space-between;gap:10px"><span>WCLI material &amp; hardware margin <span style="color:var(--text2);font-size:11px">(billed in Odoo, not in this total)</span></span><b>'+fmtMoney(mh.odoo)+'</b></div>'
+      +'<div style="display:flex;justify-content:space-between;gap:10px;border-top:.5px solid var(--border);margin-top:3px;padding-top:3px"><span>Whole project incl. Odoo materials</span><b>'+fmtMoney(profit+mh.odoo)+'</b></div>';
+  }
+  if(!h){ w.style.display='none'; w.innerHTML=''; return; }
+  w.innerHTML=h; w.style.display='';
 }
 // The figures the panel needs, taken from whichever stage's recalc just ran.
 // Ex-VAT is the grand total less VAT, so it is the quotation's own subtotal line rather than a
@@ -14262,8 +14434,18 @@ function _ccfReadPCalc(){
     grand:  p.grand||0,
     vatAmt: p.vatAmt||0,
     exVat:  (p.grand||0)-(p.vatAmt||0),
-    rawCost:_directCostFromPCalc(p)
+    rawCost:_directCostFromPCalc(p),
+    mh:_mhLiveSummary()
   };
+}
+// The open quotation's material/hardware margin, for the override panel. Carcass mode's lives inside
+// the cabinet margin, so it is shown from the same parts arithmetic (display only).
+function _mhLiveSummary(){
+  try{
+    var charged=(typeof _chargeMatHw==='function')?_chargeMatHw():true;
+    var parts=_mhPartsLive(charged?null:HW_COSTS);
+    return {parts:parts,charged:charged,pct:_matMarginPct(),odoo:_odooMatHwMargin()};
+  }catch(e){ return null; }
 }
 // ── Mobile approvals: the decision context carried on the request ──────────────────────────
 // An approver on a phone cannot recompute anything -- the pricing engine lives here, in the
@@ -17738,6 +17920,91 @@ function _crWithInstRateMargin(cr,state){
   out.marginPct=cr.revenueExVat?(out.profit/cr.revenueExVat*100):0;
   return out;
 }
+// Material + hardware margin worked out again from the saved quotation with the hardware costs
+// that apply to it: the costs frozen at lock when its rates are frozen, today's otherwise
+// (Rommel, 2026-12-03: older quotations use today's costs — 30% was only ever a placeholder).
+// The margin the snapshot had inside its profit is swapped for the new one, so direct cost,
+// profit and margin % all follow. Client figures (grand total, revenue) are never touched.
+function _crChargedFromState(state){
+  if(state&&state.chargeMatHw!=null) return !!state.chargeMatHw;
+  var c=(state&&state.client)||{};
+  if((c.type||'Direct')!=='Subsidiary') return true;
+  return _companyKey(c.company)!=='WCL';
+}
+function _crApplyMatHw(cr,state,costs){
+  if(!cr||!state) return cr;
+  var stage2=(cr.stage===2);
+  var areas=(stage2&&state.fqAreas)?state.fqAreas:(state.areas||[]);
+  var mode=(stage2&&state.fqFabMode)?state.fqFabMode:state.fabMode;
+  var pct=(cr.materialMarginPct!=null)?+cr.materialMarginPct:(+CF.materialMarginPct||0);
+  var tpl=_carcassTemplateSource();
+  var charged=_crChargedFromState(state);
+  var parts=_mhParts({areas:areas,fabMode:mode,pct:pct,costs:costs||{},templates:tpl,disc:COST_SPLIT});
+  var oldMH, newMH, rebuiltCarcass=(mode==='carcass'&&cr.fabCarcassMargin==null);
+  if(cr.mhV2) oldMH=+cr.mhInProfit||0;
+  else if(mode==='carcass'){
+    var oldPct=(cr.materialMarginCounts===false)?0:pct;
+    var po=_mhParts({areas:areas,fabMode:mode,pct:oldPct,costs:{},templates:tpl});
+    oldMH=rebuiltCarcass?0:(po.matMargin+po.hwMargin);
+  } else oldMH=+cr.fabMaterialMargin||0;
+  newMH=(charged&&!rebuiltCarcass)?(parts.matMargin+parts.hwMargin):0;
+  var c=(state.client)||{};
+  var odoo=(!charged&&(c.type||'Direct')==='Subsidiary'&&_companyKey(c.company)==='WCL')?(parts.matMargin+parts.hwMargin):0;
+  var out=Object.assign({},cr);
+  // Keep the shown lines adding up to the new direct cost.
+  if(mode==='carcass'){ if(!rebuiltCarcass) out.fabCarcassMargin=(cr.fabCarcassMargin||0)-oldMH+newMH; }
+  else out.fabMaterialMargin=newMH;
+  out.directCost=(cr.directCost||0)+oldMH-newMH;
+  out.profit=(cr.revenueExVat||0)-out.directCost;
+  out.marginPct=cr.revenueExVat?(out.profit/cr.revenueExVat*100):0;
+  out.mh={parts:parts,charged:charged,inProfit:newMH,odoo:odoo,pct:pct,carcass:mode==='carcass',
+          frozen:!!(costs&&costs.__frozen)};
+  out.split=_crCompanySplit(out,state,parts,charged,odoo);
+  return out;
+}
+// Who earns what (Rommel, 2026-12-03). Materials and hardware are WCLI's products.
+//   CWLI quotation → CWLI earns everything.   WCL quotation → WCLI earns everything.
+//   MSSI quotation, WCLI Subsidiary → MSSI services + installation; WCLI the material/hardware
+//     margin, ticked or not (unticked it is billed in Odoo, outside this total).
+//   MSSI quotation, Direct client → WCLI sells to MSSI at a discount: MSSI keeps the discount on
+//     what it bills, WCLI the rest. WCLI's material cost is unknown, so its materials share reads
+//     "no cost data yet". A CWLI Subsidiary client is treated as Direct (CWLI is then the buyer).
+function _crCompanySplit(cr,state,parts,charged,odoo){
+  var home=_companyKey(_homeCompanyFromState(state)), P=cr.profit||0;
+  var c=(state&&state.client)||{}, type=c.type||'Direct', sub=_companyKey(c.company);
+  var mh=charged?(parts.matMargin+parts.hwMargin):0;
+  var res={rows:[],notes:[]};
+  if(home==='CWL'){ res.rows.push({co:'CWLI',lines:[{label:'Whole quotation',amt:P}],total:P}); return res; }
+  if(home==='WCL'){ res.rows.push({co:'WCLI',lines:[{label:'Whole quotation',amt:P}],total:P}); return res; }
+  if(!home) res.notes.push('This quotation\'s company could not be told from its number or preparer, so it is treated as MSSI\'s.');
+  var svc=P-mh;
+  if(type==='Subsidiary'&&sub==='WCL'){
+    res.rows.push({co:'MSSI',lines:[{label:'Services & installation',amt:svc}],total:svc});
+    var wl=[];
+    if(charged) wl.push({label:'Material & hardware margin (billed on this quotation)',amt:mh});
+    if(odoo) wl.push({label:'Material & hardware margin (billed in Odoo, not in this total)',amt:odoo});
+    if(!wl.length) wl.push({label:'Material & hardware margin',amt:0});
+    res.rows.push({co:'WCLI',lines:wl,total:mh+odoo});
+    return res;
+  }
+  if(!charged){
+    res.rows.push({co:'MSSI',lines:[{label:'Services & installation',amt:svc}],total:svc});
+    return res;
+  }
+  var D=COST_SPLIT||{}, dMat=parts.dMat, dHw=parts.dHw;
+  var hwConfirmed=!!D.hardware_confirmed;
+  var unset=Object.keys(parts.unsetClasses||{}).map(function(k){ return MAT_DISC_LABELS[k]||k; });
+  var ml=[{label:'Services & installation',amt:svc},
+          {label:'Materials — WCLI\'s discount on what is billed',amt:dMat,
+           note:parts.dMatUnset?('discount not set for '+unset.join(', ')+' ('+fmtMoney(parts.dMatUnset)+' billed)'):''},
+          {label:'Hardware — WCLI\'s discount on what is billed',amt:dHw,note:hwConfirmed?'':'hardware discount still to confirm'}];
+  res.rows.push({co:'MSSI',lines:ml,total:svc+dMat+dHw});
+  var wHw=parts.hwMargin-dHw;
+  res.rows.push({co:'WCLI',lines:[{label:'Hardware — margin after MSSI\'s discount',amt:wHw,note:hwConfirmed?'':'hardware discount still to confirm'},
+                                  {label:'Materials',amt:null,note:'no cost data yet'}],total:null});
+  if(type==='Subsidiary'&&sub==='CWL') res.notes.push('CWLI is the client here, so MSSI buys from WCLI and sells to CWLI as with a Direct client.');
+  return res;
+}
 function loadCostReport(serial){
   var s=serial||'';
   if(!s){showToast('Select a quotation first.');return;}
@@ -17766,7 +18033,23 @@ function loadCostReport(serial){
     }
     if(!cr){el('cr-body').innerHTML='<div class="alert alert-warn"><i class="ti ti-alert-triangle"></i> No cost snapshot in this quotation\'s saved state. Open the quotation and save it once to generate the report data.</div>';return;}
     cr=_crWithInstRateMargin(cr,state);
-    el('cr-body').innerHTML=_buildCostReportHtml(s,state,cr);
+    var _crBase=String(s).replace(/(\.R\d+)?(-\d+)?$/,'');
+    var _ready=HW_COSTS_LOADED?Promise.resolve():_hwLoadCosts();
+    _ready.then(function(){
+      if(!state.lockedRates||typeof supaReady!=='function'||!supaReady()||!supa) return null;
+      return supa.from('hardware_cost_snapshots').select('costs').eq('serial',_crBase).maybeSingle()
+        .then(function(r){ return (r&&!r.error&&r.data)?r.data.costs:null; }).catch(function(){ return null; });
+    }).then(function(frozen){
+      if(_crSelectedSerial!==s) return;
+      var costs=frozen?Object.assign({__frozen:true},frozen):HW_COSTS;
+      cr=_crApplyMatHw(cr,state,costs);
+      el('cr-body').innerHTML=_buildCostReportHtml(s,state,cr);
+      _crLoadPurchases(s,cr,state);
+    });
+  });
+}
+function _crLoadPurchases(s,cr,state){
+  {
     // What was actually bought for this job in KEYSTONE (purchase requests charged to the project).
     // Approved purchases replace the quotation's own estimate for those lines in the profit.
     if(typeof supaReady==='function'&&supaReady()&&supa){
@@ -17777,7 +18060,36 @@ function loadCostReport(serial){
         el('cr-body').innerHTML=_buildCostReportHtml(s,state,cr2);
       }).catch(function(){});
     }
+  }
+}
+function _crMhNote(cr){
+  var m=cr.mh, p=m.parts;
+  var bits=[];
+  if(p.matSell) bits.push('materials '+fmtMoney(p.matMargin)+' (assumed '+m.pct+'% of price — no material cost data)');
+  if(p.hwSell) bits.push('hardware '+fmtMoney(p.hwMargin)+' ('+p.hwCosted+' item line'+(p.hwCosted===1?'':'s')+' at real supplier cost'
+    +(p.hwAssumed?', '+p.hwAssumed+' with no cost yet at '+m.pct+'%':'')+')');
+  if(!m.charged) return 'Materials and hardware are not billed on this quotation';
+  return (bits.join(' · ')||'none')+(m.frozen?' · hardware costs as frozen when the quotation was locked':'');
+}
+function _crSplitHtml(cr){
+  var sp=cr.split; if(!sp||!sp.rows||!sp.rows.length) return '';
+  var h='<div style="margin-top:14px;background:#fff;border:.5px solid #dde;border-radius:8px;overflow:hidden">'
+    +'<div style="background:var(--navy);color:#fff;padding:8px 12px;font-size:12px;font-weight:700">Profit by company</div>'
+    +'<table style="width:100%;border-collapse:collapse;font-size:12px">';
+  sp.rows.forEach(function(r){
+    h+='<tr style="background:#eef2fa"><td style="padding:7px 12px;font-weight:700;color:var(--navy)">'+escHtml(r.co)+'</td>'
+      +'<td style="padding:7px 12px;text-align:right;font-weight:700;color:var(--navy);white-space:nowrap">'+(r.total==null?'—':fmtMoney(r.total))+'</td></tr>';
+    r.lines.forEach(function(l){
+      h+='<tr><td style="padding:5px 12px 5px 24px;border-bottom:.5px solid #eee">'+escHtml(l.label)
+        +(l.note?'<div style="font-size:10px;color:var(--amber)">'+escHtml(l.note)+'</div>':'')+'</td>'
+        +'<td style="padding:5px 12px;border-bottom:.5px solid #eee;text-align:right;white-space:nowrap">'+(l.amt==null?'<span style="color:var(--text2)">no cost data yet</span>':fmtMoney(l.amt))+'</td></tr>';
+    });
   });
+  h+='</table>';
+  if(sp.notes.length) h+='<div style="padding:6px 12px;font-size:10px;color:var(--text2)">'+sp.notes.map(escHtml).join(' ')+'</div>';
+  h+='<div style="padding:6px 12px;font-size:10px;color:var(--text2)">Whole quotation: '+fmtMoney(cr.profit||0)
+    +((cr.mh&&cr.mh.odoo)?' · plus '+fmtMoney(cr.mh.odoo)+' billed by WCLI in Odoo':'')+'.</div></div>';
+  return h;
 }
 function _buildCostReportHtml(serial,state,cr){
   var cl=(state.client&&(state.client.bizname||state.client.name))||'';
@@ -17810,11 +18122,14 @@ function _buildCostReportHtml(serial,state,cr){
     +'</div>';
   // A carcass type with no template cannot be costed, so its margin stays counted as cost and
   // this quotation's profit reads low. Say which ones, rather than let it look like thin margin.
-  if(cr.materialMarginCounts===false){
+  if(cr.mh&&cr.mh.odoo){
     h+='<div style="background:#eef2ff;border:.5px solid #b0c0e8;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:var(--text1)">'
-      +'<b>Material margin excluded.</b> This quotation is for World Class Laminate, Inc., which is '
-      +'transferred materials rather than sold them — so the margin inside material and hardware '
-      +'prices is not counted here. Services and installation margin are unaffected.</div>';
+      +'<b>WCLI material &amp; hardware margin (billed in Odoo, not in this total): '+fmtMoney(cr.mh.odoo)+'.</b> '
+      +'Materials are unticked on this quotation, so their price is not in its total; WCLI bills them in Odoo. '
+      +'Whole project including them: <b>'+fmtMoney((cr.profit||0)+cr.mh.odoo)+'</b>.</div>';
+  } else if(!cr.mh&&cr.materialMarginCounts===false){
+    h+='<div style="background:#eef2ff;border:.5px solid #b0c0e8;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:var(--text1)">'
+      +'<b>Material margin excluded.</b> Materials and hardware are not billed on this quotation.</div>';
   }
   if(cr.carcassNoTemplate&&cr.carcassNoTemplate.length){
     h+='<div style="background:var(--wash-amber);border:.5px solid #f59e0b;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:12px;color:var(--brown-ink)">'
@@ -17864,16 +18179,15 @@ function _buildCostReportHtml(serial,state,cr){
     +(cr.dcCost?row('Design charge',cr.dcCost):'')
     +(cr.svCost?row('Site visit (separate)',cr.svCost):'')
     +(cr.biTotal?row('Bond & insurance cost',cr.biTotal):'')
-    +(cr.fabMaterialMargin?row('less: material &amp; hardware margin',-cr.fabMaterialMargin,
-        'Assumed '+(cr.materialMarginPct||0)+'% of the catalogue price is margin, not cost — Direct clients only'):'')
+    +(cr.fabMaterialMargin?row('less: material &amp; hardware margin',-cr.fabMaterialMargin,(cr.mh?_crMhNote(cr):'Assumed '+(cr.materialMarginPct||0)+'% of the catalogue price is margin, not cost')):'')
     +(cr.fabCarcassMargin?row('less: carcass margin',-cr.fabCarcassMargin,
-        'Built from each cabinet\'s template — services at their true cost, materials &amp; hardware at '
-        +(100-(cr.materialMarginPct||0))+'% of price'):'')
+        'Built from each cabinet\'s template — services at their true cost; '+(cr.mh?_crMhNote(cr):'materials &amp; hardware at '
+        +(100-(cr.materialMarginPct||0))+'% of price')):'')
     +'</tbody><tfoot>'+totRow('TOTAL DIRECT COST',cr.directCost,'var(--amber)')+'</tfoot></table>';
   h+='<table style="width:100%;border-collapse:collapse;background:#fff;border:.5px solid #dde;border-radius:8px;overflow:hidden">'
     +'<thead><tr style="background:var(--navy)"><th colspan="2" style="padding:8px 12px;text-align:left;font-size:12px;color:#fff">Contingency, buffer, markup &amp; taxes</th></tr></thead><tbody>'
     +(cr.fabServiceMargin?row('Fabrication service margin (built-in)',cr.fabServiceMargin,'Margin embedded in service prices — set in Cost Breakdown → Services'):'')
-    +(cr.fabMaterialMargin?row('Material &amp; hardware margin (built-in)',cr.fabMaterialMargin,'Assumed '+(cr.materialMarginPct||0)+'% of the catalogue price — no landed-cost data, so this is a stated assumption'):'')
+    +(cr.fabMaterialMargin?row('Material &amp; hardware margin (built-in)',cr.fabMaterialMargin,(cr.mh?_crMhNote(cr):'Assumed '+(cr.materialMarginPct||0)+'% of the catalogue price is margin, not cost')):'')
     +(cr.fabCarcassMargin?row('Carcass margin (built-in)',cr.fabCarcassMargin,'Carcass price less the cost of its template contents'):'')
     +row('Fabrication contingency'+pct(r.fabCont),cr.fabContAmt)
     +(r.fabBuf?row('Fabrication buffer'+pct(r.fabBuf),cr.regularBase*(r.fabBuf/100)):'')
@@ -17892,6 +18206,7 @@ function _buildCostReportHtml(serial,state,cr){
     +(cr.premAmt?row('Holiday / weekend premium',cr.premAmt):'')
     +'</tbody><tfoot>'+totRow('GRAND TOTAL (QUOTED)',cr.grand)+'</tfoot></table>';
   h+='</div>';
+  h+=_crSplitHtml(cr);
   // Installation cost detail (line items + remarks/basis)
   var il=cr.instLines;
   if(il&&il.length){
@@ -40126,6 +40441,7 @@ function _loadPriceDbFromMirror(showFeedback){
       _applyMtoTags();
       _syncServicesFromDb();
       supaLoadPmesCapacity();
+      _hwLoadCosts();
       _syncHardwareFromDb();
       dbLoaded=true;
       _warmCatalogIndexes();
@@ -40156,6 +40472,7 @@ function _loadPriceDatabaseFromSheets(showFeedback) {
       _applyMtoTags();
       _syncServicesFromDb();
       supaLoadPmesCapacity();
+      _hwLoadCosts();
       _syncHardwareFromDb();
       dbLoaded=true;
       _warmCatalogIndexes();
@@ -40369,6 +40686,7 @@ function setPdbTab(t){
   });
   if(t==='templates') renderTplCheck();
   if(t==='hardware'&&typeof renderHardwareCatalog==='function') renderHardwareCatalog();
+  if(t==='hardware'&&typeof renderHardwareCosts==='function') renderHardwareCosts();
 }
 function _pdbRenderAll(){
   var cnt=function(id,n,warn){ var e=el(id); if(e) e.innerHTML=n==null?'':('<span style="font-size:10px;color:'+(warn?'var(--coral)':'var(--text2)')+';font-weight:600">'+n+'</span>'); };
@@ -43398,6 +43716,8 @@ function restoreFullQuotationState(state){
   if(qSiteVisit.onlyRequest===undefined) qSiteVisit.onlyRequest=false;   // quotations saved before the tick existed
   qFabCont=state.fabCont?JSON.parse(JSON.stringify(state.fabCont)):{pct:null,mode:'line'};
   qLockedRates=state.lockedRates?JSON.parse(JSON.stringify(state.lockedRates)):null;
+  _hwFrozenMap=null; _hwFrozenFor='';
+  if(qLockedRates&&typeof _hwLoadFrozen==='function') _hwLoadFrozen(state.baseSerial||state.serial||'');
   _renderFrozenRatePill();
   _fabContLast=qFabCont.pct; syncFabContUI();
   qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qInstQaqcJob=!!state.instQaqcJob; fqInstQaqcJob=!!state.fqInstQaqcJob; qInstSiteJob=!!state.instSiteJob; fqInstSiteJob=!!state.fqInstSiteJob; qInstQaqcSide=!!state.instQaqcSide; fqInstQaqcSide=!!state.fqInstQaqcSide; qSiteFees=(state.siteFees&&typeof state.siteFees==='object')?JSON.parse(JSON.stringify(state.siteFees)):{}; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
@@ -48937,33 +49257,163 @@ function _materialMarginCounts(){
   if(t!=='Subsidiary') return true;
   return _companyKey(el('cl-company-sel')?el('cl-company-sel').value:'')!=='WCL';
 }
-function _fabMaterialMarginTotal(){
-  if(!_materialMarginCounts()) return 0;
-  var pct=_matMarginPct();
-  if(!(pct>0)) return 0;
-  var base=0, a, i;
-  // Margin only exists on materials the client is actually billed for. Whether they are billed is
-  // _chargeMatHw() — the same gate getAreaSubtotal/getBOMItemUnitCost price off (Direct and CWLI
-  // charged by default, WCLI not, overridable per quotation). This used to test isDirectClient(),
-  // written before the toggle existed, so a CWLI quotation billed for its materials showed none
-  // of their margin and the override/Cost Report profit read low (QT-C00000018, 2026-10-01).
-  if(typeof _chargeMatHw==='function' && !_chargeMatHw()) return 0;
-  if(qFabMode==='services'){
-    for(a=0;a<qAreas.length;a++) base+=getAreaMatSubtotal(a)+getAreaHwSubtotal(a);
-  } else if(qFabMode==='bom'){
-    for(a=0;a<qAreas.length;a++){
-      var bi=qAreas[a].bomItems||[];
-      for(var b=0;b<bi.length;b++){
-        var per=0;
-        var mat=bi[b].materials||[];
-        for(i=0;i<mat.length;i++) per+=(parseFloat(mat[i].qty)||0)*(parseFloat(mat[i].price)||0);
-        var hw=bi[b].hardware||[];
-        for(i=0;i<hw.length;i++) per+=(parseFloat(hw[i].qty)||0)*(parseFloat(hw[i].price)||0);
-        base+=per*(bi[b].qty||1);
-      }
+// ── Hardware supplier costs (Rommel, 2026-12-03) ──────────────────────────────────────────
+// Hardware used to be costed as a flat (100 − materialMarginPct)% of its selling price, the same
+// assumption as materials. Now each hardware item can carry its real discounted supplier cost
+// (Settings → Price Database → Hardware → Supplier costs, table hardware_costs). An item with no
+// cost still takes the margin % — so nothing ever reads as 0% or 100% margin for want of a price.
+// Materials stay on the % (no landed-cost data). Reporting only: no client price reads any of this.
+// Costs are private (Admin/Director/Manager, enforced by RLS), so for anyone else the map is empty
+// and everything falls back to the % — exactly the old behaviour.
+var HW_COSTS={};            // normalised name -> current discounted cost (number)
+var HW_COST_ROWS=[];        // every hardware_costs row, for the Settings screen
+var HW_COSTS_LOADED=false;
+var COST_SPLIT=null;        // WCLI → MSSI discounts (cost_settings WCLI_MSSI_DISCOUNTS)
+var _hwFrozenMap=null, _hwFrozenFor='';   // costs frozen when the open quotation's rates froze
+function _hwKey(n){ return String(n||'').trim().toLowerCase().replace(/\s+/g,' '); }
+function _hwBuildMap(rows){
+  var m={}, at={};
+  (rows||[]).forEach(function(r){
+    if(r.is_current===false||r.cost==null) return;
+    var k=_hwKey(r.name), t=r.updated_at||'';
+    if(m[k]==null||t>at[k]){ m[k]=+r.cost; at[k]=t; }
+  });
+  return m;
+}
+function _hwLoadCosts(){
+  if(typeof canViewCostReport!=='function'||!canViewCostReport()) return Promise.resolve(false);
+  if(typeof supaReady!=='function'||!supaReady()||!supa) return Promise.resolve(false);
+  return Promise.all([
+    supa.from('hardware_costs').select('*').order('name'),
+    supa.from('cost_settings').select('key,value')
+  ]).then(function(res){
+    if(res[0]&&!res[0].error){ HW_COST_ROWS=res[0].data||[]; HW_COSTS=_hwBuildMap(HW_COST_ROWS); HW_COSTS_LOADED=true; }
+    if(res[1]&&!res[1].error){ (res[1].data||[]).forEach(function(r){ if(r.key==='WCLI_MSSI_DISCOUNTS') COST_SPLIT=r.value||{}; }); }
+    return true;
+  }).catch(function(e){ console.warn('[hwcost] load failed',e); return false; });
+}
+// Costs frozen with a quotation's rates (hardware_cost_snapshots, written server-side at lock).
+function _hwLoadFrozen(serial){
+  _hwFrozenMap=null; _hwFrozenFor=serial||'';
+  if(!serial||!canViewCostReport()||typeof supaReady!=='function'||!supaReady()||!supa) return Promise.resolve(null);
+  return supa.from('hardware_cost_snapshots').select('costs').eq('serial',serial).maybeSingle()
+    .then(function(r){ if(_hwFrozenFor!==serial) return null; _hwFrozenMap=(r&&!r.error&&r.data)?(r.data.costs||{}):null; return _hwFrozenMap; })
+    .catch(function(){ return null; });
+}
+// Asked for when the rates freeze. The person locking is usually not allowed to see costs, so the
+// copy is made inside the database and nothing comes back.
+function _hwFreezeCosts(){
+  if(typeof supaReady!=='function'||!supaReady()||!supa) return;
+  _whenNumbered(function(){
+    var s=qBaseSerial||qSerial; if(!s) return;
+    supa.rpc('hw_cost_snapshot',{p_serial:s}).then(function(r){
+      if(r&&r.error) console.warn('[hwcost] freeze failed',r.error);
+      else if(canViewCostReport()) _hwLoadFrozen(s);
+    }).catch(function(e){ console.warn('[hwcost] freeze failed',e); });
+  },'Cost snapshot');
+}
+// The cost map that applies to the open quotation right now: the frozen one while its rates are
+// frozen (locked), today's otherwise.
+function _hwActiveCosts(){
+  if(qLockedRates&&_hwFrozenMap&&_hwFrozenFor===(qBaseSerial||qSerial)) return _hwFrozenMap;
+  return HW_COSTS;
+}
+// Material & hardware margin of one scope, pure: works off the arguments only, so the live
+// quotation and the Cost Report (rebuilding an old save) run the same arithmetic.
+//   o = {areas, fabMode, pct, costs, templates}
+// Returns selling value and margin for materials and hardware, plus the WCLI→MSSI discount share
+// for the per-company split.
+function _mhParts(o){
+  var pct=+o.pct||0, costs=o.costs||{}, disc=o.disc||null;
+  var r={matSell:0,matMargin:0,hwSell:0,hwMargin:0,hwCosted:0,hwAssumed:0,
+         dMat:0,dMatUnset:0,dHw:0,unsetClasses:{}};
+  function addMat(name,q,p){
+    var s=(+q||0)*(+p||0); if(!s) return;
+    r.matSell+=s; r.matMargin+=s*pct/100;
+    if(disc){ var c=_matDiscClass(name), d=disc[c]; if(d==null||d===''){ r.dMatUnset+=s; r.unsetClasses[c]=1; } else r.dMat+=s*(+d)/100; }
+  }
+  function addHw(name,q,p){
+    var qq=+q||0, s=qq*(+p||0); if(!s) return;
+    r.hwSell+=s;
+    var c=costs[_hwKey(name)];
+    if(c!=null&&isFinite(c)){ r.hwMargin+=s-qq*c; r.hwCosted++; } else { r.hwMargin+=s*pct/100; r.hwAssumed++; }
+    if(disc&&disc.hardware!=null&&disc.hardware!=='') r.dHw+=s*(+disc.hardware)/100;
+  }
+  var areas=o.areas||[], a, i;
+  if(o.fabMode==='services'){
+    for(a=0;a<areas.length;a++){
+      (areas[a].matItems||[]).forEach(function(m){ addMat(m.name,m.qty,m.price); });
+      (areas[a].hwItems||[]).forEach(function(h){ addHw(h.name,h.qty,h.price); });
+    }
+  } else if(o.fabMode==='bom'){
+    for(a=0;a<areas.length;a++){
+      (areas[a].bomItems||[]).forEach(function(b){
+        var bq=b.qty||1;
+        (b.materials||[]).forEach(function(m){ addMat(m.name,(parseFloat(m.qty)||0)*bq,parseFloat(m.price)||0); });
+        (b.hardware||[]).forEach(function(h){ addHw(h.name,(parseFloat(h.qty)||0)*bq,parseFloat(h.price)||0); });
+      });
+    }
+  } else if(o.fabMode==='carcass'){
+    var byCab={}, src=o.templates||[];
+    for(var t=0;t<src.length;t++){ var row=src[t]; if(row&&row.cabinet) (byCab[row.cabinet]=byCab[row.cabinet]||[]).push(row); }
+    for(a=0;a<areas.length;a++){
+      (areas[a].items||[]).forEach(function(it){
+        var rows=byCab[it.type], qty=it.qty||0; if(!rows||!qty) return;
+        rows.forEach(function(rw){
+          if(rw.category==='materials') addMat(rw.name,(rw.qty||0)*qty,rw.price||0);
+          else if(rw.category==='hardware') addHw(rw.name,(rw.qty||0)*qty,rw.price||0);
+        });
+      });
     }
   }
-  return base*pct/100;
+  return r;
+}
+// Which WCLI → MSSI discount a material line falls under (Rommel, 2026-12-03). Sorted by name with
+// the same rules the cutting list uses to tell plywood from MDF/PB and woodgrain from plain.
+// Anything it cannot place is 'other' and shows as "discount not set" rather than being guessed.
+function _matDiscClass(name){
+  var t=String(name||'').toLowerCase();
+  if(/edge\s*band|edgeband|\btape\b|\bpvc\s*edge/.test(t)) return 'edgeband';
+  if(/\bcompact\b/.test(t)) return 'compact_laminate';
+  if(/\bhpl\b/.test(t)) return 'hpl';
+  if(/\braw/.test(t)) return 'raw_board';   // also catches the common typo "RAWBORD"
+  var d=_prodParseMaterialDescriptor(name);
+  if(d.substrate==='Plywood'){
+    if(_isGrainedMaterial(name)) return 'woodgrain_plywood';
+    if(/\bwhite\b/.test(t)) return 'white_plywood';
+    return 'colour_plywood';
+  }
+  if(d.substrate==='MDF'||d.substrate==='MDF-MR'||d.substrate==='PB'||d.substrate==='PB-MR') return 'mdf_pb';
+  return 'other';
+}
+var MAT_DISC_LABELS={woodgrain_plywood:'Woodgrain plywood',white_plywood:'White plywood',colour_plywood:'Coloured plywood',
+  mdf_pb:'MDF, MDF-MR, PB, PB-MR',raw_board:'Raw board',edgeband:'Edge band',hpl:'HPL',compact_laminate:'Compact laminate',other:'Other materials',hardware:'Hardware'};
+// The open quotation's parts, for the stage whose figures are in _pCalc.
+function _mhPartsLive(costsOverride){
+  var stage2=(_pCalc&&_pCalc.stage===2);
+  var run=function(){ return _mhParts({areas:qAreas,fabMode:qFabMode,pct:_matMarginPct(),
+    costs:costsOverride||_hwActiveCosts(),templates:_carcassTemplateSource(),disc:COST_SPLIT}); };
+  return (stage2&&typeof _withFQAreas==='function')?_withFQAreas(run):run();
+}
+// Margin inside billed material + hardware prices, in pesos (services and BOM modes; carcass
+// carries its own inside _fabCarcassMargin). Counted whenever the client is billed for them —
+// whole-project view (Rommel, 2026-12-03: the override shows the whole project's profit,
+// whichever company earns it). Not billed = not in this quotation's revenue, so not in its profit;
+// a WCLI job's unbilled materials are shown separately (_odooMatHwMargin).
+function _fabMaterialMarginTotal(){
+  if(typeof _chargeMatHw==='function' && !_chargeMatHw()) return 0;
+  if(qFabMode!=='services'&&qFabMode!=='bom') return 0;
+  var p=_mhPartsLive();
+  return p.matMargin+p.hwMargin;
+}
+// WCLI Subsidiary job with materials unticked: WCLI still sells them, through Odoo, outside this
+// quotation's total (Rommel, 2026-12-03). Their margin is shown beside the profit, never inside it.
+function _odooMatHwMargin(){
+  if(typeof _chargeMatHw==='function' && _chargeMatHw()) return 0;
+  var t=el('cl-type')?el('cl-type').value:'Direct';
+  if(t!=='Subsidiary'||_companyKey(el('cl-company-sel')?el('cl-company-sel').value:'')!=='WCL') return 0;
+  var p=_mhPartsLive();
+  return p.matMargin+p.hwMargin;
 }
 // Carcass mode sells a cabinet at one price (CARCASS_PRICES) with no cost side, so unlike
 // services and materials there was nothing to subtract and the whole margin counted as cost.
@@ -48987,10 +49437,15 @@ function _carcassTemplateSource(){
     :INIT_TEMPLATES.map(function(t){return {cabinet:t[0],category:t[1],name:t[2],unit:t[3],qty:t[4],price:t[5]};});
 }
 function _fabCarcassMargin(){
-  var out={margin:0,skipped:[]};
+  var out={margin:0,skipped:[],mhMargin:0};
   if(qFabMode!=='carcass') return out;
-  var pct=_materialMarginCounts()?_matMarginPct():0;
+  // Billed (the cabinet price includes its materials and hardware) → their margin counts, whole
+  // project. Not billed (WCLI default) → costed at full price, no margin in this quotation; the
+  // price the client pays drops by the same amount (_carcassUnitPrice), so the two cancel.
+  var billed=(typeof _chargeMatHw==='function')?_chargeMatHw():true;
+  var pct=billed?_matMarginPct():0;
   var costFactor=1-(pct>0?pct:0)/100;
+  var hwCosts=billed?_hwActiveCosts():{};
   var src=_carcassTemplateSource();
   // index the template once — this runs on every recalc
   var byCab={};
@@ -49022,7 +49477,11 @@ function _fabCarcassMargin(){
           // than inventing one.
           unitCost+=(cc&&cc.monthlyCapacity>0&&cc.opCost>0)?(cc.opCost*(rw.qty||0)):line;
         } else {
-          unitCost+=line*costFactor;   // materials + hardware
+          // Hardware with a real supplier cost uses it; everything else the margin %.
+          var hc=(rw.category==='hardware')?hwCosts[_hwKey(rw.name)]:null;
+          var rc=(hc!=null&&isFinite(hc))?hc*(rw.qty||0):line*costFactor;
+          unitCost+=rc;
+          out.mhMargin+=(line-rc)*qty;
         }
       }
       out.margin+=((CARCASS_PRICES[type]||0)-unitCost)*qty;
@@ -49059,6 +49518,10 @@ function _buildCostReportSnapshot(){
     fabServiceMargin:fabServiceMargin,
     fabMaterialMargin:_fabMaterialMarginTotal(),
     fabCarcassMargin:_carcassRep.margin,
+    // v2 (2026-12-03): what the material+hardware margin inside the profit was, so the Cost Report
+    // can swap it for one worked out with today's (or the frozen) hardware costs without guessing.
+    mhV2:true,
+    mhInProfit:_fabMaterialMarginTotal()+(_carcassRep.mhMargin||0),
     carcassNoTemplate:_carcassRep.skipped,
     materialMarginPct:_matMarginPct(),
     materialMarginCounts:_materialMarginCounts(),
@@ -54836,7 +55299,7 @@ var LAMI_APP_MANUAL=
   +'- CLIENTS: full directory (B2B: contractors/architects/developers/hotels; B2C: homeowners/condo owners), autocomplete + transaction history on the quotation form.\n'
   +'- SCHEDULE: Gantt (year) and Calendar (month) views, Philippine holidays highlighted.\n'
   +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board.\n'
-  +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only.\n'
+  +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only; it shows profit for the whole quotation and a Profit by company table (MSSI / WCLI / CWLI). Hardware margin uses each item\'s real discounted supplier cost from Settings › Price Database › Hardware › Supplier costs (private to Admin/Director/Manager); items with no cost count at the material margin %, normally 30%. Materials stay at that %. On a WCLI Subsidiary job with materials unticked, WCLI bills the materials and hardware in Odoo, so their margin is shown beside the profit, not in it.\n'
   +'- PROFILE: each person sets a photo and nickname in the account menu › My profile (Admin/Director can set anyone\'s in Settings → Users). Shown on screen everywhere a person is named; printouts and the activity log keep full names.\n'
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
   +'- USERS & ROLES (Settings → Users, Admin/Director only): Admin > Manager > Supervisor > Approver > Encoder > Staff > Viewer. Manager/Supervisor PIN required for non-VAT, discounts, unlock, revision, holiday-premium override. Approval Routing assigns a named approver per action type per company.\n'
@@ -56012,6 +56475,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-03-hw-costs', date:'3 Dec 2026', items:[
+    {id:'hw-costs', icon:'ti-coin', title:'Hardware profit now uses real supplier costs',
+     text:'Settings › Price Database › Hardware has a private Supplier costs list: supplier, supplier price, discount and free goods give each item its discounted cost and margin. The override window, the Cost Report and its new Profit by company table use these costs instead of the flat 30%; items with no cost yet stay at 30%. The override window now shows the materials and hardware margin on their own lines, and on a WCLI job with materials unticked the margin WCLI earns through Odoo. Client prices are not affected.',
+     show:'costs'}
+  ]},
   {id:'2026-12-03-cab-ref', date:'3 Dec 2026', items:[
     {id:'cab-ref-pic', icon:'ti-photo', title:'See what a cabinet type looks like',
      text:'Press the picture button beside any cabinet type on the quotation to see it: a drawing with its standard size, what is included, and the optional add-ons. Admins and Directors can add up to 4 reference pictures per type (for example closed with sizes, and open) from that window or from Settings › Cabinet Templates.',
@@ -56209,6 +56677,7 @@ function _wnCanSee(it){
   if(it.show==='quotations') return acc.Quotations!==false;
   if(it.show==='settings') return !!acc.Settings;
   if(it.show==='reports') return acc.Reports!==false;
+  if(it.show==='costs') return (typeof canViewCostReport==='function')&&canViewCostReport();
   return true;
 }
 function _wnItems(rel){ return (rel&&rel.items||[]).filter(_wnCanSee); }
