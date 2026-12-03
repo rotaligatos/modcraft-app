@@ -14620,3 +14620,7 @@ discount reduces the price again (both apply). A warning in the override window 
   Rommel's sample (`_cabRefIso`: width down-right 13°, depth up-right 24° ×0.78, doors/drawers, toe-kick, W/D/H)
   for box cabinets; flat front view (`_cabRefFlat`) for partitions, urinal, cladding/slatwall, tables and the
   fridge enclosure. Practice mode does not save pictures. What's new + Lami guide updated.
+- **2026-12-03 — Reference pictures can be pasted**: Ctrl+V while the picture window is open (document `paste`
+  listener, only when `#ov-cabref` is shown and the user is Admin/Director), or the **Paste picture** button
+  (`_cabRefPasteBtn`, Clipboard API). Both feed `_cabRefUpload`. Also: drawer cabinet drawing = 3 drawers,
+  vanity drawn wall-mounted (no kick). No pictures uploaded yet as of this entry.
