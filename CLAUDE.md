@@ -14588,3 +14588,10 @@ discount reduces the price again (both apply). A warning in the override window 
   Live data: 94 installation quotations, buffer overridden to 0 on 27; 34 discounts given (avg 8.8%, max 20%),
   25 of them on fab-only jobs with no buffer. Options offered (10% install-only / 10% all jobs) declined for now
   because today's installation changes already lowered prices. Revisit only if Rommel raises it.
+- **2026-12-03 — Fridge Cabinet reviewed; new type "Fridge Enclosure (full height)" agreed, NOT built.**
+  "Fridge Cabinet" (ref 850×500×370, ₱4,950, 4/day) is the box ABOVE the fridge and is correct for that.
+  Staff also use it for full-height enclosures (W460 662×1870×600 ≈3×, W446 600×1615×600 ≈2.5×,
+  W392 1060×750×600 ≈2×), priced by scaling the small box — inaccurate. Rommel chose a separate type
+  but has no reference yet (size, template, price, install capacity). Its optional fridge-door hardware
+  (door attached to an integrated fridge) should be an ADD-ON, not part of the base template.
+  Build only when Rommel supplies the reference. Until then the type stays as is.
