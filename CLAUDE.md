@@ -14573,3 +14573,7 @@ discount reduces the price again (both apply). A warning in the override window 
 - Still open (earlier, unchanged): Fridge Cabinet reference size, Slatwall PPIC capacity, the 30% discount
   buffer on everything, W460 set as Subsidiary though the client looks external, clear User Roles R1
   (~2026-12-05/06), phone alerts for approvers, Wufoo key rotation.
+- **2026-12-03 — Approvals cards say who made the quotation** (`_apprByHtml`, `_apprPreparer`, `_apprSamePerson`):
+  Approvals page and bell show "Prepared by: <Project List User>" above the request line whenever the preparer
+  is not the requester; a Noted-by request reads "Checked by: <signer> ✓ signed" (it is raised automatically by
+  that signature) instead of "By:"; other requests read "Requested by:". Display only.
