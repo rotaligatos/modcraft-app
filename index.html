@@ -21648,6 +21648,39 @@ function _orderHandler(o){
   var q=(o.quotSerial&&!/^DRAFT-/.test(o.quotSerial))?_orderQuotationEntry(o.quotSerial):null;
   return (q&&q.user)||'';
 }
+// One person per handler (Rommel, 2026-12-03). The handler is stored as the Google name at pickup,
+// so a renamed account appears twice ("Mitchiko Uy" / "Michiko Kyla Son Uy", "Arch. Christine
+// Aluad" / "Christine Aluad"), and shared mailboxes pass between people (designer-ce1 = Joanna,
+// then Jose, then Nikki), so the email alone is NOT the person. Grouping: same cleaned full name,
+// or same mailbox AND same surname. Shown under the most recent name used.
+function _hNameClean(n){ return String(n||'').toLowerCase().replace(/\b(arch|engr|eng|ar|id|ms|mr|mrs|dr)\.?\s+/g,'').replace(/[^a-z ]/g,' ').replace(/\s+/g,' ').trim(); }
+function _hSurname(n){ var w=_hNameClean(n).split(' '); return w[w.length-1]||''; }
+var _hGroupsCache=null, _hGroupsSig='';
+function _handlerGroups(){
+  var list=[];
+  (pendingOrders||[]).forEach(function(o){ var n=_orderHandler(o); if(!n) return;
+    var em=o.handledBy?String(o.handledByEmail||'').trim().toLowerCase():'';
+    if(!em){ var u=(sheetUsers||[]).find(function(x){ return _hNameClean(x.name)===_hNameClean(n); }); if(u) em=String(u.email||'').trim().toLowerCase(); }
+    list.push({n:n,e:em,at:o.handled_at||o.handledAt||o.receivedAt||''}); });
+  var sig=list.length+'|'+list.map(function(x){return x.n+x.e;}).join(',').length;
+  if(_hGroupsCache&&_hGroupsSig===sig) return _hGroupsCache;
+  var par={}; function f(k){ while(par[k]!==k){ par[k]=par[par[k]]; k=par[k]; } return k; }
+  function u(a,b){ a=f(a); b=f(b); if(a!==b) par[a]=b; }
+  list.forEach(function(x){ var k='n:'+_hNameClean(x.n); if(!par[k]) par[k]=k;
+    if(x.e){ var k2='e:'+x.e+'|'+_hSurname(x.n); if(!par[k2]) par[k2]=k2; u(k,k2); } });
+  var groups={}, nameKey={};
+  list.forEach(function(x){ var g=f('n:'+_hNameClean(x.n)); nameKey[x.n]=g;
+    var G=groups[g]||(groups[g]={key:g,name:x.n,at:'',emails:{}});
+    if(String(x.at)>=String(G.at)){ G.at=x.at; G.name=x.n; } if(x.e) G.emails[x.e]=1; });
+  _hGroupsCache={groups:groups,nameKey:nameKey}; _hGroupsSig=sig; return _hGroupsCache;
+}
+function _orderHandlerKey(o){ var n=_orderHandler(o); if(!n) return ''; var g=_handlerGroups(); return g.nameKey[n]||('n:'+_hNameClean(n)); }
+// Is this person the one who holds that mailbox now? Then the profile photo/nickname is theirs.
+function _handlerOwnsEmail(name,email){
+  email=String(email||'').trim().toLowerCase(); if(!email) return false;
+  var u=(sheetUsers||[]).find(function(x){ return String(x.email||'').trim().toLowerCase()===email; });
+  return !u||_hSurname(u.name)===_hSurname(name);
+}
 // Company for filtering: the linked quotation's company (the Wufoo form itself is always WCL's),
 // else the order's own source company.
 function _orderFilterCompany(o){
@@ -21665,15 +21698,15 @@ function _orderPassesFilters(o,tabKey){
   if(from&&(!d||d<from)) return false;
   if(to&&(!d||d>to)) return false;
   if(hb==='__me'){ if(tabKey!=='new'&&!_ofIsMine(o)) return false; }
-  else if(hb){ var h=_orderHandler(o); if(hb==='__none'?!!h:h!==hb) return false; }
+  else if(hb){ if(hb==='__none'?!!_orderHandler(o):_orderHandlerKey(o)!==hb) return false; }
   return true;
 }
 function _fillOrdersHandlerFilter(){
   var sel=el('orders-handler'); if(!sel) return;
-  var cur=sel.value, seen={};
-  pendingOrders.forEach(function(o){ var h=_orderHandler(o); if(h) seen[h]=1; });
-  var names=Object.keys(seen).sort();
-  sel.innerHTML='<option value="">Anyone</option><option value="__me">My orders</option><option value="__none">Nobody yet</option>'+names.map(function(n){return '<option>'+escHtml(n)+'</option>';}).join('');
+  var cur=sel.value, seen={}, G=_handlerGroups().groups;
+  pendingOrders.forEach(function(o){ var k=_orderHandlerKey(o); if(k&&G[k]) seen[k]=G[k].name; });
+  var keys=Object.keys(seen).sort(function(a,b){ return seen[a].localeCompare(seen[b]); });
+  sel.innerHTML='<option value="">Anyone</option><option value="__me">My orders</option><option value="__none">Nobody yet</option>'+keys.map(function(k){return '<option value="'+escHtml(k)+'">'+escHtml(seen[k])+'</option>';}).join('');
   if(cur&&(cur==='__none'||cur==='__me'||seen[cur])) sel.value=cur;
 }
 function clearOrdersFilters(){
@@ -21977,8 +22010,8 @@ function renderOrders(){
       +'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
       +'<span style="font-weight:600;font-size:13px;color:var(--navy)">'+(o.id?'#'+o.id:'–')+'</span>'
       +statusBadge+kindBadge+reqBadge+pauseBadge
-      +(function(){ var hb=_orderHandler(o); return hb
-        ? '<span class="pill pill-navy" title="'+(o.handledBy?'Picked up'+(o.handledAt?' '+fmtDT(o.handledAt):''):'Prepared the linked quotation')+'">'+_avatarHtml(o.handledByEmail||hb,16)+' '+escHtml(_dispName(o.handledByEmail||hb))+'</span>'
+      +(function(){ var hb=_orderHandler(o); var _hk=_orderHandlerKey(o), _hg=_handlerGroups().groups[_hk]; var _hn=(_hg&&_hg.name)||hb; var _hid=(o.handledByEmail&&_handlerOwnsEmail(_hn,o.handledByEmail))?o.handledByEmail:_hn; return hb
+        ? '<span class="pill pill-navy" title="'+(o.handledBy?'Picked up'+(o.handledAt?' '+fmtDT(o.handledAt):''):'Prepared the linked quotation')+'">'+_avatarHtml(_hid,16)+' '+escHtml(_hid===_hn?_hn:_dispName(_hid))+'</span>'
         : (o.status==='Pending'?'<span class="pill pill-muted"><i class="ti ti-user-question" style="font-size:11px"></i> Not picked up</span>':''); })()
       +_orderAssignPill(o)
       +(!_finished&&_canAssignOrders()?'<button class="btn" onclick="openOrderAssign(\''+escHtml(o.id)+'\')" style="font-size:11px;padding:2px 9px"><i class="ti ti-user-share"></i> '+(o.assignedTo?'Reassign':'Assign')+'</button>':'')

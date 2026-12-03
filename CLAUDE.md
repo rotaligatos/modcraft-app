@@ -14577,3 +14577,10 @@ discount reduces the price again (both apply). A warning in the override window 
   Approvals page and bell show "Prepared by: <Project List User>" above the request line whenever the preparer
   is not the requester; a Noted-by request reads "Checked by: <signer> ✓ signed" (it is raised automatically by
   that signature) instead of "By:"; other requests read "Requested by:". Display only.
+- **2026-12-03 — Orders "Handled by" list: one entry per person** (`_handlerGroups`, `_orderHandlerKey`,
+  `_handlerOwnsEmail`, `_hNameClean`, `_hSurname`). The handler is stored as the Google name at pickup, so a
+  renamed account showed twice (Mitchiko Uy / Michiko Kyla Son Uy; Arch. Christine Aluad / Christine Aluad).
+  Shared mailboxes change hands (designer-ce1 = Joanna, Jose, then Nikki), so the email is NOT the person.
+  Same person = same cleaned name, or same mailbox AND same surname; listed under the newest name; filter
+  value = group key. The order card shows the mailbox's profile photo/nickname only when the handler is the
+  mailbox's current holder; older handlers show their own name (before, Joanna's orders showed as Nikki).
