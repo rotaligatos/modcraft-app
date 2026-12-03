@@ -14650,3 +14650,8 @@ discount reduces the price again (both apply). A warning in the override window 
   PPIC › "With an add-on" (one row per type+add-on found in the templates); saved with ppicSettings.
   Checked: 6 enclosures, 4/day → 3/day = installation ×1.333, install days 1.5 → 2. BOM mode only (add-ons
   exist only on BOM lines). The 3-unit minimum still uses the general rate, as before.
+- **2026-12-03 — Noted-by card named the wrong checker (QT-C00000041)**: Stiffany signed Checked by on her
+  phone; KJ's laptop applied it and raised the Noted-by request under KJ, so the card said "Checked by: KJ".
+  `_apprByHtml` now takes the checker from the approved Checked-by request on the same serial in NOTIFS
+  (`approverEmail`, else `by`); the sender is shown as "Requested by", or "Prepared by" when the sender made
+  the quotation. If the viewer cannot see the Checked-by request, only the sender line shows (no false name).
