@@ -14595,3 +14595,13 @@ discount reduces the price again (both apply). A warning in the override window 
   but has no reference yet (size, template, price, install capacity). Its optional fridge-door hardware
   (door attached to an integrated fridge) should be an ADD-ON, not part of the base template.
   Build only when Rommel supplies the reference. Until then the type stays as is.
+- **2026-12-03 — Fridge Enclosure (full height) DRAFTED as a preset** (`CAB_TYPE_PRESETS`, like Urinal Partition).
+  Not live until Rommel creates it: Settings › Price Database › Cabinet Templates › New cabinet type ›
+  "Preset: Fridge Enclosure (full height)" › Create › Save changes to Price DB. Typical kitchen practice, to be
+  checked by the plant: 2 tall side panels + box with doors above the fridge + kickboard, no bottom/back
+  (airflow). Ref 786 × 2400 × 650 (inside 750). 14 lines from the live Kitchen Tall / Fridge Cabinet catalogue
+  names (≈₱7,557 per enclosure at catalogue prices): 2 boards 18mm, 0.25 back 5mm, 15 lm tape, 4 hinges,
+  16 minifix, screws, cutting 24 lm, edgebanding 15 lm, boring, handgrab tapering. Installation 4/day
+  (preset `cap`, set in PPIC only if none). Add-on preset "Integrated fridge door" (built-in fridge only):
+  0.5 board, tape/cutting/edgebanding 4.8 lm, "Integrated fridge door sliding hinge kit (pair)" at ₱0
+  (not in the catalogue — sourcing to price). Generic: a `lines` preset may carry `cap` + `uom`.
