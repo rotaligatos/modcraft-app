@@ -14624,3 +14624,8 @@ discount reduces the price again (both apply). A warning in the override window 
   listener, only when `#ov-cabref` is shown and the user is Admin/Director), or the **Paste picture** button
   (`_cabRefPasteBtn`, Clipboard API). Both feed `_cabRefUpload`. Also: drawer cabinet drawing = 3 drawers,
   vanity drawn wall-mounted (no kick). No pictures uploaded yet as of this entry.
+- **2026-12-03 — Profile photo preview**: any person's photo shown by `_avatarHtml` (class `mc-avpic`,
+  `data-who`) shows a larger card with name + position on hover (`#av-pv`, 250 ms) and opens big on click
+  (`#ov-avpic`). The click is captured and stopped, so clicking a photo inside a clickable row no longer
+  opens the row. Initials (no photo) and the top-bar account avatar are unchanged. Photos are stored at 192 px,
+  so the big view is capped at 260 px.
