@@ -6951,6 +6951,34 @@ function pkFillSiteSelects(){
 /* A site picker that follows a company picker (the database would move a mismatched ticket anyway) */
 function pkSiteFollowsCo(coSel, siteSel){ const c = $(coSel), st = $(siteSel); if (!c || !st) return;
   c.addEventListener('change', () => { const co = c.value, cur = st.value; st.innerHTML = pkSiteOpts(co, pkSiteOk(cur, co) ? cur : pkSiteForCo(co)); }); }
+/* Ticket for a company the person's own site doesn't serve (Rommel 2026-12-03: S81235 came in as MSSI from WCLI-Annex and
+   went to Plant 1). Hold the load and ask; nothing is saved until they pick. Resolves { co, site } or null (= go back). */
+const PK_CO_NAME = { MSSI:'Module Systems', WCLI:'World Class Laminate', CWLI:'Cebu World Laminate' };
+function pkAskSite(so, co, site){
+  const mine = pkSite(), cos = myCompanies();
+  if (!co || pkSiteOk(mine, co)) return Promise.resolve({ co, site });
+  const fix = (PK_SITE_CO[mine] || []).filter(c => cos.includes(c) && c !== co);
+  return new Promise(res => {
+    const d = document.createElement('div'); d.id = 'pk-sitechk';
+    d.setAttribute('style', 'position:fixed;inset:0;z-index:95;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:12px');
+    d.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="pksc-t" style="position:relative;max-width:520px;width:100%">
+      <h2 id="pksc-t" style="margin-top:0">${esc(so || 'This ticket')} is ${esc(co)} (${esc(PK_CO_NAME[co] || co)})</h2>
+      <p style="margin:6px 0 4px">${esc(co)} orders are picked up at <b>${esc(PK_SITE[site] || site)}</b>, not the <b>${esc(PK_SITE[mine] || mine)}</b>. Check the Company on the Odoo ticket.</p>
+      <div class="row-btns" style="justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:14px">
+        <button class="btn" data-a="back">Back</button>
+        <button class="btn" data-a="keep">It’s correct: send to ${esc(PK_SITE[site] || site)}</button>
+        ${fix.map(c => `<button class="btn primary" data-a="co" data-co="${c}">Change to ${esc(c)}: ${esc(PK_SITE[mine] || mine)}</button>`).join('')}</div></div>`;
+    document.body.appendChild(d);
+    const done = v => { d.remove(); document.removeEventListener('keydown', esc_, true); res(v); };
+    const esc_ = e => { if (e.key === 'Escape'){ e.stopPropagation(); done(null); } };
+    document.addEventListener('keydown', esc_, true);
+    d.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b) return;
+      if (b.dataset.a === 'back') done(null);
+      else if (b.dataset.a === 'keep') done({ co, site });
+      else done({ co: b.dataset.co, site: mine, changed: co }); });
+    d.querySelector('.btn.primary, [data-a=keep]')?.focus();
+  });
+}
 const PK_ROLE = { sales_support:'Sales Support', warehouse:'Warehouse', logistics:'Logistics', wh_manager:'Warehouse Manager' };
 /* One person can do several pick-up jobs (Rommel 2026-11-28: Annex has no Logistics staff, so the warehouse checker also releases).
    pickup_roles = every job; pickup_role = the main one (default screen). Always ask pkHas(), never compare pickup_role. */
@@ -8208,7 +8236,9 @@ async function openPkPaste(){
     const prFull = PRQ && !P.lines.some(l => !l.want || l.plan != null);   // Partial Released, nothing held back
     if (prFull && !$('pkp-pok')?.checked){ e.target.disabled = false; return toast(PARTIAL_MSG, 'error'); }
     if (prFull) P.instructions = [P.instructions, 'HATID: ' + partialConfirmNote()].filter(Boolean).join('\n');   // shown to the warehouse and Logistics on every list
-    try { await pkRpc('Loading the ticket', 'pk_upload', { p: { ...P, pickup_date: $('pkp-date').value, company: $('pkp-co').value, site: $('pkp-site').value, mssi_qt: $('pkp-mssi').checked } });
+    const ck = await pkAskSite(P.so_no, $('pkp-co').value, $('pkp-site').value); if (!ck){ e.target.disabled = false; return; }
+    if (ck.changed) P.instructions = [P.instructions, `HATID: company changed ${ck.changed} → ${ck.co} at upload by ${state.me.name || state.me.email}`].filter(Boolean).join('\n');
+    try { await pkRpc('Loading the ticket', 'pk_upload', { p: { ...P, pickup_date: $('pkp-date').value, company: ck.co, site: ck.site, mssi_qt: $('pkp-mssi').checked } });
       const sh = soH[P.so_no], mj = sh && sh !== 'loading' ? jobMoveFor(sh, P.lines) : null; if (mj) await moveJobsToPickup(mj, `pick-up ticket loaded by ${state.me.name || state.me.email}`);
       toast(`${P.so_no} loaded`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
 }
@@ -8339,6 +8369,8 @@ async function openPkUpload(){
     const noDate = picked.filter(x => !x.date); if (noDate.length) return toast(`Set a pick-up date for ${noDate.map(x => x.P.so_no).join(', ')}`, 'error');
     picked.forEach(x => { x.prFull = x.prq && !x.P.lines.some(l => !l.want || l.plan != null); });   // Partial Released, nothing held back
     const prMiss = picked.filter(x => x.prFull && !x.pok); if (prMiss.length) return toast(`${prMiss.map(x => x.P.so_no).join(', ')}: ${PARTIAL_MSG}`, 'error');
+    for (const x of picked){ const ck = await pkAskSite(x.P.so_no, x.co, x.site); if (!ck) return;   // Back = nothing loaded, fix and press Load again
+      if (ck.changed){ x.P.instructions = [x.P.instructions, `HATID: company changed ${ck.changed} → ${ck.co} at upload by ${state.me.name || state.me.email}`].filter(Boolean).join('\n'); x.co = ck.co; x.site = ck.site; } }
     b.disabled = true; b.innerHTML = '<span class="spin"></span> Loading…';
     const ok = [], bad = [];
     for (const x of picked){

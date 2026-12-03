@@ -14655,3 +14655,10 @@ discount reduces the price again (both apply). A warning in the override window 
   `_apprByHtml` now takes the checker from the approved Checked-by request on the same serial in NOTIFS
   (`approverEmail`, else `by`); the sender is shown as "Requested by", or "Prepared by" when the sender made
   the quotation. If the viewer cannot see the Checked-by request, only the sender line shows (no false name).
+- **2026-12-03 — HATID pick-up: a ticket for a company the uploader's site doesn't serve is asked about** (`pkAskSite`).
+  S81235 came in as MSSI from WCLI-Annex and went to Plant 1 (Annex = WCLI only). Now when the site the person works at
+  (`pkSite()`: screen site picker, else their default pick-up site) doesn't serve the ticket's company, a box holds the load:
+  Back / "It's correct: send to <site>" / "Change to <company>: <their site>". Paste-ticket and file upload both; a change
+  is noted in the ticket's instructions. Test `tools/sim_hatid_pk_sitechk.mjs`. WCLI-Annex (danica.regalario@) has NO default
+  pick-up site (Plant 1 by fallback) — set it to Annex in Command Center › HATID so the box works when she hasn't picked Annex on screen.
+  📍 Change location only moves a ticket between sites that serve its company; it can't fix a wrong company.
