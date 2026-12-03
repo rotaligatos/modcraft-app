@@ -14707,3 +14707,6 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   hides its scrollbar, and a plain wheel only scrolls up/down. `_navScrollInit` (on load): wheel over the strip scrolls
   it sideways; sticky ‹ › buttons (`.nav-arrow`) show at an edge only when tabs are hidden past it (`_navArrowsSync`,
   on scroll/resize and after `_navScrollActiveIntoView`). Nothing shows when everything fits.
+- **2026-12-03 — hardware catalogue header fixed**: an extra `</div>` had split the title row (controls fell to a
+  second line), and the column titles sat outside the scrolling list, so its scrollbar shifted them off their columns.
+  Titles are now a sticky row inside the list.
