@@ -14631,3 +14631,14 @@ discount reduces the price again (both apply). A warning in the override window 
   so the big view is capped at 260 px.
 - **2026-12-03 — Slatwall installation capacity set by Rommel**: all 4 Slatwall types = 6 per team per day in
   PPIC (verified in CONFIG). Closed. Cabinet reference pictures: 11 types uploaded by Rommel the same day.
+
+# OPEN — updated 2026-12-03 (end of day, checked against live data)
+- QT-W00000460 set as Subsidiary (no VAT) though the client looks external — needs an unlock to correct.
+- Clear User Roles R1 (Claude key) ~2026-12-05/06, only after a drawing analysis has gone through
+  `modcraft-ai` (so far: mobility 44, holidays 3, chat 1, test 1 — no drawing yet).
+- Phone alerts: 2 approvers on; the rest still to turn them on.
+- Site visit deduction / free site visit: not used yet.
+- Rotate the Wufoo API key.
+- Fridge Enclosure (full height): plant to check the draft preset figures before Rommel creates the type.
+- Closed today, do not re-raise: installation review items, discount buffer (kept 30%), Slatwall capacity (6/day),
+  Fridge Cabinet reference (stays = box above fridge).
