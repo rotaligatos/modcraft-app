@@ -14584,3 +14584,7 @@ discount reduces the price again (both apply). A warning in the override window 
   Same person = same cleaned name, or same mailbox AND same surname; listed under the newest name; filter
   value = group key. The order card shows the mailbox's profile photo/nickname only when the handler is the
   mailbox's current holder; older handlers show their own name (before, Joanna's orders showed as Nikki).
+- **2026-12-03 — Discount buffer reviewed, kept at 30% (Rommel)**: installation jobs only (fab-only = 0).
+  Live data: 94 installation quotations, buffer overridden to 0 on 27; 34 discounts given (avg 8.8%, max 20%),
+  25 of them on fab-only jobs with no buffer. Options offered (10% install-only / 10% all jobs) declined for now
+  because today's installation changes already lowered prices. Revisit only if Rommel raises it.
