@@ -14687,6 +14687,10 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   (incl. Odoo); MSSI Direct (and CWLI Subsidiary, my assumption) → MSSI keeps WCLI's discount, WCLI hardware rest,
   WCLI materials "no cost data yet". `_matDiscClass` sorts material lines (unsorted → "discount not set").
   Settings › Price Database › Hardware › Supplier costs (`renderHardwareCosts`, saves per row, rename carries cost).
+  Kept as its own card under the hardware list on purpose: the list (name/unit/selling) is the Price DB
+  Google Sheet, which every user can open, so costs cannot go there; costs live only in Supabase behind RLS
+  (Admin/Director/Manager); one item can have several suppliers (row per item+supplier); KEYSTONE will later
+  write the same table. Same item names, no second list.
   What's new `show:'costs'` (new audience). Lami guide line. Two smoke checks.
 - Catalogue: Toilet Partition Black (L/R) Set 150mm ₱925 → ₱1,275; added Flush Handle (S32.ALP133.128.SL) ₱280
   (Sheet + price_hardware).
