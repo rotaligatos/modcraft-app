@@ -14642,3 +14642,11 @@ discount reduces the price again (both apply). A warning in the override window 
 - Fridge Enclosure (full height): plant to check the draft preset figures before Rommel creates the type.
 - Closed today, do not re-raise: installation review items, discount buffer (kept 30%), Slatwall capacity (6/day),
   Fridge Cabinet reference (stays = box above fridge).
+- **2026-12-03 — Add-ons can slow installation** (Rommel: Fridge Enclosure installs 4/day, 3/day with an
+  Integrated fridge door). `ppicSettings.installation.addonCapacity` {"Type|Add-on": per team per day},
+  default `ADDON_CAP_DEFAULTS` = Fridge Enclosure + Integrated fridge door = 3. `_bomInstCap(b)`: lowest rate
+  among the ticked add-ons (× teamsPerDay), else 0 = the type's own capacity. Used in `_instCostByTypeCore`
+  (BOM lines, via new 4th arg `capOverride` of `_instCalcForZone`) and `_instTeamDays`. Editable in Settings ›
+  PPIC › "With an add-on" (one row per type+add-on found in the templates); saved with ppicSettings.
+  Checked: 6 enclosures, 4/day → 3/day = installation ×1.333, install days 1.5 → 2. BOM mode only (add-ons
+  exist only on BOM lines). The 3-unit minimum still uses the general rate, as before.

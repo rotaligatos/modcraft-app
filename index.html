@@ -6713,6 +6713,20 @@ function _ppicCapacity(cabinetType){
   }
   return parseFloat(INST_COST.capacityPerDay)||1;
 }
+// Install rate with an add-on (Rommel, 2026-12-03): an add-on can slow installation down, e.g. a Fridge
+// Enclosure installs 4 a day but only 3 with an Integrated fridge door. Set in PPIC per "type|add-on";
+// a BOM line with that add-on ticked uses the slower rate (the lowest when several are ticked).
+// No rate set for an add-on = the cabinet's own capacity, so nothing changes.
+var ADDON_CAP_DEFAULTS={'Fridge Enclosure (full height)|Integrated fridge door':3};
+function _addonCapMap(){ var p=ppicSettings&&ppicSettings.installation; if(p&&!p.addonCapacity) p.addonCapacity=JSON.parse(JSON.stringify(ADDON_CAP_DEFAULTS)); return (p&&p.addonCapacity)||{}; }
+function _bomInstCap(b){
+  if(!b||!b.addons) return 0;
+  var m=_addonCapMap(), best=0, teams=parseFloat((ppicSettings.installation||{}).teamsPerDay)||1;
+  Object.keys(b.addons).forEach(function(a){ if(!b.addons[a]) return; var v=parseFloat(m[b.type+'|'+a]);
+    if(v>0){ var c=teams*v; if(!best||c<best) best=c; } });
+  return best;
+}
+function _ppicSetAddonCap(key,val){ var m=_addonCapMap(); var v=parseFloat(val); if(v>0) m[key]=v; else delete m[key]; }
 function _zoneIsMetro(zoneKey){
   return zoneKey==='z1'||zoneKey==='cebuA';
 }
@@ -6787,7 +6801,7 @@ function _instTeamDays(){
     if(qFabMode==='carcass'){
       (qAreas[a].items||[]).forEach(function(it){ var c=_ppicCapacity(it.type)||1; d+=(it.qty||0)/c; });
     } else {
-      (qAreas[a].bomItems||[]).forEach(function(b){ var c=_ppicCapacity(b.type)||1;
+      (qAreas[a].bomItems||[]).forEach(function(b){ var c=_bomInstCap(b)||_ppicCapacity(b.type)||1;
         var f=(typeof _bomInstFactor==='function')?_bomInstFactor(b):1; d+=(b.qty||1)*f/c; });
     }
   }
@@ -6903,7 +6917,7 @@ function _instCostByTypeCore(zoneKey,opt){
     } else { // bom
       var bi=qAreas[a].bomItems||[];
       for(var i=0;i<bi.length;i++){
-        var rate=_instCalcForZone(zoneKey, bi[i].type, _qo);
+        var rate=_instCalcForZone(zoneKey, bi[i].type, _qo, _bomInstCap(bi[i]));
         var _if=(typeof _bomInstFactor==='function')?_bomInstFactor(bi[i]):1;
         if(Math.abs(_if-1)>1e-9) _instAdjusted=true;
         if(_fix) total+=(rate-_st.all)*(bi[i].qty||1)*_if+_st.keep*(bi[i].qty||1);   // food/lodging not grown by size
@@ -7003,6 +7017,22 @@ function _ppicCapacityTabHtml(){
     h+='</div>';
   }
   h+='</div>';
+  // Add-ons that slow installation (one row per cabinet type + add-on in the templates)
+  var _acSeen={}, _acRows=[];
+  (typeof dbTemplates!=='undefined'?dbTemplates:[]).forEach(function(t){ if(t&&t.addon){ var k=t.cabinet+'|'+t.addon; if(!_acSeen[k]){ _acSeen[k]=1; _acRows.push(k); } } });
+  Object.keys(_addonCapMap()).forEach(function(k){ if(!_acSeen[k]){ _acSeen[k]=1; _acRows.push(k); } });
+  if(_acRows.length){
+    var _acm=_addonCapMap();
+    h+='<div style="margin-top:14px;font-size:12px;font-weight:600;color:var(--navy)">With an add-on</div>';
+    h+='<p style="font-size:11px;color:var(--text2);margin:2px 0 8px">When the add-on is ticked on a quotation, that cabinet installs at this rate instead. Leave blank if the add-on does not slow installation.</p>';
+    h+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(390px,1fr));gap:8px">';
+    _acRows.forEach(function(k){ var parts=k.split('|'), own=parseFloat(tc[parts[0]])||cabPerTeamDay;
+      h+='<div style="display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--card2);border-radius:6px;border:.5px solid var(--border)">'
+        +'<span style="font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+escHtml(k)+'">'+escHtml(parts[0])+' <span style="color:var(--text2)">+ '+escHtml(parts[1])+'</span></span>'
+        +'<input type="number" min="0.1" step="0.5" value="'+(parseFloat(_acm[k])||'')+'" placeholder="'+own+'" onchange="_ppicSetAddonCap(\''+k.replace(/'/g,"\\'")+'\',this.value)" style="height:28px;width:56px;font-size:12px;text-align:center">'
+        +'<span style="font-size:11px;color:var(--text2)">/team/day</span></div>'; });
+    h+='</div>';
+  }
   h+='<div style="margin-top:10px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
   h+='<button class="btn" onclick="ppicToggleAddType()" style="font-size:12px;padding:4px 12px;background:'+(_ppicAddOpen?'#6b7280':'var(--teal)')+';color:var(--on-accent);border:none"><i class="ti ti-'+(_ppicAddOpen?'x':'plus')+'"></i> '+(_ppicAddOpen?'Cancel':'Add type')+'</button>';
   h+='<span style="font-size:11px;color:var(--text2)"><i class="ti ti-info-circle" style="font-size:10px"></i> Custom types appear in the Rate Matrix and can be selected per quotation area.</span>';
@@ -26762,10 +26792,10 @@ function _instCostLinesForReport(){
   return out;
 }
 // Full computation per zone key + cabinet type (zone add-ons included in numerator)
-function _instCalcForZone(zoneKey, cabinetType, opt) {
+function _instCalcForZone(zoneKey, cabinetType, opt, capOverride) {
   var base = _instCalc(opt);
   // Base loaded rate per unit = all daily costs (incl. admin, contingency, margin) ÷ capacity
-  var cap       = _ppicCapacity(cabinetType);
+  var cap       = capOverride>0 ? capOverride : _ppicCapacity(cabinetType);
   var baseRate  = cap > 0 ? base.total / cap : 0;
   // Zone add-on is a FLAT per-unit surcharge (rough out-of-town effort judgment) —
   // NOT manpower-based, NOT divided by capacity, NOT amplified by contingency/margin.
@@ -41707,6 +41737,7 @@ function _applyAppSettings(s){
     if(typeof pi.cabPerTeamDay==='number')   ppicSettings.installation.cabPerTeamDay=pi.cabPerTeamDay;
     if(typeof pi.workdaysPerMonth==='number')ppicSettings.installation.workdaysPerMonth=pi.workdaysPerMonth;
     if(pi.typeCapacity&&typeof pi.typeCapacity==='object') ppicSettings.installation.typeCapacity=pi.typeCapacity;
+    if(pi.addonCapacity&&typeof pi.addonCapacity==='object') ppicSettings.installation.addonCapacity=pi.addonCapacity;
     if(pi.typeUom&&typeof pi.typeUom==='object') ppicSettings.installation.typeUom=pi.typeUom;
     if(Array.isArray(pi.customTypes)) ppicSettings.installation.customTypes=pi.customTypes;
   }
