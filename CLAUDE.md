@@ -14691,6 +14691,11 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   Google Sheet, which every user can open, so costs cannot go there; costs live only in Supabase behind RLS
   (Admin/Director/Manager); one item can have several suppliers (row per item+supplier); KEYSTONE will later
   write the same table. Same item names, no second list.
+  **Same day, Rommel: "one screen"** — the supplier columns now sit on the hardware catalogue rows
+  (`renderHardwareCatalog`, cost viewers only via `_hwcOn()`; `_hwcEdit(inp,i,noSave)`, cost row found by
+  `_hwcKeyName(it)` = saved name until a rename is saved). `#hw-cost-wrap` stays hidden; `renderHardwareCosts`
+  only loads costs and redraws the catalogue. Storage unchanged: name/unit/selling = Sheet (Save settings),
+  supplier columns = database (save as you type).
   What's new `show:'costs'` (new audience). Lami guide line. Two smoke checks.
 - Catalogue: Toilet Partition Black (L/R) Set 150mm ₱925 → ₱1,275; added Flush Handle (S32.ALP133.128.SL) ₱280
   (Sheet + price_hardware).
