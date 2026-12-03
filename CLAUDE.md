@@ -14629,3 +14629,5 @@ discount reduces the price again (both apply). A warning in the override window 
   (`#ov-avpic`). The click is captured and stopped, so clicking a photo inside a clickable row no longer
   opens the row. Initials (no photo) and the top-bar account avatar are unchanged. Photos are stored at 192 px,
   so the big view is capped at 260 px.
+- **2026-12-03 — Slatwall installation capacity set by Rommel**: all 4 Slatwall types = 6 per team per day in
+  PPIC (verified in CONFIG). Closed. Cabinet reference pictures: 11 types uploaded by Rommel the same day.
