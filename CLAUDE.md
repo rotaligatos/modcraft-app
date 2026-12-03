@@ -14605,3 +14605,8 @@ discount reduces the price again (both apply). A warning in the override window 
   (preset `cap`, set in PPIC only if none). Add-on preset "Integrated fridge door" (built-in fridge only):
   0.5 board, tape/cutting/edgebanding 4.8 lm, "Integrated fridge door sliding hinge kit (pair)" at ₱0
   (not in the catalogue — sourcing to price). Generic: a `lines` preset may carry `cap` + `uom`.
+- **2026-12-03 — Integrated fridge door scales with the enclosure.** New "Scales by" option **Front face (W × H)**
+  (`face` in `SCALE_BY_OPTS` / `_scaleFactor`): area lines × (w·h)/(ref w·h), lm lines × (w+h)/(ref w+h),
+  depth ignored. The add-on's board, tape, cutting and edgebanding use it; the hinge kit stays 1 set.
+  `_tplAddAddonPreset` now keeps a preset line's own scaleBy (default still 'none', so Floating shelf is
+  unchanged). Checked: 1000 wide vs 786 ref → board 0.5 → 0.636, tape 4.8 → 5.12; deeper → unchanged.
