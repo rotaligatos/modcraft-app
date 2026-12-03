@@ -14703,3 +14703,7 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
 - Open: hardware discount WCLI→MSSI to confirm; edge band/HPL/compact/coloured plywood discounts; CWLI-Subsidiary
   split assumption; no training scenario; the phone/override "request model" path still carries the requester's
   cost view.
+- **2026-12-03 — top tab bar reachable with a mouse** (Rommel: tabs past the edge needed a touchpad). The strip
+  hides its scrollbar, and a plain wheel only scrolls up/down. `_navScrollInit` (on load): wheel over the strip scrolls
+  it sideways; sticky ‹ › buttons (`.nav-arrow`) show at an edge only when tabs are hidden past it (`_navArrowsSync`,
+  on scroll/resize and after `_navScrollActiveIntoView`). Nothing shows when everything fits.
