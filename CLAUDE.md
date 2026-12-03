@@ -14610,3 +14610,13 @@ discount reduces the price again (both apply). A warning in the override window 
   depth ignored. The add-on's board, tape, cutting and edgebanding use it; the hinge kit stays 1 set.
   `_tplAddAddonPreset` now keeps a preset line's own scaleBy (default still 'none', so Floating shelf is
   unchanged). Checked: 1000 wide vs 786 ref → board 0.5 → 0.636, tape 4.8 → 5.12; deeper → unchanged.
+- **2026-12-03 — Cabinet type reference pictures** (Rommel: "as the template grows, a reference drawing becomes
+  essential"). Picture button (`_cabRefBtn`) beside the cabinet type on carcass and BOM rows, and "Picture" on
+  each type in Settings › Cabinet Templates → `openCabRef(type)` window (`#ov-cabref`, built on first use):
+  pictures (gallery, up to `CABREF_MAX_PICS`=4), reference size, template contents, add-ons.
+  Supabase `cabinet_ref_images` (type pk, `imgs` jsonb array of JPEG data URLs ≤1400px, legacy `img`; staff read
+  via `app_is_internal()`, Admin/Director write via `app_is_admin_tier()`); fetched per type on open, cached
+  (`_cabRefImgCache`). PDFs: page 1 rendered with pdf.js. No picture → `_cabRefSketch`: 3D view in the style of
+  Rommel's sample (`_cabRefIso`: width down-right 13°, depth up-right 24° ×0.78, doors/drawers, toe-kick, W/D/H)
+  for box cabinets; flat front view (`_cabRefFlat`) for partitions, urinal, cladding/slatwall, tables and the
+  fridge enclosure. Practice mode does not save pictures. What's new + Lami guide updated.
