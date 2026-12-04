@@ -4638,6 +4638,26 @@ const PROFILES = {
           clearsApproved: /s\.approved\s*=\s*false/.test(s1Branch),
         }), { clearsClientApproved: true, clearsApproved: true });
       }
+      /* 2026-12-04, QT-W00000459: a discount request carried only the %, so each approval applied it to
+         whatever scope the quotation was last SAVED with. KJ asked for services five times; each approval
+         landed on materials & hardware (not billed there, ₱0). The scope now travels with the request. */
+      if (typeof window._applyApprovedRequest === 'function' && typeof window._persistApprovedFieldToQuotation === 'function')
+        check('discount approval applies the scope that was requested, live and on the saved state', () => {
+          const w = window;
+          const keep = { sc: JSON.parse(JSON.stringify(w.qDiscScope)), pct: w.qDiscPct, ap: w.qDiscApproved, recalc: w.recalc };
+          let live = null;
+          try {
+            w.recalc = () => {};
+            w.qDiscScope = { materials: true, edgeband: false, hardware: true, services: false, installation: false };
+            w._applyApprovedRequest({ type: 'discount', reqDisc: 10, ctx: 's1',
+              discScope: { materials: false, edgeband: false, hardware: false, services: true, installation: false } });
+            live = JSON.stringify(w.qDiscScope);
+          } finally { w.qDiscScope = keep.sc; w.qDiscPct = keep.pct; w.qDiscApproved = keep.ap; w.recalc = keep.recalc; }
+          const p = w._persistApprovedFieldToQuotation.toString();
+          const disc = p.slice(p.indexOf("type==='discount'"), p.indexOf("type==='override'"));
+          const sp = (w.supaUpsertApprovalRequest || '').toString();
+          return { live, persists: /s\.discScope\s*=/.test(disc), storedInDb: /discScope/.test(sp) };
+        }, { live: JSON.stringify({ materials: false, edgeband: false, hardware: false, services: true, installation: false }), persists: true, storedInDb: true });
       /* Rommel, 2026-08-27, follow-up on QT-C00000006: "if the user requests a signature and no
          one acted on it, and needs to edit and requests unlock, should the [signature] request be
          invalidated?" Yes -- matching his own 2026-08-19 rule (QT-W00000134) that a pending

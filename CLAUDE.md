@@ -14710,3 +14710,12 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
 - **2026-12-03 — hardware catalogue header fixed**: an extra `</div>` had split the title row (controls fell to a
   second line), and the column titles sat outside the scrolling list, so its scrollbar shifted them off their columns.
   Titles are now a sticky row inside the list.
+- **2026-12-04 — discount approval now applies the scope that was asked for** (QT-W00000459, KJ): a discount request
+  carried only the %, so each approval landed on the scope the quotation was last SAVED with. KJ asked for 10% on
+  services five times (4 approved); the saved scope stayed materials+hardware (not billed on that WCLI-subsidiary job),
+  so each approval discounted ₱0 and she re-asked. Requests now carry `discScope` (when a scope is ticked), through all
+  propagation places (creation + NOTIFS, `_apprMergeWithKnown` keys, `supaUpsertApprovalRequest` payload, Supabase read
+  mapping, poll merge, `acceptCounter`/`doApprovalAction` updReq, counter notif). `_applyApprovedRequest` sets
+  `qDiscScope`; `_persistApprovedFieldToQuotation` sets `state.discScope`. DB guard `approval_requests_guard` protects
+  `discScope` like `reqDisc` (migration `approval_guard_protect_disc_scope`). Older requests carry none → unchanged
+  behaviour. Data: pending request `req_1796343665771_r7yw8d` given discScope = services only.
