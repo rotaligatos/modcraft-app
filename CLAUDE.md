@@ -14722,4 +14722,4 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   Deploy: GitHub had an Actions incident; the push (and an empty retrigger commit) started NO Pages run at all.
   Fixed by `gh workflow run deploy-pages.yml -R rotaligatos/modcraft-app --ref main` (the workflow has
   workflow_dispatch) — ran and succeeded. ⚠ If a push shows no run in `gh run list`, dispatch it by hand.
-  Rommel to approve the pending W459 request after reloading; check the discount line is no longer ₱0.00.
+  Confirmed by Rommel 2026-12-04: approved, the scope landed as services only, and the discount shows. Closed.
