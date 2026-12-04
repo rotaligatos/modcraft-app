@@ -14719,3 +14719,7 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   `qDiscScope`; `_persistApprovedFieldToQuotation` sets `state.discScope`. DB guard `approval_requests_guard` protects
   `discScope` like `reqDisc` (migration `approval_guard_protect_disc_scope`). Older requests carry none → unchanged
   behaviour. Data: pending request `req_1796343665771_r7yw8d` given discScope = services only.
+  Deploy: GitHub had an Actions incident; the push (and an empty retrigger commit) started NO Pages run at all.
+  Fixed by `gh workflow run deploy-pages.yml -R rotaligatos/modcraft-app --ref main` (the workflow has
+  workflow_dispatch) — ran and succeeded. ⚠ If a push shows no run in `gh run list`, dispatch it by hand.
+  Rommel to approve the pending W459 request after reloading; check the discount line is no longer ₱0.00.
