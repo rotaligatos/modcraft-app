@@ -14723,3 +14723,20 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   Fixed by `gh workflow run deploy-pages.yml -R rotaligatos/modcraft-app --ref main` (the workflow has
   workflow_dispatch) — ran and succeeded. ⚠ If a push shows no run in `gh run list`, dispatch it by hand.
   Confirmed by Rommel 2026-12-04: approved, the scope landed as services only, and the discount shows. Closed.
+
+## What was changed on 2026-12-04 (session — HATID load photos no maximum, storage copies removed after Drive)
+- Load Checker: at least 3 photos, no upper limit (hatid.html `openLoadSheet`; DB `job_trip_update` max-5 check removed,
+  migration `hatid_load_photos_no_max`). Driver delivery and pick-up release photos stay 3–5.
+- Why Supabase held the photos: every photo is uploaded to bucket `job-media` first, then the server copies it to Google
+  Drive (job_outbox channel 'drive'); the storage copy was never removed (1,478 files / 290 MB on 4 Dec).
+- Now (migration `hatid_media_cleanup`, SCM project): `job-notify-send` v14 records the Drive file id
+  (`job_outbox.external_id`); new edge function `job-media-cleanup` backfills ids for older copies (re-posts to the Apps
+  Script, which answers the existing file's id — no second copy) and removes the storage copy once EVERY drive row for
+  that path has an id and was sent more than `job_notify_settings.media_keep_days` (7) days ago; marks
+  `job_outbox.media_removed_at`. Cron `hatid-media-cleanup` at :23/:53 (`job_media_cleanup_kick`, only when there is work).
+  Files with no drive row (signatures, final copies) are never touched. First run: 48 backfilled, 48 removed; ~1,400 left,
+  about 48 per run, so roughly a day.
+- hatid.html: `mediaLinks` / `driveIdsFor` (RPC `job_media_drive_links`, active staff only) / `mediaThumbHtml`: load,
+  pick-up view, pick-up photo edit and `openMedia` fall back to a "📁 In Google Drive" tile linking to the Drive file.
+  Viewers need access to the Drive folders (owned by the mail-script account). What's new entry added.
+- ⚠ An older deployed Apps Script that does not answer `id` makes backfill stop safely (nothing removed).
