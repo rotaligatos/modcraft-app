@@ -1,0 +1,6 @@
+-- HATID: remove the HATID storage copy of a photo a week after its Google Drive copy is confirmed (applied 2026-12-04,
+-- migration hatid_media_cleanup). The Drive file id is kept in job_outbox.external_id (job-notify-send v14 records it;
+-- edge function job-media-cleanup backfills older copies). HATID opens removed photos from Drive (job_media_drive_links).
+-- Days kept: job_notify_settings.media_keep_days (0 = never remove). Cron: hatid-media-cleanup at :23 and :53.
+-- Full SQL as applied: see migration hatid_media_cleanup in Supabase (functions job_drive_missing_ids,
+-- job_media_cleanup_due, job_media_mark_removed, job_media_drive_links, job_media_cleanup_kick).
