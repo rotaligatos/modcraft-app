@@ -14740,3 +14740,15 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
   pick-up view, pick-up photo edit and `openMedia` fall back to a "📁 In Google Drive" tile linking to the Drive file.
   Viewers need access to the Drive folders (owned by the mail-script account). What's new entry added.
 - ⚠ An older deployed Apps Script that does not answer `id` makes backfill stop safely (nothing removed).
+
+## What was changed on 2026-12-04 (session 2 — HATID: Sales Support can lower a quantity on a delivery ticket)
+- Report (S3617, Michael): "Saving: The item list changed — reload and try again" whenever a quantity was lowered
+  (to split a load across trucks or schedules). `job_ss_lines` checked the ROW count of items + balance; a lower
+  quantity splits one line into two rows (on this delivery + balance), so it always refused. Unticking whole lines worked.
+- Fix (migration `hatid_ss_lines_split_qty`, file `supabase_hatid_ss_lines_split_qty.sql`, HATID project): new
+  `job_ss_line_totals(jsonb)` totals qty per item (description + unit, case/space-insensitive); `job_ss_lines` now refuses
+  only if the items or their total quantities differ from what is stored, and refuses negative quantities. No app change.
+- Tested as Michael in a rolled-back transaction: split saves, merge back saves, a changed total is still refused.
+- S3617 data: Michael worked around it by cancelling and re-uploading as two tickets (104 boards + 2 crates; 96 boards +
+  3,000 m + 2 crates). The first one (326bb31f…) still carries a balance of 96 boards + 3,000 m + 2 crates that duplicates
+  the second ticket — do not send that balance to dispatch.
