@@ -6666,6 +6666,26 @@ const PROFILES = {
             return { charged: Math.round(c.total), wholes: c.rows.map(r => r.whole).join(','), notCharged: n.total, notChargedRows: n.rows.length, lockedOld: old.rows.length };
           } finally { w.qFabMode = keep.m; w.qAreas = keep.a; w.qChargeMatHw = keep.c; w.qMatRoundOn = keep.r; }
         }, { charged: 1605, wholes: '6,5,3', notCharged: 0, notChargedRows: 3, lockedOld: 0 });
+      /* 2026-12-05 (Rommel): "white is 5.6, black 3.1 -- the summary and quotation should show 6 and
+         4", priced at 6 not 5.6; edge band 100.6 lm -> 101. The line itself is rounded; no separate
+         "Rounding" row on the printout. */
+      if (typeof window._matRoundAt === 'function' && typeof window.buildItemizedPrintRows === 'function')
+        check('Rounding shows on the material line itself (6 and 4, priced at 6)', () => {
+          const w = window, keep = { m: w.qFabMode, a: w.qAreas, c: w.qChargeMatHw, r: w.qMatRoundOn, s: w.SERVICES };
+          try {
+            w.qFabMode = 'services'; w.qChargeMatHw = true; w.SERVICES = [];
+            w.qAreas = [{ name: 'Kitchen', items: [], svcItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [],
+              matItems: [{ name: 'White MDF', unit: 'pc', qty: 5.6, price: 1000 }, { name: 'Black MDF', unit: 'pc', qty: 3.1, price: 1000 },
+                         { name: 'Edge band', unit: 'lm', qty: 100.6, price: 10 }] }];
+            const mr = w._materialRoundingTopUps(false);
+            const pC = { ni: true, matRound: mr, rates: { fabCont: 0, fabBuf: 0, outCont: 0, outBuf: 0, outMarkup: 0 } };
+            const html = w.buildItemizedPrintRows(11010, pC);
+            const cell = (q) => html.indexOf('text-align:center">' + q + '</td>') >= 0;
+            return { six: cell(6), four: cell(4), lm101: cell(101), white6000: /6,000\.00/.test(html), black4000: /4,000\.00/.test(html),
+                     band1010: /1,010\.00/.test(html), noRoundingRow: html.indexOf('Rounding to whole') < 0,
+                     summaryQty: w._matRoundQty(5.6, w._matRoundAt(mr, 'm|0|0')) };
+          } finally { w.qFabMode = keep.m; w.qAreas = keep.a; w.qChargeMatHw = keep.c; w.qMatRoundOn = keep.r; w.SERVICES = keep.s; }
+        }, { six: true, four: true, lm101: true, white6000: true, black4000: true, band1010: true, noRoundingRow: true, summaryQty: 6 });
       /* What's new: release ids unique (a reused id would silently never show), and a line marked
          for Quotations/Settings users is not shown to someone without that access. */
       if (Array.isArray(window.WHATS_NEW) && typeof window._wnItems === 'function')
