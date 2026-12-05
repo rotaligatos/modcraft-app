@@ -14810,3 +14810,13 @@ Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
   mode uses sample data). Test `tools/sim_hatid_xfer.mjs`. Not yet used with a real released job.
   Next phases: PRF → Tool Room (+ PMES copy); Acknowledgement Receipt form + client signature in PMES; KEYSTONE label
   for awaiting_so; WCLI flow (Odoo ticket → material request).
+- **2026-12-05 — Phase 2 BUILT.** Tool Room: `adm_user_caps.can_tool_room` (Command Center → KEYSTONE → Warehouse
+  "Tool Room"); `adm_pr_receive` (partial receipts, PRF auto-closes when all arrived; `adm_pr_lines.qty_received`);
+  `adm_pr_record_odoo_po` also allowed for Tool Room. KEYSTONE tab "Order & receive" (was Ready for Odoo) `b4638f4`.
+  PRF stays a general form (charge_to project/opex/capex) — POs are made in Odoo, KEYSTONE only records the number.
+  PMES: `pmes_job_purchases(job)` reference list (no prices). Client-supplied: the 3 Dec CMR slip and the
+  Acknowledgement Receipt are MERGED into one form (Rommel) — "CLIENT MATERIAL RECEIVING SLIP / (Acknowledgement
+  Receipt)", FO-ADMN-07 layout, `ackFormHtml` in screens-inbound.js; `pmes_ack_sign` records a receipt per delivery
+  with the job's CMR number (-2, -3 …), on-screen client signature in pmes-receipts/ack/<job>/. Table `pmes_ack_receipts`.
+  SQL: `supabase_pr_tool_room.sql`, `supabase_pmes_ack_receipt.sql` (+ migration pmes_ack_uses_cmr_number).
+  Still to do: WCLI flow (Odoo ticket → material request in HATID); booklet STS numbers.
