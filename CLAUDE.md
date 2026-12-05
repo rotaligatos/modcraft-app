@@ -14797,3 +14797,16 @@ Warehouse marks the transfer done; receiver checks on actual receipt.
 Built already and kept: payment gate, PRF canvass/approval + Odoo PO number, client-supplied list to PMES,
 per-item receiving check, "Unlock MR + Job Order". Gaps: Order Form, STS + HATID Stock transfer process,
 Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
+- **2026-12-05 — Phase 1 BUILT (`d01efeb`): MSSI Order Form → SO → Stock Transfer Slip.**
+  DB (Modcraft project, migration `stock_transfer_order_form`, file `supabase_stock_transfer.sql`): status `awaiting_so`;
+  columns transfer_flow/order_form_no/so_number/so_entered_by/so_entered_at/sts_no on `adm_material_requests`;
+  trigger `adm_mr_order_form_hold` turns the release's draft→authorized into awaiting_so for MSSI Direct warehouse
+  requests (`adm_needs_order_form`: company mssi + client.type Direct); `adm_mr_process` and `pmes_mr_receive` refuse
+  awaiting_so; service-role-only `adm_xfer_list/_set_so/_transferred` (company codes MSSI/WCLI/CWLI via `adm_xfer_co_ok`).
+  STS numbers `STS-TMP-0001…` (sequence `adm_sts_seq`) — replace with the booklet's series when Rommel has it.
+  HATID project: `job_transfer_scope()` (ss = sales_support or admin/manager; wh = warehouse or admin/manager).
+  Edge function `hatid-transfer` on the Modcraft project (verify_jwt false; checks the HATID token via that RPC).
+  HATID: Delivery-mode tab 🔁 Stock transfer (`loadXfer`, `renderXfer`, `openXferTransfer`, `printXfer`; practice
+  mode uses sample data). Test `tools/sim_hatid_xfer.mjs`. Not yet used with a real released job.
+  Next phases: PRF → Tool Room (+ PMES copy); Acknowledgement Receipt form + client signature in PMES; KEYSTONE label
+  for awaiting_so; WCLI flow (Odoo ticket → material request).
