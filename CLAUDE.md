@@ -14765,3 +14765,35 @@ Board choice, UNDECIDED: (A) one "Boards (all areas)" line; (B) boards split acr
 combined total + a note "optimized across all areas" (Rommel leaned B, worried clients/withdrawal
 react to smaller per-area counts — MRF follows the quotation, so B makes withdrawal match cutting);
 or keep each area at its own full count. Do not build until he decides.
+
+## OPEN (2026-12-05) — material flow after payment, AGREED with Rommel, NOTHING built yet
+Rommel supplied the paper forms: Acknowledgement Receipt (FO-ADMN-07), Board/EBT Requisition = Order Form
+(FO-ADMN-06), Stock Transfer Slip (booklet, serialled, e.g. 0730).
+
+**MSSI Direct client.** KEYSTONE checks payment (50% or the client's terms; built). Once paid it releases:
+- **Order Form** → Sales Support in HATID. Lists the quotation's materials (Modcraft BOM / material list;
+  same list KEYSTONE's MRF already extracts). Reference for the Odoo SO. Sales Support enters the SO number →
+  this CREATES the **Stock Transfer Slip** (carries SO + QT numbers), new HATID process "Stock transfer"
+  beside Delivery and Pick-up. STS replaces today's MRF-to-warehouse path.
+- STS → warehouse + PMES material receiver. Warehouse records what it transferred; partial allowed (some items
+  are produced first); STS stays open until all transferred. Receiver checks each delivery (existing per-item check).
+- STS numbering continues the paper booklet — Rommel to verify the last number used. Until Modcraft↔KEYSTONE is
+  connected, placeholder numbers are fine and get replaced later.
+- **Purchase Request** (outsource; canvass + approval built) → Tool Room, who makes the Odoo PO, receives the
+  goods and marks the PRF complete when everything has arrived (WCLI + MSSI only). A copy → PMES as reference to
+  withdraw from the Tool Room.
+- **Acknowledgement Receipt** (client-supplied list; list already seeded into PMES at release via
+  `pmes_client_materials_seed`) → PMES material receiver / PPIC; client signs in the app or on paper.
+- Job Order → PMES (built). Every form printable.
+
+**WCLI client.** Trigger is Odoo: the sales agent creates the transfer in Odoo. KEYSTONE verifies payment +
+records the SO number, then tells Sales Support (HATID). Sales Support exports the Odoo ticket into HATID. The
+warehouse works from the exported ticket; the PMES material receiver gets it as an STS-like list to check against.
+The SI is issued in Odoo only — it travels physically as paper support; the app does not create it.
+Warehouse marks the transfer done; receiver checks on actual receipt.
+
+**CWLI client:** ON HOLD (different format and flow).
+
+Built already and kept: payment gate, PRF canvass/approval + Odoo PO number, client-supplied list to PMES,
+per-item receiving check, "Unlock MR + Job Order". Gaps: Order Form, STS + HATID Stock transfer process,
+Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
