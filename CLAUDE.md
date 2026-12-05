@@ -14752,3 +14752,16 @@ Rommel's MSSI hardware pricelist (supplier price, discount, free goods) now driv
 - S3617 data: Michael worked around it by cancelling and re-uploading as two tickets (104 boards + 2 crates; 96 boards +
   3,000 m + 2 crates). The first one (326bb31f…) still carries a balance of 96 boards + 3,000 m + 2 crates that duplicates
   the second ticket — do not send that balance to dispatch.
+
+## OPEN (2026-12-05) — several cutting lists into one quotation: Rommel undecided, NOTHING built
+Today: reflecting list B with "Add as another list" re-packs all pieces for the Job Order
+(`_daMergeResults`), but each list's board lines in the quotation keep that list's OWN count
+(`_prodReflectFill` uses the summary of the list being reflected). Quotation/MRF can charge more
+boards than are cut (example: 3 + 2 = 5 quoted, Job Order cuts 4). Workaround today: Import
+client's list takes several files at once (Ctrl-click) → one Cutting List → one analysis.
+Rommel's envisioned add-on: Import with a tick list of files → combine → analyse once → reflect,
+each file/location landing in its own area. Layout of cutting-list mode unchanged.
+Board choice, UNDECIDED: (A) one "Boards (all areas)" line; (B) boards split across areas with the
+combined total + a note "optimized across all areas" (Rommel leaned B, worried clients/withdrawal
+react to smaller per-area counts — MRF follows the quotation, so B makes withdrawal match cutting);
+or keep each area at its own full count. Do not build until he decides.
