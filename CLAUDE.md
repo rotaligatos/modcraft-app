@@ -14837,6 +14837,9 @@ Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
   rounds on its last line only (that line may not be whole; the total is).
 - **Team performance as cards with big photos** (`e674ff4`): `_teamCardHtml`, `.tp-*` CSS, widget default 12×4.
 - **Multi cutting-list consolidation** — still OPEN, Rommel undecided (see the OPEN section above).
+- **Client Material Receiving Slip: REQUIRED + RECEIVED columns** (PMES `ff02548`): `ackFormHtml` shows the quotation's
+  quantity next to what was received (blank until the receipt is confirmed, bold once counted), like the PMES
+  client-supplied view; short/damaged/wrong notes stay in Particulars. A job with no quotation prints a blank CLIENT.
 - **Stock transfer flow, phases 1–3** (see the dated bullets above): MSSI Order Form → SO → Stock Transfer Slip;
   Tool Room on PRFs; one client-material form; WCLI Odoo ticket. CWLI on hold.
 - Lessons: Supabase's gateway hangs on a malformed bearer token before the function runs (real tokens fine).
