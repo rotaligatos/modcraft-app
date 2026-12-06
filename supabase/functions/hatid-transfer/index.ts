@@ -6,6 +6,7 @@
 // act with the service role through the adm_xfer_* functions, which re-check company scope.
 //   what = list                         -> Sales Support or warehouse
 //   what = set_so      {mr, so}         -> Sales Support only: SO number turns the Order Form into a Stock Transfer Slip
+//   what = load_ticket {mr, so, si, ticket, lines} -> Sales Support only: WCLI — the exported Odoo ticket's items become the list
 //   what = transferred {mr, lines}      -> warehouse only: what was transferred to PMES (partial allowed)
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
@@ -84,6 +85,13 @@ Deno.serve(async (req) => {
     if (what === "set_so") {
       if (!me.ss) return json({ error: "Only Sales Support enters the SO number." }, 403);
       const data = await rpc("adm_xfer_set_so", { p_mr: String(a.mr || ""), p_so: String(a.so || ""), p_actor: me.name, p_cos: me.ss_cos });
+      return json({ me: who, data });
+    }
+    if (what === "load_ticket") {
+      if (!me.ss) return json({ error: "Only Sales Support loads the Odoo ticket." }, 403);
+      const lines = Array.isArray(a.lines) ? a.lines.slice(0, 500).map((l: any) => ({ item: String(l?.item || "").slice(0, 300), qty: Number(l?.qty), unit: String(l?.unit || "").slice(0, 40) })) : [];
+      const data = await rpc("adm_xfer_load_ticket", { p_mr: String(a.mr || ""), p_so: String(a.so || ""), p_si: String(a.si || ""), p_ticket: String(a.ticket || "").slice(0, 120),
+        p_lines: lines, p_actor: me.name, p_cos: me.ss_cos });
       return json({ me: who, data });
     }
     if (what === "transferred") {

@@ -27,7 +27,9 @@ window.supabase = { createClient(){ return {
 
 // Fake bridge: one Order Form waiting for the SO.
 const DB = [{ id: 'm1', order_form_no: 'OF-00001', status: 'awaiting_so', serial: 'QT-M00000500', company: 'Module System and Services, Inc.', client: 'Test Client', project: 'Kitchen',
-  lines: [{ id: 'l1', no: 1, item: 'White PB 4x8', unit: 'pc', qty: 6, issued: 0, received: 0 }, { id: 'l2', no: 2, item: 'Edge band', unit: 'lm', qty: 101, issued: 0, received: 0 }] }];
+  lines: [{ id: 'l1', no: 1, item: 'White PB 4x8', unit: 'pc', qty: 6, issued: 0, received: 0 }, { id: 'l2', no: 2, item: 'Edge band', unit: 'lm', qty: 101, issued: 0, received: 0 }] },
+  { id: 'w1', flow: 'odoo_ticket', gate_so: 'S80777', status: 'awaiting_so', serial: 'QT-W00000700', company: 'World Class Laminate, Inc.', client: 'WCLI Client', project: 'Office',
+    lines: [{ id: 'q1', no: 1, item: 'Quotation line', unit: 'pc', qty: 1, issued: 0, received: 0 }] }];
 let ROLE = { ss: true, wh: false }; const calls = [];
 
 let fails = 0; const ok = (c, m) => { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; };
@@ -41,6 +43,7 @@ await page.route('https://nkpekroogqsmfilypowd.supabase.co/functions/v1/hatid-tr
   const b = JSON.parse(r.request().postData() || '{}'); calls.push({ ...b, auth: r.request().headers().authorization });
   const m = DB.find(x => x.id === b.args?.mr);
   if (b.what === 'set_so'){ m.so_number = b.args.so; m.sts_no = 'STS-TMP-0001'; m.status = 'authorized'; return r.fulfill({ json: { me: ROLE, data: { sts_no: m.sts_no } } }); }
+  if (b.what === 'load_ticket'){ m.lines = b.args.lines.map((l, i) => ({ id: 't' + i, no: i + 1, item: l.item, unit: l.unit, qty: l.qty, issued: 0, received: 0 })); m.so_number = b.args.so; m.si_number = b.args.si; m.sts_no = 'STS-TMP-0002'; m.status = 'authorized'; return r.fulfill({ json: { me: ROLE, data: { sts_no: m.sts_no, lines: m.lines.length } } }); }
   if (b.what === 'transferred'){ b.args.lines.forEach(a => { m.lines.find(l => l.id === a.id).issued = a.qty; }); m.status = 'partially_issued'; return r.fulfill({ json: { me: ROLE, data: { status: m.status } } }); }
   return r.fulfill({ json: { me: ROLE, data: DB } });
 });
@@ -60,9 +63,22 @@ const so = calls.find(c => c.what === 'set_so');
 ok(so && so.args.mr === 'm1' && so.args.so === 's80123' && so.auth === 'Bearer T', 'SO sent to the bridge with the HATID sign-in');
 ok(await page.locator('[data-xf-tr]').count() === 0, 'Sales Support cannot record warehouse transfers');
 
+// WCLI: load the exported Odoo ticket (pasted)
+await page.click('[data-xf-tk="w1"]');
+const NL = String.fromCharCode(10), TAB = String.fromCharCode(9);
+const T = (so, si, rows) => [`${so} (#123)`, 'Ref. Sales Order', so, 'SI Reference:', si, 'Order Line'].join(NL) + NL
+  + rows.map(([d, q, u]) => [so, '1', d, 'x', q, 'x', '0', 'x', 'x', u, 'x', '100'].join(TAB)).join(NL);
+await page.fill('#xt-paste', T('S80999', 'SI-1', [['Wrong item', 1, 'pc']])); await page.dispatchEvent('#xt-paste', 'input');
+ok(await page.locator('#xt-save').isDisabled() && (await page.textContent('#xt-prev')).includes('not S80777'), 'A ticket for another SO is refused');
+await page.fill('#xt-paste', T('S80777', 'SI-555', [['Warm White PB 4x8', 10, 'Units'], ['Edgeband WW', 50, 'm']])); await page.dispatchEvent('#xt-paste', 'input');
+ok(!(await page.locator('#xt-save').isDisabled()) && (await page.inputValue('#xt-si')) === 'SI-555', 'Ticket read: items shown, SI filled in from the ticket');
+await page.click('#xt-save'); await page.waitForFunction(() => document.body.innerText.includes('STS-TMP-0002'));
+const lt = calls.find(c => c.what === 'load_ticket');
+ok(lt && lt.args.so === 'S80777' && lt.args.si === 'SI-555' && lt.args.lines.length === 2 && lt.args.lines[0].item === 'Warm White PB 4x8' && lt.args.lines[0].qty === 10, 'Ticket items, SO and SI sent to the bridge');
+
 ROLE = { ss: false, wh: true };
 await page.evaluate(() => loadXfer()); await page.waitForSelector('[data-xf-tr]');
-await page.click('[data-xf-tr]');
+await page.click('[data-xf-tr="m1"]');
 await page.fill('[data-xf-l="l1"]', '6'); await page.click('#xf-tr-save');
 await page.waitForFunction(() => document.body.innerText.includes('Partly transferred'));
 const tr = calls.find(c => c.what === 'transferred');
