@@ -3,6 +3,28 @@
 ## What this project is
 A single-file HTML quotation management app for **World Class Laminate, Inc. / RTMO Digital School** (interior fit-out / modular furniture company based in the Philippines). No server — the entire app is one file (`index.html`) deployed on **GitHub Pages** and embedded in a **Google Site**. All data persists in **Google Sheets** and **Google Drive** via the Google Sheets API and Drive API using OAuth 2.0.
 
+## ⚠ PMES depends on this app — check before changing these (added 2026-12-06)
+
+The PMES app (GitHub `rotaligatos/PMES`, same Supabase project `nkpekroogqsmfilypowd`) reads Admin and
+quotation data directly. Its **Receiving** screen (material receiving person) is built on these:
+
+- **Material requests** — `adm_material_requests` (`stream` warehouse / purchase, `status` incl. `awaiting_so`,
+  `pmes_job_id`, `transfer_flow`, `order_form_no`, `so_number`, `sts_no`, `si_number`, `ticket_ref`) and
+  `adm_mr_lines` (`qty`, `qty_issued` = what PMES shows as **Expected**, `item_name`, `color`, `thickness_mm`,
+  `unit`, `category`, and the receive / QA fields PMES writes: `qty_received`, `receive_*`, `qa_*`).
+- **Stock Transfer Slip flow** (`adm_transfer_flow`, `adm_xfer_set_so`, `adm_xfer_transferred`): PMES titles
+  warehouse stock by `sts_no` (shown as-is; `STS-TMP-…` is a placeholder until the real numbering).
+- **Client-supplied materials** — `quotation_states.state.clientSupplyMat` / `clientSupplyMatList`
+  (seeded into `pmes_client_materials` by `pmes_client_materials_seed`).
+- PMES reads them through `pmes_job_mrs(job)` and `pmes_materials_inbox(company)`; receiving writes go
+  through `pmes_mr_receive` / `pmes_client_mat_receive`.
+
+**If you rename, drop or change the meaning of any of these, or add a new status, tell Rommel that PMES
+Receiving must be checked**, and note it in the PMES project. PMES-side notes: `CLAUDE.md` in `rotaligatos/PMES`.
+
+Outdated warnings further down: the notes saying PMES has no sign-in and its `pmes_*` tables are anon-readable
+are **no longer true** — PMES requires sign-in, and as of 2026-12-06 no `pmes_*` table has an anon policy.
+
 ## Live URLs
 - **GitHub repo:** https://github.com/rotaligatos/modcraft-app
 - **Live app (GitHub Pages):** https://rotaligatos.github.io/modcraft-app/
