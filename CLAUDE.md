@@ -14828,3 +14828,32 @@ Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
   job materials (pmes_job_materials re-created per new line); STS-TMP number assigned; then warehouse/PMES as MSSI.
   Columns `si_number`, `ticket_ref`. SQL `supabase_stock_transfer_wcli.sql`. Test `tools/sim_hatid_xfer.mjs` (12 checks).
   CWLI: on hold. Remaining: booklet STS number series; first real releases.
+
+## What was changed on 2026-12-05/06 (session — material rounding on the line, Team performance cards, stock transfer flow)
+- **Rounding to whole units shown on the line itself** (`fdd4164`): white 5.6 → 6, black 3.1 → 4, edge band 100.6 lm →
+  101, priced at the whole figure. `_materialRoundingTopUps` rows carry `loc` (last line the kind appears on);
+  `_matRoundAt`, `_matRoundQty`; screen summary (both stages) and the itemized printout round that line; no separate
+  "Rounding" row. Kept as one line only for BOM mode and outsourced items on screen. A kind on lines in several areas
+  rounds on its last line only (that line may not be whole; the total is).
+- **Team performance as cards with big photos** (`e674ff4`): `_teamCardHtml`, `.tp-*` CSS, widget default 12×4.
+- **Multi cutting-list consolidation** — still OPEN, Rommel undecided (see the OPEN section above).
+- **Stock transfer flow, phases 1–3** (see the dated bullets above): MSSI Order Form → SO → Stock Transfer Slip;
+  Tool Room on PRFs; one client-material form; WCLI Odoo ticket. CWLI on hold.
+- Lessons: Supabase's gateway hangs on a malformed bearer token before the function runs (real tokens fine).
+  Another session edited PMES the same day — always `git pull --rebase` before pushing PMES, and check for
+  overlapping features (the CMR slip) before adding a new form. Sequences are not rolled back by a test
+  transaction — reset them (`setval(...,1,false)`) after testing.
+
+# OPEN — updated 2026-12-06 — THIS IS THE AUTHORITATIVE LIST
+## Waiting on Rommel
+- **Booklet numbers**: last STS number used (and the Acknowledgement Receipt / Order Form series if they should follow
+  paper). Until then STS-TMP-0001…, OF-00001…, CMR-YYMMDD-NNN.
+- **Tick "Tool Room"** for the Tool Room person (Command Center → KEYSTONE). Nobody has it yet.
+- **CWLI material flow** (different format) — on hold.
+- **Multiple cutting lists in one quotation** — board choice A/B undecided; do not build.
+## Watch (built, tested with stand-ins, not used for real yet)
+First real MSSI Direct release (Order Form → SO in HATID), first WCLI release (Odoo ticket upload — the file path is
+untested live), first Tool Room receipt, first client signature on the receiving slip.
+## Carried forward
+Clear User Roles R1 (Claude key) once desktop drawing analysis shows in usage · approvers turn on phone alerts ·
+rotate the Wufoo API key · CWLI company price lists (parked) · "By cabinet type" print (parked).
