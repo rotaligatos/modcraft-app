@@ -14820,3 +14820,11 @@ Tool Room role/PRF completion, PRF/AR documents in PMES, AR signature.
   with the job's CMR number (-2, -3 …), on-screen client signature in pmes-receipts/ack/<job>/. Table `pmes_ack_receipts`.
   SQL: `supabase_pr_tool_room.sql`, `supabase_pmes_ack_receipt.sql` (+ migration pmes_ack_uses_cmr_number).
   Still to do: WCLI flow (Odoo ticket → material request in HATID); booklet STS numbers.
+- **2026-12-06 — Phase 3 BUILT: WCLI flow (`8c51941`, KEYSTONE `odoo_ticket` label).** `adm_transfer_flow(serial)`:
+  MSSI Direct → order_form; WCL (any type) → odoo_ticket; the release trigger holds both as awaiting_so.
+  `adm_xfer_load_ticket` (service role, via bridge action `load_ticket`): Sales Support pastes the Odoo ticket page or
+  uploads the export in HATID (`openXferTicket`, reuses parseOdooTicket / readTicketWorkbook); ticket SO must equal the
+  gate's `odoo_so` (if set); SI number required (reference only); ticket items REPLACE the MRF lines and the PMES
+  job materials (pmes_job_materials re-created per new line); STS-TMP number assigned; then warehouse/PMES as MSSI.
+  Columns `si_number`, `ticket_ref`. SQL `supabase_stock_transfer_wcli.sql`. Test `tools/sim_hatid_xfer.mjs` (12 checks).
+  CWLI: on hold. Remaining: booklet STS number series; first real releases.
