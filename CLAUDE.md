@@ -14882,3 +14882,15 @@ untested live), first Tool Room receipt, first client signature on the receiving
 ## Carried forward
 Clear User Roles R1 (Claude key) once desktop drawing analysis shows in usage · approvers turn on phone alerts ·
 rotate the Wufoo API key · CWLI company price lists (parked) · "By cabinet type" print (parked).
+
+## What was changed on 2026-12-09 (session — voiding asks what happens to the order)
+SHELV Furniture (Doc Migs): 7 old orders sat in New/On going. Their quotations were voided because the client sent new
+measurements and a new MSRF, and a void always put the order back to New. #9052 also stayed On going because it held a
+draft key from an earlier session that the void (matching by number) never found.
+- Void window (`ov-void-quotation`) now asks, when the quotation has an open order: **Still needs a quotation** (back to
+  New, as before) or **Replaced or not needed** (order Cancelled, kept, logged with the void reason). No default; void is
+  refused until picked. Works for the quotation's own Void and Project List delete-voids (`_voidSerials(list,reason,mode)`).
+- `_openOrdersForQuotation(ref, orderId)` = the matching rule; `_releaseOrdersForQuotation(ref,why,orderId,mode,reason)`.
+  An order holding a draft key is now matched by the quotation's source order (list voids pass `e.sourceOrder`).
+- Smoke check added; two existing void checks now pick a choice.
+- Data NOT changed: the 7 SHELV orders (#9050, 9052, 9053, 9054, 9080, 9081, 9082) still need Cancel pressed in Orders.

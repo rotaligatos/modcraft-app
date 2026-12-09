@@ -63,6 +63,27 @@ const PROFILES = {
       if (typeof window._serialRoot === 'function')
         check('_serialRoot strips option + revision suffix',
               () => window._serialRoot('QT-M00000012-3.R1'), 'QT-M00000012');
+      /* 2026-12-09: voiding asks what happens to the order. 'cancel' cancels it (replaced by a new
+         order form); 'release' puts it back to New. An order still holding an old draft key is found
+         by the order number the quotation came from (SHELV #9052). */
+      if (typeof window._openOrdersForQuotation === 'function')
+        check('void: order cancelled or released, draft-key order found by its order number', () => {
+          const savePO = window.pendingOrders, saveSet = window._setOrderStatus, saveLog = window.logActivity;
+          const set = [];
+          try {
+            window.pendingOrders = [
+              { id: '1', status: 'In Progress', quotSerial: 'QT-W00000999' },
+              { id: '2', status: 'In Progress', quotSerial: 'DRAFT-aaaaaa' },
+              { id: '3', status: 'Archived', quotSerial: 'QT-W00000999' },
+              { id: '4', status: 'In Progress', quotSerial: 'QT-W00000888' }];
+            window._setOrderStatus = (id, st, s) => set.push(id + ':' + st + ':' + s);
+            window.logActivity = () => {};
+            const found = window._openOrdersForQuotation('QT-W00000999', '2').map(o => o.id);
+            const c = window._releaseOrdersForQuotation('QT-W00000999.R1', 'x', '2', 'cancel', 'new MSRF');
+            const wrap = document.getElementById('void-order-wrap');
+            return [found, c, set, !!wrap];
+          } finally { window.pendingOrders = savePO; window._setOrderStatus = saveSet; window.logActivity = saveLog; }
+        }, [['1','2'], ['1','2'], ['1:Cancelled:QT-W00000999.R1','2:Cancelled:QT-W00000999.R1'], true]);
       /* 2026-11-28: the main app registers app-sw.js (keeps a copy so it opens on a slow line);
          sw.js, which caches nothing, stays for approve/HATID/Command Center. */
       if (typeof window._registerAppServiceWorker === 'function')
@@ -6969,6 +6990,7 @@ const PROFILES = {
         w.confirmVoidQuotation();                                    // no reason → refused
         const refused = !w.qVoided;
         document.getElementById('void-reason').value = 'Made twice by mistake';
+        document.querySelector('input[name="void-order"][value="release"]').checked = true;
         w.confirmVoidQuotation();
         const st = w._computeQuotationStatus();
         w.updateLockUI();
@@ -7016,10 +7038,14 @@ const PROFILES = {
         w.confirmVoidQuotation();
         const needsReason = !stored.voided;
         document.getElementById('void-reason').value = 'Duplicate';
+        const asksOrder = document.getElementById('void-order-wrap').style.display !== 'none';
+        w.confirmVoidQuotation();                       // no order choice yet: refused
+        const needsChoice = !stored.voided && document.getElementById('void-order-err').style.display === 'block';
+        document.querySelector('input[name="void-order"][value="release"]').checked = true;
         w.confirmVoidQuotation();
         return new Promise(res => setTimeout(res, 50)).then(() => {
           const row = w.dirData[0];
-          const out = { modal, warned, needsReason, deleted, voided: stored.voided === true, reason: stored.voidReason, by: stored.voidedBy,
+          const out = { modal, warned, needsReason, asksOrder, needsChoice, deleted, voided: stored.voided === true, reason: stored.voidReason, by: stored.voidedBy,
             saved: !!(upserted && upserted.voided), rowStatus: row.status, shown: w._displayStatus(row),
             logged: logs.some(l => l.indexOf('QT-W00000901|Quotation VOIDED: QT-W00000901 — Acme') === 0 && /Reason: Duplicate/.test(l)),
             order: w.pendingOrders[0].status + ':' + (w.pendingOrders[0].quotSerial || '-'),
@@ -7036,7 +7062,7 @@ const PROFILES = {
           return out;
         });
         };
-        const _vWant = { modal: true, warned: true, needsReason: true, deleted: 0, voided: true, reason: 'Duplicate', by: 'Tester', saved: true, rowStatus: 'Voided', shown: 'Voided',
+        const _vWant = { modal: true, warned: true, needsReason: true, asksOrder: true, needsChoice: true, deleted: 0, voided: true, reason: 'Duplicate', by: 'Tester', saved: true, rowStatus: 'Voided', shown: 'Voided',
            logged: true, order: 'Pending:-', counted: 0, alreadySaid: true, listCleared: true };
         try { const got = await _vRun(); out.push({ label: _vLabel, got, want: _vWant, ok: JSON.stringify(got) === JSON.stringify(_vWant) }); }
         catch (e) { out.push({ label: _vLabel, err: String(e).slice(0,120), ok: false }); }
