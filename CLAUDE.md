@@ -14908,3 +14908,16 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
 - **Daily delivery summary email as tables**: `job_daily_html(date, company, kind, partial)` / `job_daily_html_save(...)`, called from
   `job_daily_tick` and `job_daily_enqueue`; same `job_report_html` table, keys `daily`, `daily_auto`, `daily_followup`.
   `job-notify-send` v16 uses it for `REPORT_KINDS`. Chat stays text. Migration `hatid_daily_summary_email_table`.
+
+## What was changed on 2026-12-10 (HATID — formatted pick-up Excel, slab / MSSI tags)
+- **Pick-up › Report › Export to Excel** rebuilt with ExcelJS 4.4.0 (`vendor/exceljs-4.4.0.min.js`, `loadExcelJs`), because SheetJS community
+  can't write styles or frozen headings. SheetJS is still the reader, and still writes the delivery report, ticket template and rates file.
+  `xjSheet(wb, { name, title, sub, cols, rows })`: title, context line, heading row 4 frozen, filter buttons, real dates / Manila times / numbers,
+  A4 landscape fitted to width. No merged cells. (`xlTime` is an older, unrelated helper — hence the `xj` prefix.)
+- **`pkContents(order, taken)`** = slab / slab qty / MSSI of one release, from the lines actually taken (`pk_visit_orders.taken`), else the ticket's lines.
+  Slab = the word "slab" in the item; MSSI = an "MSSI Service" or "Cutting Services" line (Rommel: cutting is MSSI work) or `mssi_qt`. Adhesive and fabrication lines are neither.
+- Tag (`pkHasLbl`: Slab / MSSI service / Slab + MSSI service) beside the SO plus the items behind it (`what`, prefixed with the SO when a visit has several) — on screen and in the SOs and Pick-ups in detail sheets; blank = neither.
+- Pick-ups in detail (screen): filter, text left-aligned, times without the repeated date, sticky heading.
+- **Type** (Scheduled / Same-day / Walk-in, from the tickets) on screen and in the Excel detail and SOs sheets; courier rider is its own column, so it no longer hides the type.
+- New Excel sheet **Slab and MSSI** compares them with the other pick-ups. Practice p-report has a step for it. No database change.
+- Test: `tools/sim_hatid_pk_excel.mjs`.
