@@ -67,32 +67,34 @@ const r = await page.evaluate(async (REAL) => {
   state.me = { ...state.me, role: 'admin', companies: null }; switchView('pk-report'); await new Promise(r => setTimeout(r, 600));
   if (REAL){ $('pkr-from').value = REAL.pk_visits.map(v => v.queue_day).sort()[0]; $('pkr-to').value = day; }
   state.pkrType = ''; await loadPkReport(); await new Promise(r => setTimeout(r, 300));
-  if (!pkContents({ lines: [{ i: 0, desc: 'Cutting Services', qty: 1 }] }, [{ i: 0, qty: 1 }]).mssi) throw new Error('Cutting Services must count as MSSI');
+  const tag = (company, desc) => pkHasLbl(pkContents({ company, lines: [{ i: 0, desc, qty: 1 }] }, [{ i: 0, qty: 1 }]));
+  const tags = [tag('WCLI', 'Cutting Services'), tag('MSSI', 'Lamination Service'), tag('CWLI', 'Cutting Services'), tag('CWLI', 'Gluing Services'), tag('WCLI', 'Steintek Service - Polishing'), tag('WCLI', 'Solid Surface Fabrication')].join();
   const V2 = Object.fromEntries(state.pkRep.visitRows.map(v => [v.nums, [v.slab, v.slabs, v.mssi]]));
   const pick = h => { const e = $('pkr-d-has'); e.value = h; e.dispatchEvent(new Event('change')); return document.querySelectorAll('#pkr-d-tbl tbody tr').length; };
   const n = { slab: pick('slab'), mssi: pick('mssi'), none: pick('none'), all: pick('') };
-  return { V2, n, first: document.querySelector('#pkr-d-tbl tbody tr').innerText.split('\t') };
+  return { tags, V2, n, first: document.querySelector('#pkr-d-tbl tbody tr').innerText.split('\t') };
 }, REAL);
 const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#pkr-xls')]);
 const out = process.env.OUT || path.join((await import('os')).tmpdir(), 'hatid-pk-excel.xlsx'); await dl.saveAs(out);
 const X = require('../vendor/xlsx-0.18.5.full.min.js'), wb = X.read(fs.readFileSync(out), { cellDates: false, cellNF: true, cellStyles: true });
 console.log('  file:', out, '\n  sheets:', wb.SheetNames.join(' | '));
-ok(['Summary', 'Scheduled vs same-day', 'Slab and MSSI', 'SOs', 'Pick-ups in detail', 'By day', 'Balances'].join() === wb.SheetNames.join(), 'every sheet is there');
+ok(['Summary', 'Scheduled vs same-day', 'Slab and services', 'SOs', 'Pick-ups in detail', 'By day', 'Balances'].join() === wb.SheetNames.join(), 'every sheet is there');
 ok(wb.SheetNames.every(n => wb.Sheets[n].A1?.v && wb.Sheets[n].A4?.v && (wb.Sheets[n]['!cols'] || []).every(c => !c || c.width > 5)), 'every sheet: title, heading row at 4, column widths set');
+ok(r.tags === 'MSSI service,MSSI service,CWLI service,CWLI service,,', 'the service follows the ticket company; Steintek and fabrication are not tagged');
 if (!REAL){
   ok(JSON.stringify(r.V2) === JSON.stringify({ 'P1-001': [true, 3, false], 'P1-002': [false, 0, true], 'P1-003': [false, 0, false], 'P1-004': [true, 2, false], 'P1-005': [false, 0, false] }), 'tags follow what was taken; adhesive is not a slab; unticked lines ignored');
   ok(r.n.slab === 2 && r.n.mssi === 1 && r.n.none === 2 && r.n.all === 5, 'screen filter: 2 slab, 1 MSSI, 2 neither, 5 all');
   const D = wb.Sheets['Pick-ups in detail'], rows = X.utils.sheet_to_json(D, { header: 1, range: 3, raw: true }), H = rows[0].map(h => h.replace(/\n/g, ' ')), at = (q, h) => rows.find(x => x[H.indexOf('Queue no.')] === q)[H.indexOf(h)];
-  ok(at('P1-001', 'Slab / MSSI') === 'Slab' && at('P1-001', 'Slab qty') === 3 && at('P1-002', 'Slab / MSSI') === 'MSSI service' && at('P1-003', 'Slab / MSSI') == null, 'Excel has the same tags');
-  ok(at('P1-001', 'Slab / MSSI items') === '3 × Pearl Gray 12mmx3.05Mx0.76m Regular Solid Slab' && at('P1-002', 'Slab / MSSI items') === 'MSSI Service QT-W00000340', 'and names the items');
+  ok(at('P1-001', 'Slab / service') === 'Slab' && at('P1-001', 'Slab qty') === 3 && at('P1-002', 'Slab / service') === 'MSSI service' && at('P1-003', 'Slab / service') == null, 'Excel has the same tags');
+  ok(at('P1-001', 'Slab / service items') === '3 × Pearl Gray 12mmx3.05Mx0.76m Regular Solid Slab' && at('P1-002', 'Slab / service items') === 'MSSI Service QT-W00000340', 'and names the items');
   ok(Math.abs(at('P1-001', 'Arrived') % 1 - (8 * 60 + 5) / 1440) < 1e-6 && Math.abs(at('P1-001', 'Released') % 1 - (13 * 60 + 17) / 1440) < 1e-6 && Number.isInteger(at('P1-001', 'Date')), 'real Excel dates, times on the Manila clock');
   ok(at('P1-001', 'Odoo ticket') === 29195 && at('P1-002', 'Min per SO') === 44 && D['!autofilter'], 'numbers are numbers; filter buttons on');
   ok(at('P1-001', 'Type') === 'Scheduled' && at('P1-002', 'Type') === 'Same-day' && at('P1-004', 'Type') === 'Walk-in' && at('P1-005', 'Type') === 'Scheduled' && at('P1-005', 'Courier rider') === 'Yes', 'Type: scheduled / same-day / walk-in; a courier keeps the ticket type');
-  const S = X.utils.sheet_to_json(wb.Sheets.SOs, { header: 1, range: 3, raw: true }), ti = S[0].indexOf('Type'), tg = S[0].indexOf('Slab / MSSI');
+  const S = X.utils.sheet_to_json(wb.Sheets.SOs, { header: 1, range: 3, raw: true }), ti = S[0].indexOf('Type'), tg = S[0].indexOf('Slab / service');
   ok(S.slice(1).map(x => x[ti]).join() === 'Scheduled,Same-day,Scheduled,Walk-in,Scheduled', 'SOs sheet: same types');
   ok(S.slice(1).map(x => x[tg] || '').join() === 'Slab,MSSI service,,Slab,', 'SOs sheet: slab / MSSI per SO');
-  const G = X.utils.sheet_to_json(wb.Sheets['Slab and MSSI'], { header: 1, range: 4, raw: true });
-  ok(G[0].slice(1, 7).join() === '2,5,2,2,0,1' && G[1].slice(1, 7).join() === '1,0,1,0,1,0' && G[3][1] === 5, 'Slab and MSSI sheet adds up');
+  const G = X.utils.sheet_to_json(wb.Sheets['Slab and services'], { header: 1, range: 4, raw: true });
+  ok(G[0].slice(1, 7).join() === '2,5,2,2,0,1' && G[1].slice(1, 7).join() === '1,0,1,0,1,0' && G[2][1] === 0 && G[4][1] === 5, 'Slab and services sheet adds up');
 } else console.log(r.n, r.first);
 if (process.env.SHOT){ await page.evaluate(() => document.getElementById('pkr-detail').scrollIntoView()); await page.screenshot({ path: process.env.SHOT }); }
 ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' / ') : ''));

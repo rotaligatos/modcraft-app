@@ -14911,13 +14911,14 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
 
 ## What was changed on 2026-12-10 (HATID — formatted pick-up Excel, slab / MSSI tags)
 - **Pick-up › Report › Export to Excel** rebuilt with ExcelJS 4.4.0 (`vendor/exceljs-4.4.0.min.js`, `loadExcelJs`), because SheetJS community
-  can't write styles or frozen headings. SheetJS is still the reader, and still writes the delivery report, ticket template and rates file.
+  can't write styles or frozen headings. SheetJS is still the reader, and still writes the ticket template and rates file.
   `xjSheet(wb, { name, title, sub, cols, rows })`: title, context line, heading row 4 frozen, filter buttons, real dates / Manila times / numbers,
   A4 landscape fitted to width. No merged cells. (`xlTime` is an older, unrelated helper — hence the `xj` prefix.)
 - **`pkContents(order, taken)`** = slab / slab qty / MSSI of one release, from the lines actually taken (`pk_visit_orders.taken`), else the ticket's lines.
-  Slab = the word "slab" in the item; MSSI = an "MSSI Service" or "Cutting Services" line (Rommel: cutting is MSSI work) or `mssi_qt`. Adhesive and fabrication lines are neither.
-- Tag (`pkHasLbl`: Slab / MSSI service / Slab + MSSI service) beside the SO plus the items behind it (`what`, prefixed with the SO when a visit has several) — on screen and in the SOs and Pick-ups in detail sheets; blank = neither.
+  Slab = the word "slab" in the item; Service = any "… Service(s)" line or `mssi_qt`, except Steintek (another company); **whose service follows the ticket's company** (Rommel): WCLI/MSSI ticket → MSSI service, CWLI ticket → CWLI service (`h.mssi` / `h.cwli`). Adhesive and fabrication lines are neither.
+- Tag (`pkHasLbl`: Slab, MSSI service, CWLI service, or Slab + service) beside the SO plus the items behind it (`what`, prefixed with the SO when a visit has several) — on screen and in the SOs and Pick-ups in detail sheets; blank = neither.
 - Pick-ups in detail (screen): filter, text left-aligned, times without the repeated date, sticky heading.
 - **Type** (Scheduled / Same-day / Walk-in, from the tickets) on screen and in the Excel detail and SOs sheets; courier rider is its own column, so it no longer hides the type.
-- New Excel sheet **Slab and MSSI** compares them with the other pick-ups. Practice p-report has a step for it. No database change.
-- Test: `tools/sim_hatid_pk_excel.mjs`.
+- New Excel sheet **Slab and services** compares them with the other pick-ups. Practice p-report has a step for it. No database change.
+- **Delivery › Reports › Excel** (`exportDlExcel`) uses the same `xjSheet` layout: Scorecard + Deliveries, types in `DL_XJ`, two-line headings in `DL_XH`; the CSV keeps plain `dlExportCols`. No cost columns for people who may not see costs.
+- Tests: `tools/sim_hatid_pk_excel.mjs`, `tools/sim_hatid_dl_excel.mjs`.
