@@ -14905,3 +14905,6 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
   saves one copy per company per day in `job_report_html` (14 days kept, service role only) and `job-notify-send` v15 uses it
   for kind `pickup_noshow` emails, falling back to the text. Chat stays text. Gmail clips emails over ~102 KB (~90 rows).
   Migrations `hatid_noshow_email_table`, `hatid_noshow_email_table_tick` (definitions live in the database).
+- **Daily delivery summary email as tables**: `job_daily_html(date, company, kind, partial)` / `job_daily_html_save(...)`, called from
+  `job_daily_tick` and `job_daily_enqueue`; same `job_report_html` table, keys `daily`, `daily_auto`, `daily_followup`.
+  `job-notify-send` v16 uses it for `REPORT_KINDS`. Chat stays text. Migration `hatid_daily_summary_email_table`.
