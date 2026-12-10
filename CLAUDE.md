@@ -14929,3 +14929,16 @@ Fleet's usual driver / helper / phone never reached the loading screen: its list
   `openLoadSheet` and `openTripSheet`. Option values: staff id, `f:<truck id>`, `x` (typed). "Use the usual crew" button; picking a driver fills helper and contact.
 - DB `job_trip_update`: locking now accepts a driver without an account on company trucks too (`supabase_hatid_fleet_drivers.sql`, applied). Such a trip is marked departed by the office on the Trip sheet.
 - Unchanged: a drop the warehouse has not ticked prepared still can't be checked or locked. Test `tools/sim_hatid_fleet_drivers.mjs`.
+
+## What was changed on 2026-12-10 (HATID — outside truckers: records, sign-in and limits; step 2 of 3)
+Rommel: drivers of outside truckers get their own sign-in, owners their own view. Step 1 = first phone tracker; step 3 = owner's map, availability, driver change (NOT built).
+- **They never get a Supabase login or a `job_staff` row.** The HATID project is shared, and several tables of the other apps trust any signed-in user; the Driver (`field`) role also
+  reads all jobs of its company. They use `trucker.html` (no supabase-js): mobile number or email + 6-digit passcode → `tk_login` → token (30 days, stored hashed) → `tk_home(token)`.
+- DB `supabase_hatid_truckers.sql` (applied): `truckers`, `trucker_trucks` (whose truck; separate from the rate card), `trucker_users` (owner | driver), `trucker_sessions`, `trucker_log`;
+  RLS on, no policies, no grants. 5 wrong tries = 15-minute lock; temporary passcode must be changed before anything shows. Owner: own trucks, destination + status. Driver: own drops today
+  and tomorrow (crew of that truck that day = his mobile number or exact name; else the truck's usual driver), with client name, address, number.
+- ⚠ A new `tk_*` function must start from `tk_session(token)`, and be revoked from public/anon/authenticated first (new functions are open by default in this project).
+- Office: Fleet › **Truckers** (admin, manager; own pools): `renderTruckers`, `openTrucker`, `openTruckerUser`, `tkShowPass`. No trucker has been added yet; no What's new entry until it is used.
+- Agreed for step 3: after a load is locked, the owner's driver change needs the dispatcher's approval; marking a truck unavailable on a day with deliveries leaves them there and alerts the dispatcher.
+- Tests: `test_hatid_truckers.sql` (21 checks, ends in an error on purpose so nothing is saved), `tools/sim_hatid_truckers.mjs`.
+- `job_staff_backup_20261202` (my backup, was readable with the public key) is now closed. Still open the same way, NOT touched: `user_roles` and some other tables of the Social Content Manager app.
