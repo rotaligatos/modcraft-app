@@ -14901,3 +14901,7 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
   scheduled / same-day, not cancelled, pick-ups that day. Goes by the schedule, no holiday list. Replaces the 2026-10-02
   "every day" rule. Missed pick-ups stay open and are listed in the next report. SQL: `supabase_hatid_noshow_days.sql`.
 - The delivery daily summary already skipped days with no deliveries. Approval reminder emails are unchanged.
+- **No-show email as tables**: `pk_noshow_html(company, day)` builds the HTML (escaped with `pk_html_esc`); `pk_noshow_tick`
+  saves one copy per company per day in `job_report_html` (14 days kept, service role only) and `job-notify-send` v15 uses it
+  for kind `pickup_noshow` emails, falling back to the text. Chat stays text. Gmail clips emails over ~102 KB (~90 rows).
+  Migrations `hatid_noshow_email_table`, `hatid_noshow_email_table_tick` (definitions live in the database).
