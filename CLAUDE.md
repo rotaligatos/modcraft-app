@@ -14894,3 +14894,10 @@ draft key from an earlier session that the void (matching by number) never found
   An order holding a draft key is now matched by the quotation's source order (list voids pass `e.sourceOrder`).
 - Smoke check added; two existing void checks now pick a choice.
 - Data NOT changed: the 7 SHELV orders (#9050, 9052, 9053, 9054, 9080, 9081, 9082) still need Cancel pressed in Orders.
+
+## What was changed on 2026-12-10 (HATID — no-show report only on days with pick-ups)
+The 6:30 PM pick-up no-show report went out every day while any missed pick-up was open, so also on Sundays and holidays.
+- `pk_noshow_tick()`: a company's report (Chat + email) and its agents' Chat follow-ups go out only if that company had
+  scheduled / same-day, not cancelled, pick-ups that day. Goes by the schedule, no holiday list. Replaces the 2026-10-02
+  "every day" rule. Missed pick-ups stay open and are listed in the next report. SQL: `supabase_hatid_noshow_days.sql`.
+- The delivery daily summary already skipped days with no deliveries. Approval reminder emails are unchanged.
