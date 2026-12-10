@@ -4805,6 +4805,17 @@ const PROFILES = {
          (qLocked/qCancelled/_lockGateOk) still run BEFORE the confirm even opens, so a lock that
          would be refused anyway never shows the dialog; declining leaves qLocked untouched;
          confirming runs the exact same lock sequence as before. */
+      // Lock & Send / Skip send must record the lock on the active OPTION, or switching to another
+      // option and back reverts it to unlocked (Lock button back, Share gone).
+      check('Lock & Send paths record the lock on the active option', () => {
+        const src = String(window.confirmSend) + String(window.skipSend);
+        const w = window, saved = { l: w.qOptionsList, a: w.qActiveOptionId };
+        try {
+          w.qOptionsList = [{ id: 2, locked: false, saved: false }]; w.qActiveOptionId = 2;
+          w._markActiveOptionLocked();
+          return { calls: (src.match(/_markActiveOptionLocked\(\)/g) || []).length >= 2, flagged: w.qOptionsList[0].locked === true };
+        } finally { w.qOptionsList = saved.l; w.qActiveOptionId = saved.a; }
+      }, { calls: true, flagged: true });
       if (typeof window.doLockOnly === 'function' && typeof window._doLockOnlyConfirmed === 'function')
         check('doLockOnly: confirms before locking, and the gates still run before the dialog opens', () => {
           const w = window;
