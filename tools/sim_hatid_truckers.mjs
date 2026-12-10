@@ -4,11 +4,11 @@ import { createRequire } from 'module'; import { pathToFileURL } from 'url'; imp
 const { chromium } = createRequire(import.meta.url)('playwright');
 const src = fs.readFileSync('tools/sim_hatid_fleet_drivers.mjs', 'utf8');
 const stub = role => { const ME = { id: 'u-1', email: 'a@x.com', name: 'Boss', role, companies: ['MSSI', 'WCLI'], active: true, schedule_steps: [], pickup_roles: [], guide_lang: 'en', whats_new_seen: [], positions: null };
-  return eval('`' + src.split('const STUB = `')[1].split('`;')[0] + '`').replace("if (n === 'job_field_staff') data = STAFF;", `if (n === 'job_field_staff') data = STAFF;
+  return eval('`' + src.split('const STUB = `')[1].split('`;')[0] + '`').replace("{ id:'t-ceb'", "{ id:'t-tk', label:'TAKEN', plate_no:'DDD 444', status:'active', fleet_type:'3pl', pool_id:'p1', max_weight_kg:3000 },\n  { id:'t-ceb'").replace("if (n === 'job_field_staff') data = STAFF;", `if (n === 'job_field_staff') data = STAFF;
     if (n === 'tk_admin_list') data = window.TK; if (n === 'tk_admin_reset') data = '112358';
     if (n === 'tk_admin_save'){ const t = window.TK.find(x => x.id === a.p_id) || { id: 'k' + window.TK.length, users: [] }; Object.assign(t, { name: a.p_name, pool_id: a.p_pool, trucks: a.p_trucks, active: a.p_active }); if (!window.TK.includes(t)) window.TK.push(t); data = t.id; }
     if (n === 'tk_admin_user'){ window.TK.find(x => x.id === a.p_trucker).users.push({ id: 'n1', kind: a.p_kind, name: a.p_name, phone: '639220000000', active: true, must_change: true }); data = { id: 'n1', passcode: '004217' }; }`)
-    + `window.TK = [{ id:'k0', pool_id:'p1', name:'Old Trucker', active:true, trucks:['t-co'], users:[{ id:'o1', kind:'owner', name:'Mang <b>Ben</b>', email:'ben@x.ph', active:true, must_change:false, last_login:'2026-12-10T01:00:00Z' }] }];`; };
+    + `window.TK = [{ id:'k0', pool_id:'p1', name:'Old Trucker', active:true, trucks:['t-tk'], users:[{ id:'o1', kind:'owner', name:'Mang <b>Ben</b>', email:'ben@x.ph', active:true, must_change:false, last_login:'2026-12-10T01:00:00Z' }] }];`; };
 let fails = 0; const ok = (c, m) => { console.log((c ? '  PASS ' : '  FAIL ') + m); if (!c) fails++; };
 const b = await chromium.launch(process.env.PW_EXE ? { executablePath: process.env.PW_EXE } : {}), errs = [];
 const openOffice = async role => { const p = await b.newPage({ viewport: { width: 1200, height: 900 } }); p.on('pageerror', e => errs.push(e.message)); p.on('dialog', d => d.accept());
@@ -18,7 +18,7 @@ const openOffice = async role => { const p = await b.newPage({ viewport: { width
 let p = await openOffice('dispatcher'); ok(!await p.locator('[data-sub=truckers]').isVisible(), 'dispatcher does not see the Truckers tab'); await p.close();
 p = await openOffice('manager'); await p.click('[data-sub=truckers]'); await p.waitForSelector('[data-tk-edit]');
 ok(await p.locator('#fleet-body').innerText().then(t => /Old Trucker/.test(t) && /ben@x\.ph/.test(t) && /Mang <b>Ben/.test(t)), 'manager sees the trucker and his sign-in, names shown as plain text');
-await p.click('#tk-add'); ok(await p.locator('[data-tt="t-co"]').isDisabled() && await p.locator('[data-tt="t-3p"]').isEnabled() && !await p.locator('[data-tt="t-ceb"]').count(), 'a truck already taken is blocked; other pools left out');
+await p.click('#tk-add'); ok(!await p.locator('[data-tt="t-co"]').count(), 'company trucks are not listed'); ok(await p.locator('[data-tt="t-tk"]').isDisabled() && await p.locator('[data-tt="t-3p"]').isEnabled() && !await p.locator('[data-tt="t-ceb"]').count(), 'a truck already taken is blocked; other pools left out');
 await p.fill('#tkf [name=name]', 'New Trucker'); await p.check('[data-tt="t-3p"]'); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT + '/tk1.png' }); await p.click('#tkf [type=submit]'); await p.waitForSelector('[data-tk-user="k1"]');
 await p.click('[data-tk-user="k1"]'); ok(await p.inputValue('#tuf [name=kind]') === 'owner', 'first sign-in defaults to the owner');
 await p.selectOption('#tuf [name=kind]', 'driver'); await p.fill('#tuf [name=name]', 'Pedro Fleet'); await p.press('#tuf [name=name]', 'Tab');

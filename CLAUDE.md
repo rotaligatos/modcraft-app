@@ -14942,3 +14942,4 @@ Rommel: drivers of outside truckers get their own sign-in, owners their own view
 - Agreed for step 3: after a load is locked, the owner's driver change needs the dispatcher's approval; marking a truck unavailable on a day with deliveries leaves them there and alerts the dispatcher.
 - Tests: `test_hatid_truckers.sql` (21 checks, ends in an error on purpose so nothing is saved), `tools/sim_hatid_truckers.mjs`.
 - `job_staff_backup_20261202` (my backup, was readable with the public key) is now closed. Still open the same way, NOT touched: `user_roles` and some other tables of the Social Content Manager app.
+- **Same day:** the Add / Edit trucker box lists only hired trucks (`fleet_type = '3pl'`). Company trucks never go under a trucker; their drivers (Joker on NGG 8633, Drandreb on NPQ 682) have normal HATID driver accounts.
