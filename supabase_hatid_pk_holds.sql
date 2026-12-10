@@ -41,7 +41,7 @@ declare a numeric := pk_held_qty(old.lines); b numeric := pk_held_qty(new.lines)
 begin
   if a > 0 and coalesce(current_setting('hatid.hold', true), '') <> '1' then
     if new.status = 'cancelled' or new.site is distinct from old.site or b < a then
-      raise exception 'SO % still has an item on hold (slab at Steintek or component being inspected). Logistics has to finish it first: Pick-up › Logistics › Waiting for slab / inspection.', old.so_no; end if;
+      raise exception 'SO % still has an item on hold (slab at Steintek or component being inspected). Logistics has to finish it first: Pick-up › Logistics › Waiting: slab at Steintek / component inspection.', old.so_no; end if;
     if new.status = 'open' then new.status := 'balance'; end if;
   end if;
   new.hold_only := new.status = 'balance' and b > 0 and not pk_free_left(new.lines);

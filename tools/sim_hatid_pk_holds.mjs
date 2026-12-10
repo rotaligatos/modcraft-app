@@ -34,7 +34,7 @@ confirms = 0; await page.click('#pkl-go'); await page.waitForTimeout(1200);
 let s = await T(() => { const o = prPk('S80041'), v = prPkV('S80041'); return { v: v.status, at: !!v.loaded_at, o: o.status, ho: o.hold_only, holds: SIM.pk_holds.map(h => h.kind + ':' + h.status).join(), taken: o.lines.map(l => l.taken).join(), lbl: pkOst(o) }; });
 ok(s.v === 'done' && s.at && s.o === 'balance' && s.ho && s.taken === '10,0,0', 'released: clock stopped, SO still open ' + JSON.stringify(s));
 ok(s.holds === 'slab:waiting,inspect:waiting' && s.lbl === 'Slab at Steintek · Being inspected', 'both items are waiting');
-const body = await page.innerText('#pkm-body'); ok(body.includes('Waiting for slab / inspection') && await page.locator('[data-pkm=holdok]').count() === 2, 'Logistics screen lists both'); await shot('2-waiting');
+const body = await page.innerText('#pkm-body'); ok(body.includes('Waiting: slab at Steintek / component inspection') && await page.locator('[data-pkm=holdok]').count() === 2, 'Logistics screen lists both'); await shot('2-waiting');
 // not among the expected; no queue number; not cancellable
 ok(await T(async () => { const was = state.me; state.me = { ...was, pickup_roles: ['sales_support'], pickup_role: 'sales_support' }; const x = await simPickupRpc('pk_arrive', { p_orders: [prPk('S80041').id] }); state.me = was; return JSON.stringify(x).includes('on hold'); }), 'no new queue number for it');
 await page.evaluate(() => openPkOrder(prPk('S80041').id)); await page.waitForTimeout(500);
@@ -81,9 +81,9 @@ const r = await page.evaluate(async () => { const day = localDate(), t = m => `$
     pk_holds: [{ id: 'h1', visit_id: 'P1-001', order_id: 'o1', kind: 'slab', site: 'plant1', status: 'waiting', held_at: t('08:10'), lines: [{ i: 1, desc: 'Pearl Slab', qty: 2, loaded: 0 }], photo_urls: [] }] };
   state.me = { ...state.me, role: 'admin', companies: null }; switchView('pk-report'); await new Promise(x => setTimeout(x, 600)); state.pkrType = ''; await loadPkReport(); await new Promise(x => setTimeout(x, 300));
   return { text: $('pkm-body') && document.querySelector('#screen-pk-report, #pkr-body')?.innerText || document.body.innerText, has: state.pkRep.visitRows.map(v => v.nums + ':' + v.slabs).join(), n: state.pkRep.holdRows.length }; });
-ok(r.n === 1 && r.has === 'P1-001:2,P1-002:0' && /Waiting for slab \/ inspection/i.test(r.text), 'Report: waiting shown apart, the held slab still tagged on its pick-up ' + r.has); await shot('5-report');
+ok(r.n === 1 && r.has === 'P1-001:2,P1-002:0' && /Waiting: slab at Steintek \/ component inspection/i.test(r.text), 'Report: waiting shown apart, the held slab still tagged on its pick-up ' + r.has); await shot('5-report');
 const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#pkr-xls')]); const out = path.join((await import('os')).tmpdir(), 'hatid-pk-holds.xlsx'); await dl.saveAs(out);
-const X = require('../vendor/xlsx-0.18.5.full.min.js'), hs = X.read(fs.readFileSync(out)).Sheets['Slab and inspection'], hr = hs ? X.utils.sheet_to_json(hs, { header: 1, range: 3 })[1] : [];
+const X = require('../vendor/xlsx-0.18.5.full.min.js'), hs = X.read(fs.readFileSync(out)).Sheets['Slab, component inspection'], hr = hs ? X.utils.sheet_to_json(hs, { header: 1, range: 3 })[1] : [];
 ok(hr[0] === 'S1' && hr.includes('Slab at Steintek') && hr.includes('Waiting'), 'Excel has the Slab and inspection sheet');
 // a plain SO is not asked anything
 await T(() => prStart('p-lg')); await page.waitForSelector('#pkm-body [data-pkm=load]'); await page.click('#pkm-body [data-pkm=load]'); await page.waitForSelector('#pkl-go');
