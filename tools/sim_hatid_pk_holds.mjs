@@ -47,6 +47,30 @@ await close('slab'); ok(await T(() => prPk('S80041').status === 'balance' && prP
 await close('inspect'); ok(await T(() => prPk('S80041').status === 'done' && !pkHeld(prPk('S80041'))), 'component loaded: the SO closes');
 ok(await T(() => JSON.stringify(SIM.pk_visit_orders[0].taken.map(t => t.qty))) === '[10,2,1]', 'the release now shows everything taken');
 
+// partly loaded, damaged, not available
+await T(() => { prStop(); }); await page.waitForTimeout(500);
+await T(() => { prStart('p-hold'); }); await page.waitForSelector('#pkm-body [data-pkm=load]'); await page.waitForTimeout(800); await page.click('#pkm-body [data-pkm=load]'); await page.waitForSelector('#pkl-go'); await page.waitForTimeout(400);
+await page.addStyleTag({ content: '#pr-card{pointer-events:none;opacity:.25}' });
+await page.waitForTimeout(1200); await page.click('#pkl-sample'); await page.waitForTimeout(600);
+await page.click('.pkl-slab [data-v=slab]'); await page.click('.pkl-insp .seg [data-v=na]');
+ok(await page.locator('.pkl-insp .pkw:visible').count() === 1 && await page.locator('.pkl-slab + .pkw:visible').count() === 0, 'damaged component: asks why; the slab does not');
+await page.click('#pkl-go'); await page.waitForTimeout(300); ok(await T(() => prPkV('S80041').status === 'ready'), 'damaged: the reason is required');
+await page.selectOption('.pkl-insp .pkw-s', 'other'); await page.click('#pkl-go'); await page.waitForTimeout(300); ok(await T(() => prPkV('S80041').status === 'ready'), 'Other needs details');
+await page.selectOption('.pkl-insp .pkw-s', 'Damaged, to be replaced'); await page.fill('.pkl-insp .pkw-n', 'new one on Monday'); await shot('6-damaged');
+ok((await page.innerText('#pkl-hold')).includes('Stays on the SO as a balance'), 'says it stays as a balance');
+await page.click('#pkl-go'); await page.waitForTimeout(1200);
+ok(await T(() => { const o = prPk('S80041'); return o.status === 'balance' && !o.hold_only && SIM.pk_holds.length === 1 && o.lines.some(l => l.why === 'Damaged, to be replaced — new one on Monday'); }), 'released: damaged component is a balance with its reason, the slab waits');
+await page.evaluate(() => document.querySelector('[data-pkm=holdok]').click()); await page.waitForSelector('#pkh-go'); await page.waitForTimeout(1500);
+ok(await page.locator('#pkh-rest:visible').count() === 0, 'all loaded: nothing asked about the rest');
+await page.fill('.pkh-q', '1'); await page.click('#pkh-sample'); await page.waitForTimeout(500); await page.click('#pkh-go'); await page.waitForTimeout(300);
+ok(await page.locator('#pkh-rest:visible').count() === 1 && await T(() => SIM.pk_holds[0].lines[0].loaded === 0), 'part loaded: must say what about the rest');
+await page.click('#pkh-rest [data-v=wait]'); await page.click('#pkh-rest [data-v=na]'); await page.click('#pkh-go'); await page.waitForTimeout(300); ok(await page.locator('#pkh-go').count() === 1, 'not available: reason required');
+await page.selectOption('#pkh-na .pkw-s', 'Slab not available'); await shot('7-rest'); await page.click('#pkh-go'); await page.waitForTimeout(1200);
+ok(await T(() => { const o = prPk('S80041'), l = o.lines[1]; return SIM.pk_holds[0].status === 'returned' && l.taken === 1 && !l.hold && l.why === 'Slab not available' && o.status === 'balance' && !o.hold_only; }), 'one slab loaded, the other is a balance');
+await page.evaluate(() => openPkOrder(prPk('S80041').id)); await page.waitForTimeout(500); const tk = await page.innerText('#overlay'); ok(tk.includes('Not loaded: Slab not available') && tk.includes('Partly loaded, rest is a balance'), 'the ticket shows why'); await shot('8-ticket'); await T(() => closeOverlay());
+await page.setViewportSize({ width: 390, height: 800 }); await T(() => { prStop(); prStart('p-hold'); }); await page.waitForSelector('#pkm-body [data-pkm=load]'); await page.waitForTimeout(800); await page.evaluate(() => document.querySelector('#pkm-body [data-pkm=load]').click()); await page.waitForSelector('#pkl-go'); await page.evaluate(() => { document.querySelector('.pkl-slab [data-v=na]').click(); }); await shot('9-phone');
+await T(() => closeOverlay()); await page.setViewportSize({ width: 1300, height: 1000 });
+
 // report with real (stubbed) data
 await T(() => prStop()); await page.waitForTimeout(800);
 const r = await page.evaluate(async () => { const day = localDate(), t = m => `${day}T${m}:00+08:00`;

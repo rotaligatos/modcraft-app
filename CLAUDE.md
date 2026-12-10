@@ -14965,3 +14965,12 @@ Only for SOs with a slab, or with an MSSI / CWLI service (service line, or `mssi
 - DB `supabase_hatid_pk_holds.sql` (applied): table `pk_holds`, `pk_step` reads `p_taken._hold = {order: {line i: {k: 'slab'|'inspect', q}}}`, `pk_hold_close`, `pk_hold_return`. ⚠ What is still to load here = `pkLeft(l)` = qty − taken − hold; never qty − taken.
 - Report: waiting shown apart from the minutes (card, table, Excel sheet "Slab and inspection"). Dashboard tile. Practice `p-hold`.
 - Tests: `test_hatid_pk_holds.sql` (21, saves nothing), `tools/sim_hatid_pk_holds.mjs`.
+
+
+## What was changed on 2026-12-10 (HATID — pick-up: slab or component only partly loaded, damaged or not available)
+Part can be loaded; what can't be loaded is an ordinary balance with its reason on the line (`l.why`).
+- Load & release: third answer "Not available / damaged" (slab) or "Damaged / not available" (component) + reason; sent as `p_taken._why = {order: {line i: reason}}`. Waiting list: **Loaded** with a smaller quantity asks about the rest
+  (still waiting + note = `p_qty._note`; not available = `p_qty._rest`, back to balance). "Not taken" is now **Not available**.
+- Sales Support gets a bell alert; the agent's release message adds "Why not loaded". The client's message does not say why.
+- DB `supabase_hatid_pk_partial.sql` (applied): `pk_why_apply`, `pk_only_held`, `pk_hold_return`; patches `pk_step`, `pk_hold_close`, `pk_msg_done`. Test `test_hatid_pk_partial.sql` (saves nothing).
+- The loading tables now fit a phone (they were 760px wide, so the quantity box was off the screen).
