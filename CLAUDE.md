@@ -14943,3 +14943,15 @@ Rommel: drivers of outside truckers get their own sign-in, owners their own view
 - Tests: `test_hatid_truckers.sql` (21 checks, ends in an error on purpose so nothing is saved), `tools/sim_hatid_truckers.mjs`.
 - `job_staff_backup_20261202` (my backup, was readable with the public key) is now closed. Still open the same way, NOT touched: `user_roles` and some other tables of the Social Content Manager app.
 - **Same day:** the Add / Edit trucker box lists only hired trucks (`fleet_type = '3pl'`). Company trucks never go under a trucker; their drivers (Joker on NGG 8633, Drandreb on NPQ 682) have normal HATID driver accounts.
+
+## What was changed on 2026-12-10 (HATID — External truckers has its own tab; the owner's screen is finished)
+Rommel: rename it, keep it apart from the internal flow, let him open exactly what they see, and finish the owner's view as agreed.
+- **HATID › External truckers** (`screen-trk`, `data-view="trk"`, `canTrk()` = admin, manager, dispatcher). Removed from Fleet.
+  **What they see**: driver changes to approve + each owner's / driver's REAL screen in a phone frame (`trucker.html?preview`, fed by postMessage with `tk_admin_preview`; never signs in, stores or sends), plus made-up samples.
+  **Settings** (admin, manager): trucker, his trucks, their usual drivers, sign-ins.
+- **Owner on trucker.html**: map (MapLibre, loaded only when a truck has a location in the last 24 h), status, Not available / Available again, Change driver. Sees destination and status only.
+- **Rules**: marking a truck not available never moves deliveries; the office (admin, manager, dispatcher of the pool) gets a bell alert. A driver change is saved at once, but when the load is locked,
+  a delivery has left, or the office assigned its own driver, it becomes a request (`trucker_requests`) the office approves. He can't remove an entry the office made (`truck_availability.by_trucker`).
+- DB `supabase_hatid_truckers_owner.sql` (applied; replaces tk_home and tk_admin_list). `tk_view` is the one place that decides what a person sees.
+- trucker.html had the project URL where the public key belongs, so nobody could have signed in. Fixed; the sim compares it with hatid.html's key.
+- Tests: `test_hatid_truckers_owner.sql` (22 checks, saves nothing), `tools/sim_hatid_truckers.mjs`.
