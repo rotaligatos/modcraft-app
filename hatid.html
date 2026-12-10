@@ -1251,7 +1251,7 @@ body.practice::after{content:'';position:fixed;inset:0;border:4px solid #f59e0b;
     </div>
     <div class="card toolbar" style="border:1px solid var(--line);margin-bottom:14px;flex-wrap:wrap">
       <label class="f">From<input class="i" type="date" id="pkt-from"></label><label class="f">To<input class="i" type="date" id="pkt-to"></label>
-      <label class="f">Show<select class="i" id="pkt-status"><option value="active">Open &amp; in queue</option><option value="balance">Balances (any date)</option><option value="done">Released</option><option value="no_show">No-shows</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label>
+      <label class="f">Show<select class="i" id="pkt-status"><option value="active">Open &amp; in queue</option><option value="balance">Balances (any date)</option><option value="hold">Waiting for slab / inspection</option><option value="done">Released</option><option value="no_show">No-shows</option><option value="cancelled">Cancelled</option><option value="all">All</option></select></label>
       <label class="f">Site<select class="i" id="pkt-site"><option value="">All sites</option><option value="plant1">Plant 1</option><option value="annex">Annex</option><option value="cwli">CWLI Plant</option></select></label>
       <label class="f" style="flex:1">Search<input class="i" id="pkt-q" placeholder="SO, client, salesperson"></label>
     </div>
@@ -1781,7 +1781,7 @@ const pvBlocked = () => { const r = { data: null, error: { code: 'PREVIEW', mess
    write them exactly as they would the real tables, so every button works end to end — Departed,
    Arrived, delivery result, problems, delays, expenses, fuel, trip sheet — without touching real data. */
 const SIM_TABLES = ['jobs','job_events','job_costs','job_truck_drivers','job_trips','truck_fuel_logs','job_truck_checks','job_trip_notices',
-  'delivery_schedules','delivery_schedule_signoffs','delivery_schedule_events','truck_crews','job_report_v','job_outbox','pk_orders','pk_visits','pk_visit_orders','pk_events','job_load_requests'];
+  'delivery_schedules','delivery_schedule_signoffs','delivery_schedule_events','truck_crews','job_report_v','job_outbox','pk_orders','pk_visits','pk_visit_orders','pk_events','pk_holds','job_load_requests'];
 let SIM = null;
 function simQuery(t){
   const q = { t, f: [], op: 'select', ord: [], lim: null, one: null, want: '*', rows: null, patch: null };
@@ -1936,7 +1936,8 @@ function simUndoRpc(fn, a){
         } else if (r.from_status === 'done'){
           SIM.pk_visit_orders.filter(x => x.visit_id === v.id).forEach(x => { const o = SIM.pk_orders.find(oo => oo.id === x.order_id); if (!o) return;
             (x.taken || []).forEach(t => { const l = o.lines.find(ll => ll.i === t.i); if (l) l.taken = Math.max(0, (+l.taken || 0) - (+t.qty || 0)); });
-            o.status = 'in_queue'; o.closed_at = null; x.taken = []; x.sales = null; });
+            (SIM.pk_holds || []).filter(h => h.visit_id === v.id && h.order_id === o.id && ['waiting','done'].includes(h.status)).forEach(h => { simHoldOff(o, h); h.status = 'undone'; });
+            o.hold_only = false; o.status = 'in_queue'; o.closed_at = null; x.taken = []; x.sales = null; });
           fx = { first_loaded_at: v.loaded_at, photos: (v.photo_urls || []).length, corrections: 0 };
           Object.assign(v, { status: 'ready', first_loaded_at: v.first_loaded_at || v.loaded_at, loaded_at: null, loaded_name: null, photo_urls: [], minutes: null, per_so: null, within: null, over_reason: null, over_note: null });
         }
@@ -2928,7 +2929,7 @@ function prStart(id){
   else state.me = state.realMe;
   state.preview = { sim: true, practice: true, truck: null };
   SIM = { jobs: [], job_events: [], job_costs: [], job_truck_drivers: [], job_trips: [], truck_fuel_logs: [], job_truck_checks: [], job_trip_notices: [],
-    delivery_schedules: [], delivery_schedule_signoffs: [], delivery_schedule_events: [], truck_crews: [], files: {}, pk_orders: [], pk_visits: [], pk_visit_orders: [], pk_events: [] };
+    delivery_schedules: [], delivery_schedule_signoffs: [], delivery_schedule_events: [], truck_crews: [], files: {}, pk_orders: [], pk_visits: [], pk_visit_orders: [], pk_events: [], pk_holds: [] };
   PR.ctx = prCtx();
   if (!PR.ctx){ state.me = state.realMe; state.realMe = null; state.preview = null; SIM = null; return toast('Practice needs at least one active truck and destination set up in Fleet', 'error'); }
   PR.sc = sc; sc._steps = null; PR.tk = null;
@@ -3105,11 +3106,12 @@ async function openPracticeTeam(){
   document.querySelectorAll('[data-pr-res]').forEach(b => b.addEventListener('click', async () => { b.disabled = true; try { const r = await prRpc('job_training_resolve', { p_id: b.dataset.prRes }); if (r.error) throw r.error; b.closest('tr').remove(); } catch { b.disabled = false; } }));
 }
 /* ----- Pick-up practice: the pk_* functions played on the sample data (mirror the database functions) ----- */
+function simHoldOff(o, h){ if (h.status === 'waiting') h.lines.forEach(z => { const l = o.lines.find(x => x.i === z.i); if (l){ l.hold = Math.max(0, Number(l.hold || 0) - (z.qty - z.loaded)); if (!l.hold) delete l.hold; } }); }
 function simPickupRpc(fn, a){
   if (!SIM || !/^pk_/.test(fn)) return null;
   const ok = d => Promise.resolve({ data: d, error: null }), fail = m => Promise.resolve({ data: null, error: { code: 'P0001', message: m } });
   const now = new Date().toISOString(), who = state.me?.name || 'Practice', day = localDate();
-  ['pk_orders','pk_visits','pk_visit_orders','pk_events'].forEach(t => { SIM[t] ||= []; });
+  ['pk_orders','pk_visits','pk_visit_orders','pk_events','pk_holds'].forEach(t => { SIM[t] ||= []; });
   const O = id => SIM.pk_orders.find(o => o.id === id), V = id => SIM.pk_visits.find(v => v.id === id);
   const log = (order_id, visit_id, kind, notes) => SIM.pk_events.push({ id: newId(), order_id, visit_id, kind, notes: notes || null, actor_name: who, created_at: new Date().toISOString() });
   const can = (...r) => pkCan(...r);
@@ -3117,7 +3119,7 @@ function simPickupRpc(fn, a){
   const onTime = (kind, date, created, co) => kind === 'walkin' ? true : kind === 'scheduled'
     ? !!created && new Date(created) <= new Date(`${addDays(date, -1)}T${(set(co).cut_sched || '15:00:00').slice(0, 8).padEnd(8, ':00')}+08:00`)
     : kind === 'same_day' ? new Date() <= new Date(`${date}T${(set(co).cut_same || '11:00:00').slice(0, 8).padEnd(8, ':00')}+08:00`) : null;
-  const prepCheck = o => { const w = (o.lines || []).filter(l => l.want && Number(l.qty) > Number(l.taken)); const all = w.length > 0 && w.every(l => l.prep);
+  const prepCheck = o => { const w = (o.lines || []).filter(l => l.want && pkLeft(l) > 0); const all = w.length > 0 && w.every(l => l.prep);
     o.prepared_at = all ? (o.prepared_at || now) : null; o.prepared_name = all ? (o.prepared_name || who) : null; };
   switch (fn){
     case 'pk_upload': {
@@ -3147,7 +3149,7 @@ function simPickupRpc(fn, a){
       if (!can(...(['prep','prep_qty'].includes(a.p_field) ? ['warehouse'] : ['sales_support']))) return fail(a.p_field === 'prep' ? 'Only the warehouse can tick lines as prepared.' : 'Only Sales Support can change what the client will pick up.');
       const o = O(a.p_order); if (!o) return fail('Ticket not found.'); if (['done','no_show','cancelled'].includes(o.status)) return fail('This ticket is closed.');
       o.lines.forEach(l => { if (!(String(l.i) in (a.p_vals || {}))) return; const v = a.p_vals[l.i];
-        if (a.p_field === 'plan'){ const left = l.qty - l.taken; if (v === '' || v == null || Number(v) >= left) delete l.plan; else if (Number(v) <= 0){ delete l.plan; l.want = false; } else { l.plan = Number(v); l.want = true; } }
+        if (a.p_field === 'plan'){ const left = pkLeft(l); if (v === '' || v == null || Number(v) >= left) delete l.plan; else if (Number(v) <= 0){ delete l.plan; l.want = false; } else { l.plan = Number(v); l.want = true; } }
         else if (a.p_field === 'prep_qty'){ const pl = l.plan != null && l.plan !== '' ? Number(l.plan) : l.qty - l.taken;
           if (v === '' || v == null || Number(v) >= pl){ delete l.prep_qty; l.prep = true; } else if (Number(v) <= 0){ delete l.prep_qty; l.prep = false; } else { l.prep_qty = Number(v); l.prep = true; } }
         else { l[a.p_field] = v === true || v === 'true'; if (a.p_field === 'prep' && !l.prep) delete l.prep_qty; } });
@@ -3212,11 +3214,11 @@ function simPickupRpc(fn, a){
         log(id, null, 'from_delivery', `Changed from delivery (${j.scheduled_date ? fmtDay(j.scheduled_date) : 'no date'}) — ${r}. Counted as on time (the change of method was arranged by staff).`); }
       return ok({ so_no: so, pk_order: id, schedule_returned: !!s, schedule_date: s?.delivery_date || null });
     }
-    case 'pk_cancel': { const o = O(a.p_order); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be cancelled.'); o.status = 'cancelled'; o.closed_at = now; log(o.id, null, 'cancelled', a.p_reason); return ok(null); }
+    case 'pk_cancel': { const o = O(a.p_order); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be cancelled.'); if (pkHeld(o)) return fail(`SO ${o.so_no} still has an item on hold. Logistics has to finish it first.`); o.status = 'cancelled'; o.closed_at = now; log(o.id, null, 'cancelled', a.p_reason); return ok(null); }
     case 'pk_arrive': {
       if (!can('sales_support')) return fail('Only Sales Support can log a client’s arrival.');
       const os = (a.p_orders || []).map(O); if (!os.length || os.some(x => !x)) return fail('Pick the SO(s) the client came for.');
-      for (const o of os){ if (!['open','balance'].includes(o.status)) return fail(`SO ${o.so_no} is ${o.status.replace('_', ' ')}.`);
+      for (const o of os){ if (!['open','balance'].includes(o.status)) return fail(`SO ${o.so_no} is ${o.status.replace('_', ' ')}.`); if (o.hold_only) return fail(`SO ${o.so_no} has nothing left to load here. What is left is on hold.`);
         if (o.status === 'open' && !o.on_time && !o.late_allowed_at) return fail(`SO ${o.so_no} was loaded past the cut-off. The Warehouse Manager has to allow it first.`); }
       if (new Set(os.map(o => o.site)).size > 1) return fail('The SOs are for different sites.');
       const site = os[0].site, ser = a.p_courier ? 'R' : os[0].mssi_qt ? 'M' : 'C';
@@ -3281,13 +3283,16 @@ function simPickupRpc(fn, a){
         Object.assign(v, { status: 'ready', ready_at: v.ready_at || now, ready_name: who }); }
       else if (s === 'loaded'){
         if (!can('logistics')) return fail('Only Logistics can release the items.'); if (!v.ready_at) return fail('The warehouse hasn’t marked it ready yet.');
-        if (!((a.p_photos || []).length >= 3 && a.p_photos.length <= 5)) return fail('Take 3 to 5 photos of the loaded items.');
+        const HD = (a.p_taken || {})._hold || {}, only = Object.keys(HD).length > 0 && !Object.entries(a.p_taken).some(([k, x]) => k[0] !== '_' && Object.values(x).some(q => q > 0));
+        if (!((a.p_photos || []).length >= 3 && a.p_photos.length <= 5) && !(only && !(a.p_photos || []).length)) return fail('Take 3 to 5 photos of the loaded items.');
         for (const vo of vos){ const o = O(vo.order_id), tin = (a.p_taken || {})[o.id], tk = [];
-          o.lines.forEach(l => { const left = l.qty - l.taken, q = Math.max(0, Math.min(left, tin ? Number(tin[l.i] || 0) : l.want ? (l.plan ?? left) : 0));
+          o.lines.forEach(l => { const left = pkLeft(l), q = Math.max(0, Math.min(left, tin ? Number(tin[l.i] || 0) : l.want ? (l.plan ?? left) : 0));
             l.taken += q; delete l.plan; if (q > 0) tk.push({ i: l.i, qty: q }); });
-          const leftAny = o.lines.some(l => l.qty > l.taken);
+          ['slab', 'inspect'].forEach(k => { const ls = []; Object.entries(HD[o.id] || {}).filter(([, x]) => x.k === k).forEach(([i, x]) => { const l = o.lines.find(y => y.i === Number(i)), q = Math.min(x.q, pkLeft(l)); if (q > 0){ l.hold = Number(l.hold || 0) + q; ls.push({ i: l.i, desc: l.desc, unit: l.unit, qty: q, loaded: 0 }); } });
+            if (ls.length){ SIM.pk_holds.push({ id: newId(), visit_id: v.id, order_id: o.id, company: o.company, site: o.site, kind: k, lines: ls, status: 'waiting', held_at: now, held_name: who, closed_at: null, photo_urls: [], note: null }); log(o.id, v.id, 'hold', `${PK_HOLD[k]}: ${ls.map(z => fmtQty(z.qty) + ' × ' + z.desc).join('; ')}. The clock stopped; the SO stays open.`); } });
+          const leftAny = o.lines.some(l => l.qty > l.taken); o.hold_only = leftAny && pkHeld(o) > 0 && !o.lines.some(l => pkLeft(l) > 0);
           Object.assign(o, { status: leftAny ? 'balance' : 'done', closed_at: leftAny ? null : now, updated_at: now }); vo.taken = tk;
-          if (leftAny) log(o.id, v.id, 'balance', 'Items left for a later pick-up'); }
+          if (o.lines.some(l => pkLeft(l) > 0)) log(o.id, v.id, 'balance', 'Items left for a later pick-up'); }
         const min = Math.round(((v.first_loaded_at ? new Date(v.first_loaded_at) : Date.now()) - new Date(v.arrived_at)) / 6000) / 10, tgt = Number(set(v.company).target_min ?? 15);
         const ov = (a.p_taken || {})._over || {}, ovr = PK_OVER[ov.reason] ? ov.reason : null, ovn = String(ov.note || '').trim() || null, overT = v.counted && !v.is_balance && pkPerSoIfReleased(v, SIM.pk_visits) > tgt;
         if (overT && !ovr) return fail(`Pick the reason it went over the ${tgt} min target.`); if (overT && ovr === 'or_other' && !ovn) return fail('Say what the other reason is.');
@@ -3297,6 +3302,15 @@ function simPickupRpc(fn, a){
       } else return fail('unknown step ' + s);
       log(null, v.id, s, null); return ok({ ...v });
     }
+    case 'pk_hold_close': { const h = SIM.pk_holds.find(x => x.id === a.p_hold); if (!can('logistics')) return fail('Only Logistics can mark it loaded.'); if (!h || h.status !== 'waiting') return fail('This is no longer waiting.');
+      const o = O(h.order_id), vo = SIM.pk_visit_orders.find(x => x.visit_id === h.visit_id && x.order_id === h.order_id), slab = h.kind === 'slab'; if ((a.p_photos || []).length < (slab ? 1 : 3)) return fail(slab ? 'Add at least 1 photo from Steintek.' : 'Add at least 3 photos of the loaded items.');
+      h.lines.forEach(z => { const q = Math.min(z.qty - z.loaded, a.p_qty ? Number(a.p_qty[z.i] || 0) : z.qty), l = o.lines.find(x => x.i === z.i); if (!(q > 0)) return; z.loaded += q; l.taken += q; l.hold -= q; if (!(l.hold > 0)) delete l.hold;
+        const t = (vo.taken ||= []).find(x => x.i === z.i); t ? t.qty += q : vo.taken.push({ i: z.i, qty: q }); });
+      h.photo_urls = [...h.photo_urls, ...a.p_photos]; if (h.lines.every(z => z.loaded >= z.qty)) Object.assign(h, { status: 'done', closed_at: now, closed_name: who });
+      if (o.status === 'balance' && !o.lines.some(l => l.qty > l.taken)) Object.assign(o, { status: 'done', closed_at: now }); o.hold_only = o.status === 'balance' && pkHeld(o) > 0 && !o.lines.some(l => pkLeft(l) > 0);
+      log(o.id, h.visit_id, 'hold_loaded', slab ? 'Slab loaded at Steintek' : 'Component loaded after inspection'); return ok({ ...h }); }
+    case 'pk_hold_return': { const h = SIM.pk_holds.find(x => x.id === a.p_hold); if (!can('logistics', 'sales_support')) return fail('Only Logistics or Sales Support can do this.'); if (!h || h.status !== 'waiting') return fail('This is no longer waiting.'); if (!String(a.p_reason || '').trim()) return fail('Say why it was not loaded.');
+      const o = O(h.order_id); simHoldOff(o, h); o.hold_only = false; Object.assign(h, { status: 'returned', note: a.p_reason, closed_at: now, closed_name: who }); log(o.id, h.visit_id, 'hold_returned', 'Not loaded, back to an ordinary balance. Reason: ' + a.p_reason); return ok({ ...h }); }
     case 'pk_over_reason': { const v = V(a.p_visit); if (!v) return fail('Queue number not found.'); if (!can('logistics')) return fail('Only Logistics can give the reason.');
       if (v.status !== 'done' || v.within !== false) return fail(`${v.label} did not go over the target.`); if (!PK_OVER[a.p_reason]) return fail('Pick a reason from the list.');
       if (a.p_reason === 'or_other' && !String(a.p_note || '').trim()) return fail('Say what the other reason is.');
@@ -3474,6 +3488,22 @@ PR_SC.push(
       SIM.pk_orders = [b]; SIM.pk_visits = [v]; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 2002', taken: [], counted: true }]; },
     steps: () => [...PKS.load('S80008').map((s, i) => i === 0 ? { ...s, say: T('You are **Logistics**. **P1-002** is ready. Tap **Load & photos**.', 'Ikaw ang **Logistics**. Ready na ang **P1-002**. I-tap ang **Load & photos**.') } : s),
       { id: 'pl-end', next: true, say: T('Released. If anything wasn’t loaded, the SO now shows as a **balance**.', 'Na-release na. Kung may hindi naisakay, **balance** na ang SO.') }] },
+  { id: 'p-hold', mode: 'pickup', who: ['plg'], mins: 4,
+    title: T('Slab at Steintek, component being inspected', 'Slab sa Steintek, component na ini-inspect'), desc: T('Stop the clock, keep the SO open, close it when the item is really loaded.', 'Itigil ang oras, bukas pa ang SO, isara kapag naisakay na talaga.'),
+    seed: () => { const b = prPkOrder({ so: 'S80041', client: 'Sample: Villanueva Homes', items: prItems(['board','slab','mssi']) }); b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
+      const v = { id: newId(), site: 'plant1', company: PR.ctx.co, series: 'C', queue_day: PR.ctx.today, queue_no: 4, label: 'P1-004', client_name: b.client_name, courier: false, is_balance: false, counted: true, walkin: false,
+        status: 'ready', arrived_at: new Date(Date.now() - 9 * 60000).toISOString(), notified_at: new Date(Date.now() - 7 * 60000).toISOString(), accepted_at: new Date(Date.now() - 5 * 60000).toISOString(), ready_at: new Date(Date.now() - 60000).toISOString(), so_count: 1, photo_urls: [] };
+      SIM.pk_orders = [b]; SIM.pk_visits = [v]; SIM.pk_holds = []; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 2004', taken: [], counted: true }]; },
+    steps: () => [{ ...PKS.load('S80041')[0], say: T('You are **Logistics**. **P1-004** has boards, a slab and an MSSI service. Tap **Load & photos**.', 'Ikaw ang **Logistics**. May boards, slab at MSSI service ang **P1-004**. I-tap ang **Load & photos**.') },
+      { id: 'ph-ask', el: '#overlay .modal', free: true, done: () => prPkV('S80041')?.status === 'done',
+        say: T('For the slab, pick **For pick-up at Steintek**. For the component, pick **Yes, being inspected**. Add 3 photos of the boards, then **Released — stop the clock**.', 'Sa slab, piliin ang **For pick-up at Steintek**. Sa component, piliin ang **Yes, being inspected**. Maglagay ng 3 photo ng boards, tapos **Released — stop the clock**.'),
+        why: T('The clock stops because everything here is loaded. The SO stays open until the slab and the component are really loaded.', 'Titigil ang oras dahil naisakay na ang lahat ng nandito. Bukas pa ang SO hanggang maisakay talaga ang slab at component.') },
+      { id: 'ph-slab', el: () => document.querySelector(`#pkm-body [data-pkm=holdok][data-id="${SIM.pk_holds.find(h => h.kind === 'slab')?.id}"]`), done: () => !!$('pkh-go'),
+        say: T('Steintek sent photos: the slab is loaded. Under **Waiting for slab / inspection**, tap **Loaded** on the slab.', 'Nagpadala ng photos ang Steintek: naisakay na ang slab. Sa **Waiting for slab / inspection**, i-tap ang **Loaded** ng slab.') },
+      { id: 'ph-slab2', el: '#overlay .modal', free: true, done: () => SIM.pk_holds.some(h => h.kind === 'slab' && h.status === 'done'), say: T('Upload Steintek’s photo (practice: sample photos), then **Loaded**.', 'I-upload ang photo ng Steintek (practice: sample photos), tapos **Loaded**.') },
+      { id: 'ph-insp', el: () => document.querySelector(`#pkm-body [data-pkm=holdok][data-id="${SIM.pk_holds.find(h => h.kind === 'inspect')?.id}"]`), done: () => !!$('pkh-go'), say: T('The component passed and is on the truck. Tap **Loaded** on it.', 'Pumasa at nasa truck na ang component. I-tap ang **Loaded** nito.') },
+      { id: 'ph-insp2', el: '#overlay .modal', free: true, done: () => prPk('S80041')?.status === 'done', say: T('Add 3 photos, then **Loaded**.', 'Maglagay ng 3 photo, tapos **Loaded**.') },
+      { id: 'ph-end', next: true, say: T('Nothing is left, so **S80041** is now closed. The waiting time is in the Report, apart from the promptness minutes.', 'Wala nang natira, kaya **sarado na ang S80041**. Nasa Report ang tagal ng paghihintay, hiwalay sa promptness.') }] },
   { id: 'p-annex', mode: 'pickup', who: ['pwl'], mins: 3,
     title: T('Annex: Warehouse and Logistics in one person', 'Annex: Warehouse at Logistics sa iisang tao'), desc: T('Accept & ready as Warehouse, then load and release as Logistics.', 'Accept & ready bilang Warehouse, tapos magkarga at mag-release bilang Logistics.'),
     seed: () => { const b = prPkOrder({ so: 'S80031', client: 'Sample: Aquino Interiors', items: prItems(['board','edge']), x: { site: 'annex' } }); b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
@@ -4385,7 +4415,7 @@ const soKey = d => String(d || '').toLowerCase().replace(/\s+/g, ' ').trim();
 async function soHistory(sos){
   sos = [...new Set(sos.filter(Boolean).map(x => x.toUpperCase()))];
   const H = {}; if (!sos.length) return H;
-  const get = so => H[so] ??= { done: {}, busy: {}, busyMov: {}, movJobs: [], pkTaken: {}, pkBusy: {}, past: [], jobs: [], noItems: false };   // done/busy = delivery jobs; pk* = pick-up ticket
+  const get = so => H[so] ??= { done: {}, busy: {}, busyMov: {}, movJobs: [], pkTaken: {}, pkBusy: {}, pkHold: {}, past: [], jobs: [], noItems: false };   // done/busy = delivery jobs; pk* = pick-up ticket
   // busyMov / movJobs: unfinished deliveries that can still change to pick-up (not loaded, not on the road, not on a courier) — Rommel 2026-11-27
   const cols = 'id, quotation_serial, doc_refs, status, items, delivery_outcome, received, scheduled_date, updated_at, job_type, loaded_at, courier_booked_at';   // 2026-11-09: completed_at does not exist — the whole query was refused (400), so earlier deliveries were never counted
   const [jr, pr, ...refs] = await Promise.all([
@@ -4406,8 +4436,9 @@ async function soHistory(sos){
   for (const o of pr?.data || []){ const h = get(o.so_no.toUpperCase()); h.pk = o;
     (o.lines || []).forEach(l => { const k = soKey(l.desc), t = Number(l.taken || 0), q = Number(l.qty || 0);
       h.pkTaken[k] = (h.pkTaken[k] || 0) + t;
-      if (['open','in_queue'].includes(o.status) && l.want && q > t) h.pkBusy[k] = (h.pkBusy[k] || 0) + (q - t); });
-    h.past.push(o.status === 'done' ? `picked up${o.closed_at ? ' ' + fmtDay(String(o.closed_at).slice(0, 10)) : ''}` : o.status === 'balance' ? 'partly picked up (balance)' : `pick-up ${PK_OST[o.status] || o.status}`); }
+      const on = Number(l.hold || 0); if (on) h.pkHold[k] = (h.pkHold[k] || 0) + on;
+      if (['open','in_queue'].includes(o.status) && l.want && q - on > t) h.pkBusy[k] = (h.pkBusy[k] || 0) + (q - on - t); });
+    h.past.push(o.status === 'done' ? `picked up${o.closed_at ? ' ' + fmtDay(String(o.closed_at).slice(0, 10)) : ''}` : o.hold_only ? `pick-up: ${pkOst(o)}` : o.status === 'balance' ? 'partly picked up (balance)' : `pick-up ${pkOst(o)}`); }
   return H;
 }
 /* Per item of the new ticket: how much is already covered (done + on an unfinished job) and what is left */
@@ -4415,7 +4446,7 @@ function soLeft(h, items, opt = {}){   // opt.pk: loading the pick-up ticket its
   // opt.mov: changing the SO's unloaded delivery job(s) to pick-up — what they hold is freed
   const used = {}, usedJ = {};   // the same description can appear twice on a ticket — spend the covered qty in order
   return items.map(it => { const k = soKey(it.desc), q = Number(it.qty || 0), jobs = (h.done[k] || 0) + (h.busy[k] || 0) - (opt.mov ? (h.busyMov[k] || 0) : 0);
-    const pool = jobs + (h.pkTaken[k] || 0) + (opt.pk ? 0 : (h.pkBusy[k] || 0)) - (used[k] || 0), cov = Math.max(0, Math.min(q, pool));
+    const pool = jobs + (h.pkTaken[k] || 0) + (h.pkHold?.[k] || 0) + (opt.pk ? 0 : (h.pkBusy[k] || 0)) - (used[k] || 0), cov = Math.max(0, Math.min(q, pool));
     const covJ = Math.max(0, Math.min(q, jobs - (usedJ[k] || 0)));   // covered by delivery jobs only
     used[k] = (used[k] || 0) + cov; usedJ[k] = (usedJ[k] || 0) + covJ;
     return { cov, covJ, left: q - cov }; });
@@ -4424,14 +4455,15 @@ function soLeft(h, items, opt = {}){   // opt.pk: loading the pick-up ticket its
    "already delivered or is on a job" — the open pick-up ticket was holding the items, nothing had been delivered. Now the
    message says what really holds the items, and the other method's record is closed when the new one is created. */
 function jobCanGoPickup(j){ return ['proposed','scheduled'].includes(j.status) && !j.loaded_at && !j.courier_booked_at; }
-const pkCanGoDelivery = o => !!o && ['open','no_show','balance'].includes(o.status);
+const pkCanGoDelivery = o => !!o && !pkHeld(o) && ['open','no_show','balance'].includes(o.status);
 function soWhy(h, items, opt = {}){   // what holds an SO's items, in plain words
   const ks = items.map(it => soKey(it.desc)), has = m => ks.some(k => (m[k] || 0) > 0), out = [];
   if (has(h.done)) out.push('already delivered');
   if (ks.some(k => (h.busy[k] || 0) - (h.busyMov[k] || 0) > 0)) out.push('on a delivery job that is loaded / on the road');
   else if (!opt.mov && has(h.busy)) out.push('on a delivery job');
   if (has(h.pkTaken)) out.push('already picked up');
-  if (!opt.pk && has(h.pkBusy)) out.push(`on a pick-up ticket (${PK_OST[h.pk?.status] || h.pk?.status}${h.pk?.pickup_date ? ', ' + fmtDay(h.pk.pickup_date) : ''})`);
+  if (has(h.pkHold || {})) out.push(`on hold (${pkHeldLbl(h.pk)})`);
+  if (!opt.pk && has(h.pkBusy)) out.push(`on a pick-up ticket (${pkOst(h.pk)}${h.pk?.pickup_date ? ', ' + fmtDay(h.pk.pickup_date) : ''})`);
   return out.length ? out.join(' / ') : 'already done';
 }
 /* Is the new ticket a change of method, or a split (part picked up, part delivered)? Only a change when the old record was
@@ -7080,6 +7112,17 @@ const pkOverSel = (id, cur = '') => `<select class="i" id="${id}" aria-label="Re
 const pkOverTxt = v => v.over_reason ? esc(PK_OVER[v.over_reason] || v.over_reason) + (v.over_note ? ' — ' + esc(v.over_note) : '') : '';
 const PK_ST = { waiting:'Waiting for SI', notified:'SI sent — warehouse to accept', accepted:'Being prepared', ready:'Ready for loading', done:'Released', cancelled:'Cancelled' };
 const PK_OST = { open:'Expected', in_queue:'In the queue', balance:'Balance to pick up', done:'Released', no_show:'No-show', cancelled:'Cancelled' };
+/* Items on hold (Rommel 2026-12-10): a slab the client picks up at Steintek, or an MSSI / CWLI component being inspected. Once everything else is
+   loaded the clock stops, but the SO stays open until Logistics marks the held item loaded (pk_holds). l.hold = quantity on hold on that line. */
+const pkIsSlab = l => /\bslabs?\b/i.test(String(l?.desc || ''));
+const pkIsSvc = l => /\bmssi\b|\bservices?\b/i.test(String(l?.desc || '')) && !/\bsteintek\b/i.test(String(l?.desc || ''));
+const pkHeld = o => (o?.lines || []).reduce((n, l) => n + Number(l.hold || 0), 0);
+const PK_HOLD = { slab: 'Slab at Steintek', inspect: 'Being inspected' };
+const pkHeldLbl = o => { const h = (o?.lines || []).filter(l => Number(l.hold) > 0); return [h.some(pkIsSlab) && PK_HOLD.slab, h.some(l => !pkIsSlab(l)) && PK_HOLD.inspect].filter(Boolean).join(' · '); };
+const pkOst = o => o?.hold_only ? pkHeldLbl(o) || 'On hold' : (PK_OST[o?.status] || o?.status || '') + (pkHeld(o) ? ' · ' + pkHeldLbl(o) : '');
+const pkHoldTag = l => Number(l.hold) > 0 ? `<span class="tag info">${esc(fmtQty(l.hold))} ${pkIsSlab(l) ? 'at Steintek' : 'being inspected'}</span>` : '';
+const pkWait = (a, b) => { const m = Math.max(0, (new Date(b || Date.now()) - new Date(a)) / 60000); return m < 90 ? Math.round(m) + ' min' : m < 2880 ? fmtN1(m / 60) + ' hours' : fmtN1(m / 1440) + ' days'; };
+const pkHoldItems = h => (h.lines || []).map(l => `${fmtQty(Number(l.qty) - (h.status === 'waiting' ? Number(l.loaded || 0) : 0))} × ${l.desc}`).join('; ');
 const PK_LANES = [['waiting', 'Waiting for SI', 'Sales Support'], ['notified', 'SI sent', 'Warehouse to accept'], ['accepted', 'Being prepared', 'Warehouse'], ['ready', 'Ready for loading', 'Logistics']];
 const TV_SITE = new URLSearchParams(location.search).get('tv');
 function hasPickup(){ const m = state.me; return !!m && (['admin','manager','dispatcher'].includes(m.role) || !!m.pickup_role || m.role === 'pickup'); }
@@ -7193,7 +7236,7 @@ function pkAlarmHtml(over, oBy){   // one line per client over the target: who, 
     const sos = (v.pk_visit_orders || []).map(x => oBy?.[x.order_id]?.so_no).filter(Boolean).join(', ');
     return `<div style="margin-top:4px"><b>${esc(v.label)}</b> · ${esc(v.client_name || '—')}${sos ? ' · ' + esc(sos) : ''} — <b>${m} min${v.so_count > 1 ? ' per SO' : ''}</b> (target ${pkTarget(v.company)}) · ${at[v.status] || esc(v.status)}</div>`; }).join('')}</div>`;
 }
-function pkLinesDone(o){ const w = (o.lines || []).filter(l => l.want && Number(l.qty) > Number(l.taken)); return { n: w.length, prep: w.filter(l => l.prep).length }; }
+function pkLinesDone(o){ const w = (o.lines || []).filter(l => l.want && pkLeft(l) > 0); return { n: w.length, prep: w.filter(l => l.prep).length }; }
 /* ===== Delivery preparation (Rommel 2026-09-30) =====
    The warehouse ticks each delivery's lines as prepared. A drop that isn't prepared can't be loaded; if items are
    missing, dispatch asks the logistics manager / supply chain manager to let it go without them (those lines become a
@@ -7759,6 +7802,8 @@ async function loadPkRole(view){
   state.pkVisits = visits || []; state.pkOrders = orders || [];
   let missed = [];
   if (view === 'pk-ss'){ try { missed = ((await sb.from('pk_orders').select('*').eq('site', site).in('status', ['no_show','open']).not('missed_last', 'is', null).order('missed_last')).data || []).filter(o => o.missed_last); } catch {} if (state.view !== view) return; }
+  let holds = [];
+  if (view !== 'pk-wh'){ try { holds = (await sb.from('pk_holds').select('*').eq('site', site).eq('status', 'waiting').order('held_at')).data || []; } catch {} if (state.view !== view) return; }
   const oBy = Object.fromEntries(state.pkOrders.map(o => [o.id, o]));
   const V = (...st) => state.pkVisits.filter(v => st.includes(v.status));
   const sos = v => (v.pk_visit_orders || []).map(x => oBy[x.order_id]?.so_no).filter(Boolean).join(', ');
@@ -7778,9 +7823,12 @@ async function loadPkRole(view){
       ${hint ? `<div class="ft" style="margin-bottom:6px">${hint}</div>` : ''}${rows.join('') || `<div class="ft pkm-none">${opts.empty || 'None'}</div>`}${opts.foot || ''}</div>`; };
   const STAGE = { notified: 'SI sent — warehouse to accept', accepted: 'warehouse getting it out', ready: 'ready — Logistics loading' };
   const stageOf = v => STAGE[v.status] + (v.status === 'notified' ? (pkVisitPrepared(v, oBy) ? ' · all prepared' : ' · not all prepared yet') : '');
+  const holdSec = () => holds.length || view === 'pk-lg' ? sec('Waiting for slab / inspection', 'The clock has stopped. These SOs stay open until the item is loaded. No new queue number is needed.' + (view === 'pk-lg' ? ' Tap <b>Loaded</b> once Steintek sends its photos, or once the inspected component is loaded.' : ''),
+    holds.map(h => { const o = oBy[h.order_id]; return `<div class="pkm-row" data-pko="${esc(h.order_id)}"><span class="pkm-d"><b>${esc(o?.so_no || '—')}</b> ${esc(o?.client_name || '')}<span class="ft">${esc(pkHoldItems(h))}</span></span>
+      <span class="pkm-tags"><span class="tag ${h.kind === 'slab' ? 'warn' : 'info'}">${PK_HOLD[h.kind]}</span> <span class="ft">waiting ${esc(pkWait(h.held_at))}</span></span>${can ? `<span class="pkm-btns">${view === 'pk-lg' ? B('primary', 'holdok', h.id, 'Loaded') : ''}${B('', 'holdback', h.id, 'Not taken')}</span>` : ''}</div>`; }), { empty: 'Nothing on hold' }) : '';
   let html = '', sub = '', quick = '';
   if (view === 'pk-ss'){
-    const exp = state.pkOrders.filter(o => (o.status === 'open' && o.pickup_date === day) || o.status === 'balance');
+    const exp = state.pkOrders.filter(o => (o.status === 'open' && o.pickup_date === day) || (o.status === 'balance' && !o.hold_only));
     const soon = state.pkOrders.filter(o => o.status === 'open' && o.pickup_date === tmr);
     html = sec('Waiting for the SI', 'Clients who arrived — enter the SI and notify the warehouse. The clock is running.', V('waiting').map(v => vRow(v, B('primary', 'si', v.id, 'Enter SI'))), { todo: 1, empty: 'No one waiting 👍' })
       + sec('Expected today — check in on arrival', can && exp.length
@@ -7790,6 +7838,7 @@ async function loadPkRole(view){
           exp.map(o => oRow(o, B('primary', 'arrive1', o.id, 'Arrived'), can ? `<input type="checkbox" class="pk-sel" value="${esc(o.id)}" aria-label="Select ${esc(o.so_no)}">` : '')),
           { empty: 'No more clients expected today', right: can ? '<button class="btn sm" id="pkm-walk" title="Client came without a ticket in HATID">＋ Walk-in</button>' : '', foot: exp.length ? '<div class="ft pkm-none hidden" id="pkm-nofind">No ticket matches — not expected today? Check <b>Pick-up tickets</b>, or use <b>＋ Walk-in</b> (top right of this list).</div>' : '' })
       + sec('With the warehouse / Logistics', 'Where each client is — to answer “how long?”.', V('notified', 'accepted', 'ready').map(v => vRow(v, '', stageOf(v))), { empty: 'Nothing in progress' })
+      + holdSec()
       + sec('Tomorrow', 'Loaded and waiting — the warehouse prepares these today.', soon.map(o => oRow(o)), { empty: 'No pick-ups loaded for tomorrow yet' })
       + (missed.length ? sec('Missed — not picked up yet', 'Clients who didn’t come on their date. They stay here (and in the 6:30 PM report) until picked up or cancelled. Open one to 📅 change the date or cancel.',
           missed.map(o => { const n = Math.round((new Date(day + "T00:00:00") - new Date(o.missed_last + "T00:00:00")) / 864e5); return `<div class="pkm-row" data-pko="${esc(o.id)}"><span class="pkm-d"><b>${esc(o.so_no)}</b> ${esc(o.client_name || '')}
@@ -7814,6 +7863,7 @@ async function loadPkRole(view){
     const rel = V('done').reverse();
     html = sec('Ready to load', 'Record what was loaded and take 3–5 photos — this stops the clock.', V('ready').map(v => vRow(v, B('primary', 'load', v.id, 'Load &amp; photos'))), { todo: 1, empty: 'Nothing ready 👍' })
       + sec('Coming up — for logistics confirmation', 'SI is with the warehouse; these come to you next. Get the truck / area ready.', V('accepted', 'notified').map(v => vRow(v, '', stageOf(v))), { empty: 'Nothing coming up' })
+      + holdSec()
       + sec('Released today', rel.some(pkOverMissing) ? '<b style="color:var(--bad)">Over target with no reason yet — add it.</b>' : '', rel.map(v => vRow(v, pkOverMissing(v) ? B('primary', 'overwhy', v.id, 'Why over target?') : v.over_reason && can ? B('', 'overwhy', v.id, 'Change reason') : '',
           [v.loaded_at ? 'released ' + new Date(v.loaded_at).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }) : '', v.loaded_name ? 'by ' + esc(v.loaded_name) : '', v.over_reason ? '· over target: ' + pkOverTxt(v) : ''].filter(Boolean).join(' '))), { todo: rel.some(pkOverMissing) ? 1 : 0, todoN: rel.filter(pkOverMissing).length, empty: 'Nothing released yet' });
     sub = 'Load, take photos, release.';
@@ -7841,10 +7891,11 @@ async function loadPkRole(view){
     if (a === 'si') return openPkVisit(id);
     if (a === 'arrive1') return pkArriveSelected([id]);
     if (a === 'load') return openPkLoad(id);
+    if (a === 'holdok' || a === 'holdback'){ const h = holds.find(x => x.id === id); return h && (a === 'holdok' ? openPkHoldClose : openPkHoldBack)(h, oBy[h.order_id]); }
     if (a === 'overwhy') return openPkOverReason(state.pkVisits.find(x => x.id === id));
     if (a === 'prep') return openPkOrder(id, { prep: true });
     if (a === 'allprep'){ const o = state.pkOrders.find(x => x.id === id); const vals = {};
-      (o?.lines || []).filter(l => l.want && Number(l.qty) > Number(l.taken)).forEach(l => { vals[l.i] = true; });
+      (o?.lines || []).filter(l => l.want && pkLeft(l) > 0).forEach(l => { vals[l.i] = true; });
       b.disabled = true; try { await pkRpc('Saving', 'pk_set_lines', { p_order: id, p_field: 'prep', p_vals: vals }); toast(`${o.so_no}: all items prepared`, 'ok'); loadPk(state.view); } catch { b.disabled = false; } return; }
     if (a === 'accept' || a === 'ready' || a === 'acceptready') return pkAction(a, id);
     if (a === 'allow'){ b.disabled = true; try { await pkRpc('Allowing', 'pk_allow_late', { p_order: id }); toast('Allowed — it can be queued now', 'ok'); loadPk(state.view); } catch { b.disabled = false; } } }));
@@ -7876,11 +7927,11 @@ async function loadPkQueue(){
   document.querySelectorAll('[data-pkv]').forEach(c => c.addEventListener('click', e => { if (!e.target.closest('button')) openPkVisit(c.dataset.pkv); }));
   document.querySelectorAll('[data-pkact]').forEach(b => b.addEventListener('click', () => pkAction(b.dataset.pkact, b.dataset.v)));
   // expected today, not arrived yet (+ balances)
-  const exp = state.pkOrders.filter(o => o.status === 'open' || o.status === 'balance');
+  const exp = state.pkOrders.filter(o => o.status === 'open' || (o.status === 'balance' && !o.hold_only));
   $('pk-expected').innerHTML = exp.length ? `<div class="tbl-wrap"><table class="rt ut"><thead><tr><th>SO</th><th>Client</th><th>Type</th><th>Cut-off</th><th>Items</th><th>Prepared</th><th>Status</th></tr></thead><tbody>
       ${exp.map(o => { const p = pkLinesDone(o); return `<tr data-pko="${esc(o.id)}" style="cursor:pointer">
         <td><b>${esc(o.so_no)}</b>${o.mssi_qt ? ' <span class="tag info">MSSI QT</span>' : ''}</td><td>${esc(o.client_name || '—')}</td><td>${esc(PK_KIND[o.kind])}${o.pickup_date !== day ? ` <span class="ft">${esc(fmtDay(o.pickup_date))}</span>` : ''}</td>
-        <td>${pkCutTag(o)}</td><td>${pkTakeTag(o) || '—'}</td><td>${p.n ? `${p.prep}/${p.n}${p.prep === p.n ? ' ✓' : ''}` : '—'}</td><td>${esc(PK_OST[o.status])}</td></tr>`; }).join('')}
+        <td>${pkCutTag(o)}</td><td>${pkTakeTag(o) || '—'}</td><td>${p.n ? `${p.prep}/${p.n}${p.prep === p.n ? ' ✓' : ''}` : '—'}</td><td>${esc(pkOst(o))}</td></tr>`; }).join('')}
       </tbody></table></div>` : '<div class="muted" style="padding:8px">No more pick-ups expected today.</div>';
   document.querySelectorAll('#pk-expected [data-pko]').forEach(r => r.addEventListener('click', e => { if (!e.target.closest('input')) openPkOrder(r.dataset.pko); }));
   const done = state.pkVisits.filter(v => v.status === 'done').reverse();
@@ -8122,6 +8173,7 @@ async function openPkVisit(id){
         ${pkLinesTable(o, false)}</div>`; }).join('')}
     ${evs.length ? `<details style="margin-top:6px"><summary class="ft">History (${evs.length})</summary>${evs.map(e => `<div class="ft">${fmtTime(e.created_at)} · ${esc(e.kind.replace(/_/g, ' '))}${e.notes ? ' — ' + esc(e.notes) : ''} · ${esc(e.actor_name || '')}${(e.photos_removed || []).length ? ' · removed: ' + e.photos_removed.map((u, i) => `<a href="#" data-media="${esc(u)}">photo ${i + 1}</a>`).join(' ') : ''}</div>`).join('')}</details>` : ''}
     ${(v.photo_urls || []).length ? `<div class="thumbs" id="pkv-ph" style="margin-top:8px"></div>` : ''}
+    <div id="pkv-holds"></div>
     ${undoBoxHtml('pickup', v.id, v._undo)}
     <div class="row-btns" style="justify-content:flex-end;flex-wrap:wrap">
       ${pkCan('warehouse','logistics') && v.status !== 'cancelled' ? '<button class="btn" id="pkv-concern">⚠ Report a concern</button>' : ''}
@@ -8135,6 +8187,7 @@ async function openPkVisit(id){
       ${v.status === 'ready' && pkCan('logistics') ? '<button class="btn primary" id="pkv-load">Load &amp; photos</button>' : ''}
     </div>`;
   bindClose();
+  if (v.status === 'done' || orders.some(pkHeld)) pkHoldsShow($('pkv-holds'), 'visit_id', v.id);
   if ((v.photo_urls || []).length) mediaLinks(v.photo_urls).then(ls => { const el = $('pkv-ph'); if (el) el.innerHTML = ls.map(l => mediaThumbHtml(l, 'Loaded items', '')).join(''); });
   $('pkv-notify')?.addEventListener('click', async e => { e.target.disabled = true;
     try {
@@ -8160,7 +8213,7 @@ async function openPkVisit(id){
 }
 /* Full or partial pick-up, and the ticket's instructions — shown on every list so nobody opens tickets one by one.
    A line can be partial by quantity too: plan = how many the client takes THIS time (e.g. small car); empty = all that's left. */
-const pkLeft = l => Number(l.qty) - Number(l.taken || 0);
+const pkLeft = l => Number(l.qty) - Number(l.taken || 0) - Number(l.hold || 0);   // still to load here (not what is on hold)
 const pkPlan = l => !l.want ? 0 : l.plan != null && l.plan !== '' && Number(l.plan) < pkLeft(l) ? Number(l.plan) : pkLeft(l);
 // what the warehouse actually prepared (prep_qty only when short of what the client takes this time)
 const pkPrepQty = l => l.prep && l.prep_qty != null && l.prep_qty !== '' && Number(l.prep_qty) < pkPlan(l) ? Number(l.prep_qty) : (l.prep ? pkPlan(l) : 0);
@@ -8179,9 +8232,9 @@ function pkLinesTable(o, edit, prepEdit = false){   // prepared ticks only from 
   if (!ls.length) return '<div class="ft">No item lines on this ticket.</div>';
   const canW = edit && pkCan('sales_support') && ['open','balance','in_queue'].includes(o.status), canP = edit && prepEdit && pkCan('warehouse') && ['open','balance','in_queue'].includes(o.status);
   return `<div class="tbl-wrap"><table class="rt ut pk-lines"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Picked up</th><th>Client takes</th><th class="num">This time</th><th>Prepared</th></tr></thead><tbody>
-    ${ls.map(l => { const left = Number(l.qty) - Number(l.taken);
-      return `<tr class="${left <= 0 ? 'off' : ''}"><td>${esc(l.desc)}</td><td class="num">${esc(fmtQty(l.qty))} ${esc(l.unit || '')}</td><td class="num">${Number(l.taken) ? esc(fmtQty(l.taken)) : '—'}</td>
-        <td>${left > 0 ? (canW ? `<input type="checkbox" class="pk-w" data-i="${l.i}"${l.want ? ' checked' : ''} aria-label="Client takes ${esc(l.desc)}">` : l.want ? '✓' : '<span class="ft">not today</span>') : '<span class="ft">done</span>'}</td>
+    ${ls.map(l => { const left = pkLeft(l);
+      return `<tr class="${left <= 0 && !l.hold ? 'off' : ''}"><td>${esc(l.desc)}${l.hold ? ' ' + pkHoldTag(l) : ''}</td><td class="num">${esc(fmtQty(l.qty))} ${esc(l.unit || '')}</td><td class="num">${Number(l.taken) ? esc(fmtQty(l.taken)) : '—'}</td>
+        <td>${left > 0 ? (canW ? `<input type="checkbox" class="pk-w" data-i="${l.i}"${l.want ? ' checked' : ''} aria-label="Client takes ${esc(l.desc)}">` : l.want ? '✓' : '<span class="ft">not today</span>') : `<span class="ft">${l.hold ? 'on hold' : 'done'}</span>`}</td>
         <td class="num">${left > 0 ? (canW ? `<input class="i pk-plan" type="number" min="0" max="${left}" step="any" data-i="${l.i}" value="${pkPlan(l)}" style="width:80px" aria-label="Qty this time — ${esc(l.desc)}">` : l.want ? `<b${pkPlan(l) < left ? ' style="color:var(--warn)"' : ''}>${esc(fmtQty(pkPlan(l)))}</b>${pkPlan(l) < left ? ` <span class="ft">of ${esc(fmtQty(left))}</span>` : ''}` : '—') : ''}</td>
         <td>${left > 0 ? (canP && l.want ? `<label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" class="pk-p" data-i="${l.i}"${l.prep ? ' checked' : ''} aria-label="Prepared ${esc(l.desc)}"><input class="i pk-pq" oninput="const c=this.parentNode.querySelector('.pk-p');if(c&&this.value!=='')c.checked=Number(this.value)>0" type="number" min="0" max="${pkPlan(l)}" step="any" data-i="${l.i}" value="${l.prep ? pkPrepQty(l) : pkPlan(l)}" style="width:72px${pkShort(l) ? ';border-color:var(--warn)' : ''}" aria-label="Qty prepared — ${esc(l.desc)}"> <span class="ft">of ${esc(fmtQty(pkPlan(l)))}</span></label>`
           : canP ? '<span class="ft">not today</span>' : pkShort(l) ? `<b style="color:var(--warn)">${esc(fmtQty(pkPrepQty(l)))} of ${esc(fmtQty(pkPlan(l)))}</b>` : l.prep ? '✓' : '—') : ''}</td></tr>`; }).join('')}
@@ -8266,15 +8319,21 @@ async function openPkLoad(id){
   try { ({ data: v } = await withRetry('Loading', () => sb.from('pk_visits').select('*, pk_visit_orders(order_id)').eq('id', id).single()));
     ({ data: orders } = await withRetry('Loading', () => sb.from('pk_orders').select('*').in('id', v.pk_visit_orders.map(x => x.order_id)))); } catch { closeOverlay(); return; }
   const photos = [];
+  // the questions are only for SOs with a slab or an MSSI / CWLI service (Rommel 2026-12-10)
+  const inspLines = o => (o.lines || []).filter(l => l.want && pkLeft(l) > 0 && !pkIsSlab(l)), askInsp = o => { const ls = inspLines(o); return ls.some(pkIsSvc) || (!!o.mssi_qt && ls.length > 0); };
   const m = document.querySelector('#overlay .modal');
   m.innerHTML = `<h2 style="margin-top:0">Load &amp; release — ${esc(v.label)} · ${esc(v.client_name || '')}</h2>
     <div class="ft">Check the quantity actually loaded. Anything left stays on the SO as a balance for a later pick-up.</div>
-    ${orders.map(o => `<div class="card pad" style="margin:8px 0"><b>${esc(o.so_no)}</b>
+    ${orders.map(o => `<div class="card pad pkl-so" data-so="${esc(o.id)}" style="margin:8px 0"><b>${esc(o.so_no)}</b>
       <div class="tbl-wrap"><table class="rt ut"><thead><tr><th>Item</th><th class="num">Still to pick up</th><th class="num">Loaded now</th></tr></thead><tbody>
-      ${(o.lines || []).filter(l => Number(l.qty) > Number(l.taken)).map(l => { const left = Number(l.qty) - Number(l.taken);
-        return `<tr><td>${esc(l.desc)}${l.want ? '' : ' <span class="ft">(not planned today)</span>'}</td><td class="num">${esc(fmtQty(left))} ${esc(l.unit || '')}</td>
+      ${(o.lines || []).filter(l => pkLeft(l) > 0).map(l => { const left = pkLeft(l);
+        return `<tr><td>${esc(l.desc)}${l.want ? '' : ' <span class="ft">(not planned today)</span>'}
+          ${pkIsSlab(l) ? `<div class="seg pkl-slab" data-o="${esc(o.id)}" data-i="${l.i}" role="group" aria-label="Where is this slab picked up?" style="margin-top:6px"><button type="button" data-v="here">Loading here</button><button type="button" data-v="slab">For pick-up at Steintek</button></div>` : ''}</td><td class="num">${esc(fmtQty(left))} ${esc(l.unit || '')}</td>
           <td class="num"><input class="i pk-q" type="number" min="0" max="${left}" step="any" data-o="${esc(o.id)}" data-i="${l.i}" value="${l.prep ? pkPrepQty(l) : pkPlan(l)}" style="width:90px" aria-label="Loaded ${esc(l.desc)}"></td></tr>`; }).join('') || '<tr><td colspan="3" class="ft">No item lines.</td></tr>'}
-      </tbody></table></div></div>`).join('')}
+      </tbody></table></div>${askInsp(o) ? `<div class="pkl-insp" data-o="${esc(o.id)}" style="margin-top:8px"><b>Is the ${o.company === 'CWLI' ? 'CWLI' : 'MSSI'} component being inspected?</b>
+        <div class="seg" role="group" style="margin-top:4px"><button type="button" data-v="yes">Yes, being inspected</button><button type="button" data-v="no">No, loading it now</button></div>
+        <div class="pkl-ilines hidden" style="margin-top:6px"><div class="ft">Tick what is being inspected:</div>${inspLines(o).map(l => `<label class="chk" style="display:flex;gap:6px;margin-top:4px"><input type="checkbox" class="pkl-ic" data-i="${l.i}"${pkIsSvc(l) || !inspLines(o).some(pkIsSvc) ? ' checked' : ''}> ${esc(l.desc)}</label>`).join('')}</div></div>` : ''}</div>`).join('')}
+    <div class="card pad hidden" id="pkl-hold" style="margin:8px 0;border-color:var(--ok)"></div>
     <div class="card pad hidden" id="pkl-over" style="margin:8px 0;border-color:var(--bad)"><b style="color:var(--bad)">Over the target</b> <span class="ft" id="pkl-over-t"></span>
       <div class="ft" style="margin:4px 0">Pick the main reason. It goes in the Dashboard's Report.</div>
       <label class="f">Reason${pkOverSel('pkl-or')}</label><label class="f">Details <span class="ft" id="pkl-on-h">(optional)</span><input class="i" id="pkl-on" placeholder="e.g. waited 10 min for the forklift"></label></div>
@@ -8283,6 +8342,23 @@ async function openPkLoad(id){
     <label class="btn" style="margin-top:6px">📷 Take photo<input type="file" accept="image/*" capture="environment" multiple id="pkl-ph" hidden></label>${state.preview?.practice ? ' <button type="button" class="btn" id="pkl-sample" style="margin-top:6px">🖼 Use 3 sample photos (practice)</button>' : ''}
     <div class="row-btns" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pkl-go">Released — stop the clock</button></div>`;
   bindClose();
+  const qIn = (o, i) => m.querySelector(`.pk-q[data-o="${o}"][data-i="${i}"]`), lineOf = (o, i) => orders.find(x => x.id === o).lines.find(l => Number(l.i) === Number(i));
+  const want0 = {}; m.querySelectorAll('.pk-q').forEach(i => { want0[i.dataset.o + '|' + i.dataset.i] = i.value; });
+  const baseQ = l => l.want ? pkPlan(l) : pkLeft(l);
+  const readHold = () => { const H = {}; const put = (o, i, k) => { const q = Math.round((baseQ(lineOf(o, i)) - Number(qIn(o, i).value || 0)) * 1000) / 1000; if (q > 0) (H[o] ??= {})[i] = { k, q }; };
+    m.querySelectorAll('.pkl-slab[data-a=slab]').forEach(s => put(s.dataset.o, s.dataset.i, 'slab'));
+    m.querySelectorAll('.pkl-insp[data-a=yes]').forEach(s => s.querySelectorAll('.pkl-ic:checked').forEach(c => put(s.dataset.o, c.dataset.i, 'inspect'))); return H; };
+  const drawHold = () => { const H = readHold(), on = Object.keys(H); $('pkl-hold').classList.toggle('hidden', !on.length);
+    $('pkl-hold').innerHTML = on.length ? `<b>The clock stops when you release. The SO stays open.</b>${on.map(o => `<div class="ft" style="margin-top:4px"><b>${esc(orders.find(x => x.id === o).so_no)}</b>: ${Object.entries(H[o]).map(([i, x]) => `${esc(fmtQty(x.q))} × ${esc(lineOf(o, i).desc)} — ${x.k === 'slab' ? 'slab at Steintek' : 'being inspected'}`).join('; ')}</div>`).join('')}
+      <div class="ft" style="margin-top:4px">It moves to <b>Waiting for slab / inspection</b>. Tap <b>Loaded</b> there when it is really loaded.</div>` : ''; };
+  const setQ = (o, i, held) => { const el = qIn(o, i); if (el) el.value = held ? 0 : want0[o + '|' + i]; };
+  const pick = (box, v2) => { box.dataset.a = v2; box.querySelectorAll('.seg button, button[data-v]').forEach(b => { b.className = b.dataset.v === v2 ? 'on ok' : ''; }); box.style.outline = ''; };
+  m.querySelectorAll('.pkl-slab').forEach(s => { if (!lineOf(s.dataset.o, s.dataset.i).want) pick(s, 'here');
+    s.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { pick(s, b.dataset.v); setQ(s.dataset.o, s.dataset.i, b.dataset.v === 'slab'); drawHold(); })); });
+  m.querySelectorAll('.pkl-insp').forEach(s => { const cs = [...s.querySelectorAll('.pkl-ic')], ap = () => { cs.forEach(c => setQ(s.dataset.o, c.dataset.i, s.dataset.a === 'yes' && c.checked)); drawHold(); };
+    s.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { pick(s, b.dataset.v); s.querySelector('.pkl-ilines').classList.toggle('hidden', b.dataset.v !== 'yes'); ap(); }));
+    cs.forEach(c => c.addEventListener('change', () => { setQ(s.dataset.o, c.dataset.i, c.checked); drawHold(); })); });
+  m.querySelectorAll('.pk-q').forEach(i => i.addEventListener('input', drawHold));
   const tgt = pkTarget(v.company), overNow = () => v.counted && !v.is_balance && pkPerSoIfReleased(v) > tgt;
   const showOver = force => { const on = force || overNow(); $('pkl-over')?.classList.toggle('hidden', !on);
     if (on && $('pkl-over-t')) $('pkl-over-t').textContent = `${fmtN1(pkPerSoIfReleased(v))} min${v.so_count > 1 || (pkGroupsOf(state.pkVisits || [])[v.id]?.members.length > 1) ? ' per SO' : ''} · target ${tgt} min`; return on; };
@@ -8294,11 +8370,16 @@ async function openPkLoad(id){
   $('pkl-ph').addEventListener('change', async e => { for (const f of e.target.files){ if (photos.length >= 5){ toast('5 photos at most', 'error'); break; }
     const blob = await shrinkImage(f); photos.push({ blob, url: URL.createObjectURL(blob) }); } e.target.value = ''; draw(); });
   $('pkl-go').addEventListener('click', async e => {
-    if (photos.length < 3) return toast('Take at least 3 photos of the loaded items', 'error');
-    const taken = {}; let any = false;
+    for (const s of m.querySelectorAll('.pkl-slab, .pkl-insp')) if (!s.dataset.a){ s.style.outline = '2px solid var(--bad)'; s.scrollIntoView({ block: 'center' });
+      return toast(s.classList.contains('pkl-slab') ? 'Is the slab loading here, or for pick-up at Steintek?' : 'Is the component being inspected?', 'error'); }
+    for (const s of m.querySelectorAll('.pkl-insp[data-a=yes]')) if (!s.querySelector('.pkl-ic:checked')){ s.scrollIntoView({ block: 'center' }); return toast('Tick which item is being inspected', 'error'); }
+    const H = readHold(), held = Object.keys(H).length > 0, anyQ = [...m.querySelectorAll('.pk-q')].some(i => Number(i.value) > 0);
+    if (photos.length < 3 && !(held && !anyQ && !photos.length)) return toast('Take at least 3 photos of the loaded items', 'error');   // nothing loaded, all on hold → no photos yet
+    const taken = Object.fromEntries(orders.map(o => [o.id, {}])); let any = false;
     for (const i of document.querySelectorAll('.pk-q')){ const q = Number(i.value || 0); if (q < 0 || q > Number(i.max)) { i.focus(); return toast('A loaded quantity is more than what’s left', 'error'); }
       (taken[i.dataset.o] ??= {})[i.dataset.i] = q; if (q > 0) any = true; }
-    if (!any && document.querySelectorAll('.pk-q').length && !confirm('Nothing is marked as loaded. Release anyway?')) return;
+    if (held) taken._hold = H;
+    if (!any && !held && document.querySelectorAll('.pk-q').length && !confirm('Nothing is marked as loaded. Release anyway?')) return;
     if (showOver()){ const r = $('pkl-or').value, n = $('pkl-on').value.trim();
       if (!r){ $('pkl-or').focus(); return toast('It went over the target — pick the reason first', 'error'); }
       if (r === 'or_other' && !n){ $('pkl-on').focus(); return toast('Say what the other reason is', 'error'); }
@@ -8308,11 +8389,55 @@ async function openPkLoad(id){
       const paths = [];
       for (let i = 0; i < photos.length; i++) paths.push(await uploadMedia('pickups/' + v.id, photos[i].blob, `loaded-${i + 1}.jpg`, 'image/jpeg'));
       const r = await pkRpc('Releasing', 'pk_step', { p_visit: v.id, p_step: 'loaded', p_photos: paths, p_taken: taken });
-      toast(r.counted ? `${r.label} released — ${fmtN1(r.per_so)} min${r.so_count > 1 ? ' per SO' : ''} ${r.within ? '✓ within target' : '✗ over target'}` : `${r.label} released`, r.within || !r.counted ? 'ok' : 'error');
+      toast(r.counted ? `${r.label} released — ${fmtN1(r.per_so)} min${r.so_count > 1 ? ' per SO' : ''} ${r.within ? '✓ within target' : '✗ over target'}${held ? ' · SO stays open' : ''}` : `${r.label} released${held ? ' · SO stays open' : ''}`, r.within || !r.counted ? 'ok' : 'error');
       clearInterval(overTick); closeOverlay(); loadPk(state.view);
     } catch (err) { if (/reason it went over/i.test(err?.message || '')) { showOver(true); $('pkl-or').focus(); }
       e.target.disabled = false; e.target.textContent = 'Released — stop the clock'; }
   });
+}
+
+/* A held item was really loaded (Steintek sent photos, or the inspected component is on the truck): now the SO closes. */
+function openPkHoldClose(h, o){
+  const slab = h.kind === 'slab', min = slab ? 1 : 3, photos = [];
+  openOverlay(`<div class="scrim" data-close></div><div class="modal wide" role="dialog" aria-modal="true"><h2 style="margin-top:0">${slab ? 'Slab loaded at Steintek' : 'Component inspected and loaded'} — ${esc(o?.so_no || '')}</h2>
+    <div class="ft">${esc(o?.client_name || '')} · waiting ${esc(pkWait(h.held_at))}. Enter what was loaded. The SO closes when nothing is left.</div>
+    <div class="tbl-wrap" style="margin-top:8px"><table class="rt ut"><thead><tr><th>Item</th><th class="num">On hold</th><th class="num">Loaded</th></tr></thead><tbody>${h.lines.map(l => { const left = Number(l.qty) - Number(l.loaded || 0);
+      return left > 0 ? `<tr><td>${esc(l.desc)}</td><td class="num">${esc(fmtQty(left))} ${esc(l.unit || '')}</td><td class="num"><input class="i pkh-q" type="number" min="0" max="${left}" step="any" data-i="${l.i}" value="${left}" style="width:90px" aria-label="Loaded ${esc(l.desc)}"></td></tr>` : ''; }).join('')}</tbody></table></div>
+    <div class="sub" style="margin-top:8px"><b>${slab ? 'Photos from Steintek' : 'Photos of the loaded items'}</b> <span class="ft">at least ${min}, up to 10</span></div>
+    <div class="thumbs" id="pkh-th"></div>
+    <label class="btn" style="margin-top:6px">📷 Take photo<input type="file" accept="image/*" capture="environment" multiple class="pkh-ph" hidden></label>${state.preview?.practice ? ' <button type="button" class="btn" id="pkh-sample" style="margin-top:6px">🖼 Use 3 sample photos (practice)</button>' : ''}
+    <div class="row-btns" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pkh-go">Loaded</button></div></div>`); bindClose();
+  const draw = () => { $('pkh-th').innerHTML = photos.map((p, i) => `<span class="th"><img src="${p.url}" alt="Photo ${i + 1}"><button class="lnk" data-rm="${i}" aria-label="Remove photo ${i + 1}">✕</button></span>`).join('');
+    document.querySelectorAll('#pkh-th [data-rm]').forEach(b => b.addEventListener('click', () => { photos.splice(Number(b.dataset.rm), 1); draw(); })); };
+  const add = b => photos.length < 10 ? photos.push({ blob: b, url: URL.createObjectURL(b) }) : toast('10 photos at most', 'error');
+  $('pkh-sample')?.addEventListener('click', async () => { (await prSamplePhotos()).forEach(add); draw(); });
+  document.querySelectorAll('.pkh-ph').forEach(x => x.addEventListener('change', async e => { for (const f of e.target.files) add(await shrinkImage(f)); e.target.value = ''; draw(); }));
+  $('pkh-go').addEventListener('click', async e => { const q = {}; let any = false;
+    for (const i of document.querySelectorAll('.pkh-q')){ const n = Number(i.value || 0); if (!(n >= 0) || n > Number(i.max)){ i.focus(); return toast(`The quantity can be 0 to ${i.max}`, 'error'); } q[i.dataset.i] = n; if (n > 0) any = true; }
+    if (!any) return toast('Enter how many were loaded', 'error');
+    if (photos.length < min) return toast(slab ? 'Add at least 1 photo from Steintek' : 'Add at least 3 photos of the loaded items', 'error');
+    e.target.disabled = true; e.target.textContent = 'Uploading photos…';
+    try { const paths = []; for (let i = 0; i < photos.length; i++) paths.push(await uploadMedia('pickups/' + h.visit_id, photos[i].blob, `${slab ? 'steintek' : 'inspected'}-${i + 1}.jpg`, 'image/jpeg'));
+      const r = await pkRpc('Saving', 'pk_hold_close', { p_hold: h.id, p_qty: q, p_photos: paths });
+      toast(r.status === 'done' ? `${o?.so_no || 'SO'}: marked loaded` : `${o?.so_no || 'SO'}: saved. The rest is still waiting`, 'ok'); closeOverlay(); loadPk(state.view);
+    } catch { e.target.disabled = false; e.target.textContent = 'Loaded'; } });
+}
+function openPkHoldBack(h, o){
+  openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true"><h2 style="margin-top:0">Not taken — ${esc(o?.so_no || '')}</h2>
+    <div class="ft">${esc(pkHoldItems(h))}<br>This goes back to an ordinary balance. The client gets a new queue number when they come for it.</div>
+    <label class="f" style="margin-top:8px">Why<textarea class="i" id="pkb-r" placeholder="e.g. failed the inspection, client will pick it up here next week"></textarea></label>
+    <div class="row-btns" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn primary" id="pkb-go">Put back as balance</button></div></div>`); bindClose();
+  $('pkb-go').addEventListener('click', async e => { const r = $('pkb-r').value.trim(); if (!r) return toast('Say why it was not taken', 'error'); e.target.disabled = true;
+    try { await pkRpc('Saving', 'pk_hold_return', { p_hold: h.id, p_reason: r }); toast(`${o?.so_no || 'SO'} is back to a balance`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
+}
+// holds of one SO / one visit, with their photos
+async function pkHoldsShow(el, col, id){
+  let hs = []; try { hs = (await sb.from('pk_holds').select('*').eq(col, id).order('held_at')).data || []; } catch {}
+  if (!el || !hs.length) return;
+  el.innerHTML = hs.map((h, k) => `<div class="card pad" style="margin:8px 0"><b>${PK_HOLD[h.kind]}</b> <span class="tag ${h.status === 'waiting' ? 'warn' : h.status === 'done' ? 'ok' : ''}">${{ waiting: 'Waiting', done: 'Loaded', returned: 'Not taken', undone: 'Release undone' }[h.status] || h.status}</span>
+    <div class="ft">${esc(pkHoldItems(h))}</div><div class="ft">On hold since ${fmtTime(h.held_at)}${h.held_name ? ' · ' + esc(h.held_name) : ''}${h.closed_at ? ` · ${h.status === 'done' ? 'loaded' : 'closed'} ${fmtTime(h.closed_at)}${h.closed_name ? ' · ' + esc(h.closed_name) : ''} · waited ${esc(pkWait(h.held_at, h.closed_at))}` : ` · ${esc(pkWait(h.held_at))} so far`}${h.note ? '<br>Reason: ' + esc(h.note) : ''}</div>
+    ${(h.photo_urls || []).length ? `<div class="thumbs" data-hph="${k}" style="margin-top:6px"></div>` : ''}</div>`).join('');
+  hs.forEach((h, k) => { if ((h.photo_urls || []).length) mediaLinks(h.photo_urls).then(ls => { const t = el.querySelector(`[data-hph="${k}"]`); if (t) t.innerHTML = ls.map(l => mediaThumbHtml(l, 'Loaded item', '')).join(''); }); });
 }
 
 /* ---------- Tickets ---------- */
@@ -8321,17 +8446,18 @@ async function loadPkTickets(){
   await pkSettings();
   let q = sb.from('pk_orders').select('*').order('pickup_date').order('uploaded_at').limit(500);
   const st = $('pkt-status').value;
-  if (st === 'balance') q = q.eq('status', 'balance');
+  if (st === 'balance') q = q.eq('status', 'balance').eq('hold_only', false);
+  else if (st === 'hold') q = q.in('status', ['balance','in_queue']);
   else { q = q.gte('pickup_date', from).lte('pickup_date', to); if (st === 'active') q = q.in('status', ['open','in_queue','balance']); else if (st !== 'all') q = q.eq('status', st); }
   pkFillSiteSelects(); if ($('pkt-site').value) q = q.eq('site', $('pkt-site').value);
   let rows; try { ({ data: rows } = await withRetry('Loading tickets', () => q)); } catch { $('pkt-body').innerHTML = '<tr><td colspan="8" class="muted">Could not load.</td></tr>'; return; }
   const s = ($('pkt-q').value || '').trim().toLowerCase();
-  rows = (rows || []).filter(o => !s || [o.so_no, o.client_name, o.salesperson, o.ticket_no].some(x => String(x || '').toLowerCase().includes(s)));
+  rows = (rows || []).filter(o => st !== 'hold' || pkHeld(o)).filter(o => !s || [o.so_no, o.client_name, o.salesperson, o.ticket_no].some(x => String(x || '').toLowerCase().includes(s)));
   state.pkTickets = rows;
   $('pkt-body').innerHTML = rows.map(o => { const p = pkLinesDone(o); return `<tr data-pko="${esc(o.id)}" style="cursor:pointer">
       <td>${esc(fmtDay(o.pickup_date))}</td><td><b>${esc(o.so_no)}</b>${o.mssi_qt ? ' <span class="tag info">MSSI QT</span>' : ''}${o.ticket_no ? `<div class="ft">#${esc(o.ticket_no)}</div>` : ''}</td>
       <td>${esc(o.client_name || '—')}${o.salesperson ? `<div class="ft">${esc(o.salesperson)}</div>` : ''}${pkInstr(o)}</td><td>${esc(PK_KIND[o.kind])}</td><td>${pkCutTag(o)}</td>
-      <td>${pkTakeTag(o) || '—'}</td><td>${p.n ? `${p.prep}/${p.n}${p.prep === p.n ? ' ✓' : ''}` : '—'}</td><td>${esc(PK_OST[o.status])}</td><td>${esc(PK_SITE[o.site])} · ${esc(o.company)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No pick-up tickets for these filters.</td></tr>';
+      <td>${pkTakeTag(o) || '—'}</td><td>${p.n ? `${p.prep}/${p.n}${p.prep === p.n ? ' ✓' : ''}` : '—'}</td><td>${esc(pkOst(o))}</td><td>${esc(PK_SITE[o.site])} · ${esc(o.company)}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No pick-up tickets for these filters.</td></tr>';
   document.querySelectorAll('#pkt-body [data-pko]').forEach(r => r.addEventListener('click', () => openPkOrder(r.dataset.pko)));
 }
 async function openPkOrder(id, opt = {}){
@@ -8339,8 +8465,8 @@ async function openPkOrder(id, opt = {}){
   let o, evs;
   try { [{ data: o }, { data: evs }] = await Promise.all([withRetry('Loading', () => sb.from('pk_orders').select('*').eq('id', id).single()), sb.from('pk_events').select('*').eq('order_id', id).order('created_at')]); } catch { closeOverlay(); return; }
   const m = document.querySelector('#overlay .modal');
-  const edit = ['open','balance','in_queue'].includes(o.status) && (pkCan('sales_support') || pkCan('warehouse'));
-  m.innerHTML = `<div class="chart-h" style="margin:0 0 6px"><h2 style="margin:0">${esc(o.so_no)} · ${esc(o.client_name || '')}</h2><span>${pkCutTag(o)} <span class="pill">${esc(PK_OST[o.status])}</span></span></div>
+  const edit = ['open','balance','in_queue'].includes(o.status) && !o.hold_only && (pkCan('sales_support') || pkCan('warehouse'));
+  m.innerHTML = `<div class="chart-h" style="margin:0 0 6px"><h2 style="margin:0">${esc(o.so_no)} · ${esc(o.client_name || '')}</h2><span>${pkCutTag(o)} <span class="pill">${esc(pkOst(o))}</span></span></div>
     <dl class="kv"><dt>Type</dt><dd>${esc(PK_KIND[o.kind])}${o.mssi_qt ? ' · MSSI quotation' : ''}</dd><dt>Pick-up</dt><dd>${esc(fmtDay(o.pickup_date))} · ${esc(PK_SITE[o.site])} · ${esc(o.company)}</dd>
       ${o.ticket_no ? `<dt>Ticket</dt><dd>#${esc(o.ticket_no)}</dd>` : ''}${o.salesperson ? `<dt>Salesperson</dt><dd>${esc(o.salesperson)}${o.agent_id ? '' : ' <span class="ft" style="color:var(--warn)">— not in Settings › Sales agents, so no updates go to the agent</span>'}</dd>` : ''}
       <dt>Client contact</dt><dd>${pkContactLine(o)}${pkCan('sales_support') && !['done','cancelled'].includes(o.status) ? ' <button class="lnk" id="pko-contact">' + (o.client_phone || o.client_email ? 'Edit' : 'Add') + '</button>' : ''}</dd>
@@ -8351,16 +8477,17 @@ async function openPkOrder(id, opt = {}){
       ${o.instructions ? `<dt>Instructions</dt><dd style="white-space:pre-wrap">${esc(o.instructions)}</dd>` : ''}</dl>
     <div style="margin:6px 0">${pkTakeTag(o)}${opt.prep ? ' <span class="ft">— tick what is prepared, then Save ticks</span>' : ''}</div>
     ${pkLinesTable(o, edit, !!opt.prep)}
+    <div id="pko-holds"></div>
     ${evs.length ? `<details style="margin-top:6px"><summary class="ft">History (${evs.length})</summary>${evs.map(e => `<div class="ft">${fmtTime(e.created_at)} · ${esc(e.kind.replace(/_/g, ' '))}${e.notes ? ' — ' + esc(e.notes) : ''} · ${esc(e.actor_name || '')}</div>`).join('')}</details>` : ''}
     <div class="row-btns" style="justify-content:flex-end;flex-wrap:wrap">
       ${pkLate(o) && !o.late_allowed_at && o.status === 'open' && pkCan('wh_manager') ? '<button class="btn" id="pko-allow">Allow late ticket</button>' : ''}
       ${pkCan('warehouse','logistics') && o.status !== 'cancelled' ? '<button class="btn" id="pko-concern">⚠ Report a concern</button>' : ''}
       ${pkCan('sales_support') && ['open','no_show'].includes(o.status) ? '<button class="btn" id="pko-date">📅 Change date</button>' : ''}
-      ${pkCan('sales_support') && ['open','balance','no_show','in_queue'].includes(o.status) ? '<button class="btn" id="pko-site">📍 Change location</button>' : ''}
+      ${pkCan('sales_support') && ['open','balance','no_show','in_queue'].includes(o.status) && !pkHeld(o) ? '<button class="btn" id="pko-site">📍 Change location</button>' : ''}
       ${pkCanGoDelivery(o) && canSsTickets() ? '<button class="btn" id="pko-dlv" title="The client wants it delivered instead — opens a delivery ticket; this pick-up ticket is closed when it is created">🚚 Change to delivery</button>' : ''}
-      ${pkCan('sales_support') && ['open','balance','no_show'].includes(o.status) ? '<button class="btn" id="pko-cancel">Cancel ticket</button>' : ''}
+      ${pkCan('sales_support') && ['open','balance','no_show'].includes(o.status) && !pkHeld(o) ? '<button class="btn" id="pko-cancel">Cancel ticket</button>' : ''}
       <button class="btn" data-close>Close</button>${edit && (o.lines || []).length ? '<button class="btn primary" id="pko-save">Save ticks</button>' : ''}</div>`;
-  bindClose();
+  bindClose(); if (pkHeld(o) || evs.some(e => e.kind === 'hold')) pkHoldsShow($('pko-holds'), 'order_id', o.id);
   $('pko-site')?.addEventListener('click', async () => { let v = null;
     if (o.status === 'in_queue') try { const { data } = await sb.from('pk_visit_orders').select('pk_visits(id, label, status, so_count)').eq('order_id', o.id);
       v = (data || []).map(x => x.pk_visits).find(x => x && !['done','cancelled'].includes(x.status)) || null; } catch {}
@@ -8735,7 +8862,7 @@ async function loadPkReport(){
   pkFillSiteSelects(); const from = $('pkr-from').value, to = $('pkr-to').value, co = $('pkr-co').value, site = $('pkr-site').value;
   $('pkr-body').innerHTML = '<div class="card pad"><span class="spin"></span></div>';
   await pkSettings();
-  let visits, orders, tc = null, noshow = 0, balances = [];
+  let visits, orders, tc = null, noshow = 0, balances = [], holds = [];
   try {
     const qv = () => { let q = sb.from('pk_visits').select('*, pk_visit_orders(order_id, sales, counted, taken)').gte('queue_day', from).lte('queue_day', to).neq('status', 'cancelled').eq('is_test', false).order('arrived_at');
       if (co) q = q.eq('company', co); if (site) q = q.eq('site', site); return q; };
@@ -8743,8 +8870,13 @@ async function loadPkReport(){
     const ids = [...new Set(visits.flatMap(v => v.pk_visit_orders.map(x => x.order_id)))];
     orders = [];
     for (let i = 0; i < ids.length; i += 200){ const { data } = await withRetry('Loading tickets', () => sb.from('pk_orders').select('id, kind, so_no, company, ticket_no, mssi_qt, lines').in('id', ids.slice(i, i + 200))); orders.push(...(data || [])); }
+    for (let i = 0; i < visits.length; i += 150){ const { data } = await withRetry('Loading items on hold', () => sb.from('pk_holds').select('*').in('visit_id', visits.slice(i, i + 150).map(v => v.id)).in('status', ['waiting','done'])); holds.push(...(data || [])); }
+    // a held item belongs to its release: count it in the Slab / service tags even while it waits
+    if (holds.length) visits = visits.map(v => ({ ...v, pk_visit_orders: (v.pk_visit_orders || []).map(x => ({ ...x })) }));
+    holds.filter(h => h.status === 'waiting').forEach(h => { const x = visits.find(v => v.id === h.visit_id)?.pk_visit_orders.find(y => y.order_id === h.order_id); if (!x) return;
+      x.taken = (x.taken || []).map(t => ({ ...t })); h.lines.forEach(l => { const q = Number(l.qty) - Number(l.loaded || 0), t = x.taken.find(y => Number(y.i) === Number(l.i)); if (q > 0) t ? t.qty = Number(t.qty) + q : x.taken.push({ i: l.i, qty: q }); }); });
     let qn = sb.from('pk_orders').select('kind').eq('status', 'no_show').gte('pickup_date', from).lte('pickup_date', to).limit(5000); if (co) qn = qn.eq('company', co); if (site) qn = qn.eq('site', site);
-    let qb = sb.from('pk_orders').select('so_no, client_name, updated_at, site, company, kind').eq('status', 'balance').order('updated_at'); if (co) qb = qb.eq('company', co); if (site) qb = qb.eq('site', site);
+    let qb = sb.from('pk_orders').select('so_no, client_name, updated_at, site, company, kind').eq('status', 'balance').eq('hold_only', false).order('updated_at'); if (co) qb = qb.eq('company', co); if (site) qb = qb.eq('site', site);
     const [{ data: ns }, { data: bal }] = await Promise.all([qn, qb]); noshow = ns || []; balances = bal || [];
     if (canSeeCosts()) { try { const { data } = await sb.rpc('pk_tc', { p_from: from, p_to: to, p_company: co || null }); tc = data; } catch {} }
   } catch { $('pkr-body').innerHTML = '<div class="card empty">Could not load the pick-up report.</div>'; return; }
@@ -8761,6 +8893,11 @@ async function loadPkReport(){
   if (T){ visits = visits.filter(v => vKind(v) === T); balances = balances.filter(b => b.kind === T); }
   noshow = T ? (nsBy[T] || 0) : noshowAll;
   const done = visits.filter(v => v.status === 'done');
+  // Waiting for slab / inspection: kept apart from the promptness figures (the clock stopped at the release)
+  const vOf = new Map(visits.map(v => [v.id, v]));
+  const holdRows = holds.filter(h => vOf.has(h.visit_id)).sort((a, b) => a.held_at < b.held_at ? -1 : 1).map(h => ({ h, v: vOf.get(h.visit_id), o: oBy[h.order_id] || {}, hrs: Math.max(0, (new Date(h.closed_at || Date.now()) - new Date(h.held_at)) / 36e5) }));
+  const holdOpen = holdRows.filter(r => r.h.status === 'waiting').length;
+  const holdAvg = k => { const a = holdRows.filter(r => r.h.kind === k && r.h.status === 'done'); return a.length ? pkWait(0, a.reduce((s, r) => s + r.hrs, 0) / a.length * 36e5) : '—'; };
   // one row per SO served and timed (visit time ÷ SOs)
   const mkRows = vs => vs.filter(v => v.counted && !v.is_balance).flatMap(v => v.pk_visit_orders.filter(x => x.counted).map(x => ({ v, o: oBy[x.order_id] || {}, has: pkContents(oBy[x.order_id], x.taken),
     base: oBy[x.order_id]?.kind || vKind(v) || 'scheduled',
@@ -8797,9 +8934,10 @@ async function loadPkReport(){
     ['Average minutes per SO', ...cmp.map(c => c.avg)], ['Arrival → SI sent', ...cmp.map(c => c.si)], ['SI sent → accepted', ...cmp.map(c => c.acc)],
     ['Accepted → ready', ...cmp.map(c => c.prep)], ['Ready → loaded', ...cmp.map(c => c.load)], ['Picked up by courier rider', ...cmp.map(c => c.courier)],
     ['Not timed (late / balance)', ...cmp.map(c => c.notTimed)], ['No-shows', ...cmp.map(c => c.noshow)]];
-  state.pkRep = { from, to, co, site, type: T, cmp, typeLabel: TL[T] || T, cmpHead, cmpTable, rows, balances, days: days.map(([k, rs]) => { const l = line(k, rs); return l; }),
+  state.pkRep = { holdRows, from, to, co, site, type: T, cmp, typeLabel: TL[T] || T, cmpHead, cmpTable, rows, balances, days: days.map(([k, rs]) => { const l = line(k, rs); return l; }),
     kpis: [['Served within target', pct(ok, n), `${ok} of ${n} SOs`], ['Over target', n - ok], ['Average minutes per SO', av(rows.map(r => r.min))],
       ['Not timed (late / balance)', notCounted], ['No-shows', noshow], ['Balances open', balances.length],
+      ...(holdRows.length ? [['Waiting for slab / inspection', holdOpen, 'SOs still open, clock stopped'], ['Average wait — slab at Steintek', holdAvg('slab')], ['Average wait — inspection', holdAvg('inspect')]] : []),
       ...(tc && !T ? [['TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'], ['TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—'],
         ['Pick-up sales', Number(tc.pickup_sales || 0)]] : [])] };
   // One row per client visit — queue numbers timed together are one row (Rommel 2026-11-25)
@@ -8837,6 +8975,7 @@ async function loadPkReport(){
       ${kpi('Not timed', notCounted, 'late tickets and balance pick-ups (recorded only)')}
       ${kpi('No-shows', noshow, T ? TL[T].toLowerCase() + ' tickets not collected' : 'scheduled / same-day')}
       ${kpi('Balances open', balances.length, 'waiting for the client to come back')}
+      ${holdRows.length ? kpi('Waiting for slab / inspection', holdOpen, `${holdRows.length} in this period · average wait: slab ${holdAvg('slab')}, inspection ${holdAvg('inspect')}`, holdOpen ? 'warn' : '') : ''}
       ${tc && !T ? kpi('TC % — delivery only', tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—', 'delivery cost ÷ delivered sales') : ''}
       ${tc && !T ? kpi('TC % — delivery + pick-up', tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—', `pick-up sales ${peso(tc.pickup_sales)} · no delivery cost`) : ''}
     </div>
@@ -8858,6 +8997,7 @@ async function loadPkReport(){
         <div class="ft" style="margin-top:8px">Green bar = share served within ${co ? pkTarget(co) : pkTarget('WCLI')} min.</div></div>
       <div class="card pad viz"><h3 style="margin-top:0">Why over target</h3>${pkOverReport(rows)}</div>
       <div class="card pad"><h3 style="margin-top:0">Balances waiting for pick-up</h3>${balances.length ? simpleTable(['SO', 'Client', 'Site', 'Since'], balances.map(b => [b.so_no, b.client_name || '', PK_SITE[b.site] || b.site, b.updated_at ? fmtDay(b.updated_at.slice(0, 10)) : '—'])) : '<div class="muted">None.</div>'}
+        ${holdRows.length ? `<h3>Waiting for slab / inspection</h3><div class="ft" style="margin-bottom:6px">Not part of the minutes above.</div>${simpleTable(['SO', 'Client', 'What', 'Since', 'Waited', 'Status'], holdRows.map(r => [r.o.so_no || '—', r.v.client_name || '', PK_HOLD[r.h.kind], fmtTime(r.h.held_at), pkWait(r.h.held_at, r.h.closed_at), r.h.status === 'done' ? 'Loaded' : 'Waiting']))}` : ''}
         ${tc && !T ? `<h3>TC %, two ways</h3><div class="ft">Delivery cost ${peso(tc.delivery_cost)} ÷ delivered sales ${peso(tc.delivery_sales)} = <b>${tc.tc_delivery != null ? (tc.tc_delivery * 100).toFixed(2) + '%' : '—'}</b>.<br>
           Adding pick-up sales ${peso(tc.pickup_sales)} (no delivery cost) = <b>${tc.tc_combined != null ? (tc.tc_combined * 100).toFixed(2) + '%' : '—'}</b>. HATID deliveries only.</div>` : ''}</div>
     </div>
@@ -8902,7 +9042,7 @@ async function loadPkDash(){
   const prepared = expected.filter(o => { const p = pkLinesDone(o); return p.n > 0 && p.prep === p.n; });
   const lateWait = orders.filter(o => pkLate(o) && !o.late_allowed_at && ['open','in_queue'].includes(o.status));
   const missed = orders.filter(o => o.missed_last && ['open','no_show'].includes(o.status));
-  const balances = orders.filter(o => o.status === 'balance');
+  const balances = orders.filter(o => o.status === 'balance' && !o.hold_only), onHold = orders.filter(pkHeld);
   const noReason = done.filter(pkOverMissing);
   const servedSo = nSo(done), queueSo = nSo(live), dueSo = servedSo + queueSo + expected.length;
   const pctW = timed.length ? Math.round(within.length / timed.length * 100) : null;
@@ -8961,6 +9101,7 @@ async function loadPkDash(){
       ${tile('Prepared, waiting for client', prepared.length, 'everything ticked, client not here yet', '', 'pk-tickets')}
       ${tile('Late tickets waiting', lateWait.length, 'for the Warehouse Manager’s OK', lateWait.length ? 'warn' : '', 'pk-tickets')}
       ${tile('Missed, still open', missed.length, 'not picked up yet', missed.length ? 'warn' : '', 'pk-tickets')}
+      ${onHold.length ? tile('Waiting for slab / inspection', onHold.length, 'clock stopped, SO still open', 'warn', pkTabOk('pk-lg') ? 'pk-lg' : 'pk-tickets') : ''}
       ${tile('Balances open', balances.length, 'partly picked up', '', 'pk-tickets')}
       ${canSeeCosts() ? tile('Pick-up sales today', peso(sales), 'released today', '', 'pk-report') : ''}
     </div>
@@ -9190,7 +9331,7 @@ async function exportPkReport(){
   const grpRow = (label, vf, sf) => { const vs = R.visitRows.filter(vf), ss = R.rows.filter(r => sf(r.has)), w = ss.filter(r => r.ok).length;
     return [label, vs.length, vs.reduce((a, v) => a + v.slabs, 0), ss.length, w, ss.length - w, ss.length ? Math.round(w / ss.length * 100) + '%' : null, avg(ss.map(r => r.min)), avg(ss.map(r => r.prep).filter(x => x != null && !isNaN(x))), avg(ss.map(r => r.load).filter(x => x != null && !isNaN(x)))]; };
   add({ name: 'Slab and services', title: 'Pick-ups with slabs or services', sub: ctx + '  ·  A pick-up with both is in both rows', filter: false,
-    cols: [{ h: 'Pick-ups', min: 26 }, ...['Visits', 'Slabs released', 'SOs timed', 'Within target', 'Over target'].map(h => ({ h, t: 'int' })), { h: '% within', t: 'pct' }, ...['Avg min per SO', 'Accepted → ready', 'Ready → loaded'].map(h => ({ h, t: 'n1' }))],
+    cols: [{ h: 'Pick-ups', min: 26 }, ...['Visits', 'Slabs', 'SOs timed', 'Within target', 'Over target'].map(h => ({ h, t: 'int' })), { h: '% within', t: 'pct' }, ...['Avg min per SO', 'Accepted → ready', 'Ready → loaded'].map(h => ({ h, t: 'n1' }))],
     rows: [grpRow('With slab', v => v.slab, h => h.slab), grpRow('With MSSI service', v => v.mssi, h => h.mssi), grpRow('With CWLI service', v => v.cwli, h => h.cwli), grpRow('No slab or service', v => !v.slab && !v.mssi && !v.cwli, h => !h.slab && !h.mssi && !h.cwli), grpRow('All pick-ups', () => true, () => true)] });
   const KIND = { scheduled: 'Scheduled', same_day: 'Same-day', walkin: 'Walk-in' };
   const own = (a, day) => Object.assign(a, { day });
@@ -9210,6 +9351,9 @@ async function exportPkReport(){
     rows: R.days.map(d => [xjDay(d[0]), ...d.slice(1)]) });
   add({ name: 'Balances', title: 'Balances waiting for pick-up', sub: ctx + '  ·  Open now, whatever the dates', empty: 'None.', cols: [{ h: 'SO', bold: true, min: 12 }, { h: 'Client', max: 44 }, { h: 'Site' }, { h: 'Since', t: 'date' }],
     rows: R.balances.map(b => [b.so_no, b.client_name, siteL(b.site), xjDay(b.updated_at)]) });
+  if (R.holdRows?.length) add({ name: 'Slab and inspection', title: 'Waiting for slab / inspection', sub: ctx + '  ·  The clock stopped at the release; this wait is not in the promptness figures',
+    cols: [{ h: 'SO', bold: true, min: 12 }, { h: 'Client', max: 38 }, { h: 'Queue no.' }, { h: 'Site' }, { h: 'Waiting for', min: 18 }, { h: 'Items', max: 52 }, { h: 'Released /\non hold', t: 'time', min: 20 }, { h: 'Loaded', t: 'time', min: 20 }, { h: 'Waited\n(hours)', t: 'n1' }, { h: 'Status', min: 12 }, { h: 'Marked loaded by', max: 24 }],
+    rows: R.holdRows.map(r => Object.assign([r.o.so_no, r.v.client_name, r.v.label, siteL(r.h.site), PK_HOLD[r.h.kind], pkHoldItems(r.h), xjTime(r.h.held_at), xjTime(r.h.closed_at), r1(r.hrs), r.h.status === 'done' ? 'Loaded' : 'Waiting', r.h.closed_name || ''], { day: '2000-01-01' })) });
   await xjSave(wb, `HATID-pickup-promptness${R.type ? '-' + R.type.replace('_', '-') : ''}_${R.from}_${R.to}.xlsx`);
 }
 $('pkr-xls').addEventListener('click', exportPkReport);
@@ -15967,6 +16111,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-10-pk-holds', date: '10 Dec 2026', items: [
+    { icon: '⏸️', title: 'The clock stops when only a slab or a component is left', show: 'pickup',
+      text: 'For SOs with a slab or an MSSI / CWLI service. When Logistics releases the truck, HATID asks about the slab (loading here, or for pick-up at Steintek) and the component (being inspected or not). Once everything else is loaded, the clock stops, but the SO stays open under Waiting for slab / inspection on the Logistics screen. No new queue number is needed. Tap Loaded there, with photos, when it is really loaded, and the SO closes. The Report shows the waiting time apart from the promptness minutes. Other SOs work as before. To practice: Slab at Steintek, component being inspected.' }] },
   { id: '2026-12-10-ext-truckers', date: '10 Dec 2026', items: [
     { icon: '🚛', title: 'External truckers have their own tab', show: 'office',
       text: 'Hired truck owners and their drivers can now have their own page on their phones, with a passcode. An owner sees where his trucks are and the destination and status of each delivery, marks a truck not available, and changes a driver. If the truck is already loaded, the change waits for your approval. If he marks a truck not available and it has deliveries that day, nothing is moved; you get an alert. The External truckers tab shows exactly what each of them sees. Admins and managers set up the trucker, his trucks, drivers and sign-ins under its Settings.' }] },

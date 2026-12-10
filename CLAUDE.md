@@ -14955,3 +14955,13 @@ Rommel: rename it, keep it apart from the internal flow, let him open exactly wh
 - DB `supabase_hatid_truckers_owner.sql` (applied; replaces tk_home and tk_admin_list). `tk_view` is the one place that decides what a person sees.
 - trucker.html had the project URL where the public key belongs, so nobody could have signed in. Fixed; the sim compares it with hatid.html's key.
 - Tests: `test_hatid_truckers_owner.sql` (22 checks, saves nothing), `tools/sim_hatid_truckers.mjs`.
+
+## What was changed on 2026-12-10 (HATID — pick-up: clock stops when only a slab or an inspected component is left)
+Only for SOs with a slab, or with an MSSI / CWLI service (service line, or `mssi_qt`). Other SOs are asked nothing.
+- **Load & release** (`openPkLoad`): each slab → "Loading here" or "For pick-up at Steintek"; a component → "Is it being inspected?" (tick which items). Items held go to 0 loaded, the truck is released
+  and the clock stops for good; the SO stays open (`pk_orders.hold_only`, line `hold` = quantity on hold). If nothing else was loaded, no photos are needed yet.
+- **Pick-up › Logistics › Waiting for slab / inspection**: **Loaded** (slab: Steintek's photo, at least 1; component: at least 3) closes the SO when nothing is left; **Not taken** (Logistics or Sales Support, with a reason) makes it an
+  ordinary balance. No new queue number, can't be cancelled or moved while held, not a no-show.
+- DB `supabase_hatid_pk_holds.sql` (applied): table `pk_holds`, `pk_step` reads `p_taken._hold = {order: {line i: {k: 'slab'|'inspect', q}}}`, `pk_hold_close`, `pk_hold_return`. ⚠ What is still to load here = `pkLeft(l)` = qty − taken − hold; never qty − taken.
+- Report: waiting shown apart from the minutes (card, table, Excel sheet "Slab and inspection"). Dashboard tile. Practice `p-hold`.
+- Tests: `test_hatid_pk_holds.sql` (21, saves nothing), `tools/sim_hatid_pk_holds.mjs`.
