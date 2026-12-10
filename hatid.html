@@ -3215,6 +3215,10 @@ function simPickupRpc(fn, a){
       return ok({ so_no: so, pk_order: id, schedule_returned: !!s, schedule_date: s?.delivery_date || null });
     }
     case 'pk_cancel': { const o = O(a.p_order); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be cancelled.'); if (pkHeld(o)) return fail(`SO ${o.so_no} still has an item on hold. Logistics has to finish it first.`); o.status = 'cancelled'; o.closed_at = now; log(o.id, null, 'cancelled', a.p_reason); return ok(null); }
+    case 'pk_served': { const o = O(a.p_order), r = String(a.p_reason || '').trim(); if (!can('sales_support','wh_manager')) return fail('Only Sales Support or the Warehouse Manager can mark a ticket as already served.');
+      if (!r) return fail('Say how it was served.'); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be marked as already served.');
+      if (pkHeld(o)) return fail(`SO ${o.so_no} still has an item on hold. Logistics has to finish it first.`); if (o.pickup_date > day) return fail(`SO ${o.so_no} is for a later date. Change the date first if it was already picked up.`);
+      Object.assign(o, { status: 'done', served_note: r, closed_at: now, updated_at: now }); log(o.id, null, 'already_served', r); return ok(null); }
     case 'pk_arrive': {
       if (!can('sales_support')) return fail('Only Sales Support can log a client’s arrival.');
       const os = (a.p_orders || []).map(O); if (!os.length || os.some(x => !x)) return fail('Pick the SO(s) the client came for.');
@@ -7121,7 +7125,7 @@ const pkIsSvc = l => /\bmssi\b|\bservices?\b/i.test(String(l?.desc || '')) && !/
 const pkHeld = o => (o?.lines || []).reduce((n, l) => n + Number(l.hold || 0), 0);
 const PK_HOLD = { slab: 'Slab at Steintek', inspect: 'Being inspected' };
 const pkHeldLbl = o => { const h = (o?.lines || []).filter(l => Number(l.hold) > 0); return [h.some(pkIsSlab) && PK_HOLD.slab, h.some(l => !pkIsSlab(l)) && PK_HOLD.inspect].filter(Boolean).join(' · '); };
-const pkOst = o => o?.hold_only ? pkHeldLbl(o) || 'On hold' : (PK_OST[o?.status] || o?.status || '') + (pkHeld(o) ? ' · ' + pkHeldLbl(o) : '');
+const pkOst = o => o?.status === 'done' && o.served_note ? 'Served outside HATID' : o?.hold_only ? pkHeldLbl(o) || 'On hold' : (PK_OST[o?.status] || o?.status || '') + (pkHeld(o) ? ' · ' + pkHeldLbl(o) : '');
 const pkHoldTag = l => Number(l.hold) > 0 ? `<span class="tag info">${esc(fmtQty(l.hold))} ${pkIsSlab(l) ? 'at Steintek' : 'being inspected'}</span>` : '';
 const pkWait = (a, b) => { const m = Math.max(0, (new Date(b || Date.now()) - new Date(a)) / 60000); return m < 90 ? Math.round(m) + ' min' : m < 2880 ? fmtN1(m / 60) + ' hours' : fmtN1(m / 1440) + ' days'; };
 const pkHoldItems = h => (h.lines || []).filter(l => h.status !== 'waiting' || Number(l.qty) > Number(l.loaded || 0)).map(l => h.status === 'returned' && Number(l.loaded) > 0 ? `${l.desc}: ${fmtQty(l.loaded)} of ${fmtQty(l.qty)} loaded` : `${fmtQty(Number(l.qty) - (h.status === 'waiting' ? Number(l.loaded || 0) : 0))} × ${l.desc}`).join('; ');
@@ -7849,7 +7853,7 @@ async function loadPkRole(view){
       + sec('With the warehouse / Logistics', 'Where each client is — to answer “how long?”.', V('notified', 'accepted', 'ready').map(v => vRow(v, '', stageOf(v))), { empty: 'Nothing in progress' })
       + holdSec()
       + sec('Tomorrow', 'Loaded and waiting — the warehouse prepares these today.', soon.map(o => oRow(o)), { empty: 'No pick-ups loaded for tomorrow yet' })
-      + (missed.length ? sec('Missed — not picked up yet', 'Clients who didn’t come on their date. They stay here (and in the 6:30 PM report) until picked up or cancelled. Open one to 📅 change the date or cancel.',
+      + (missed.length ? sec('Missed — not picked up yet', 'Clients who didn’t come on their date. They stay here (and in the 6:30 PM report) until picked up or cancelled. Open one to 📅 change the date, cancel, or mark it ✓ Already served.',
           missed.map(o => { const n = Math.round((new Date(day + "T00:00:00") - new Date(o.missed_last + "T00:00:00")) / 864e5); return `<div class="pkm-row" data-pko="${esc(o.id)}"><span class="pkm-d"><b>${esc(o.so_no)}</b> ${esc(o.client_name || '')}
             <span class="ft">missed ${esc(fmtDay(o.missed_last))}${o.missed_count > 1 ? ` (${o.missed_count}× since ${esc(fmtDay(o.missed_first))})` : ''}${o.salesperson ? ' · ' + esc(o.salesperson) : ''}</span></span>
             <span class="tag bad">${n} day${n === 1 ? '' : 's'} ago</span>${o.status === 'open' ? `<span class="tag">rebooked ${esc(fmtDay(o.pickup_date))}</span>` : '<span class="tag warn">not rebooked</span>'}</div>`; })) : '');
@@ -8502,6 +8506,7 @@ async function openPkOrder(id, opt = {}){
       <dt>Loaded to HATID</dt><dd>${fmtTime(o.uploaded_at)}${o.uploaded_name ? ' · ' + esc(o.uploaded_name) : ''}</dd>
       ${o.prepared_at ? `<dt>Prepared</dt><dd>${fmtTime(o.prepared_at)} · ${esc(o.prepared_name || '')}</dd>` : ''}
       ${o.late_allowed_at ? `<dt>Late — allowed</dt><dd>${fmtTime(o.late_allowed_at)} · ${esc(o.late_allowed_name || '')} <span class="ft">(recorded, not counted in promptness)</span></dd>` : ''}
+      ${o.served_note ? `<dt>Served outside HATID</dt><dd>${esc(o.served_note)}</dd>` : ''}
       ${o.instructions ? `<dt>Instructions</dt><dd style="white-space:pre-wrap">${esc(o.instructions)}</dd>` : ''}</dl>
     <div style="margin:6px 0">${pkTakeTag(o)}${opt.prep ? ' <span class="ft">— tick what is prepared, then Save ticks</span>' : ''}</div>
     ${pkLinesTable(o, edit, !!opt.prep)}
@@ -8514,6 +8519,7 @@ async function openPkOrder(id, opt = {}){
       ${pkCan('sales_support') && ['open','balance','no_show','in_queue'].includes(o.status) && !pkHeld(o) ? '<button class="btn" id="pko-site">📍 Change location</button>' : ''}
       ${pkCanGoDelivery(o) && canSsTickets() ? '<button class="btn" id="pko-dlv" title="The client wants it delivered instead — opens a delivery ticket; this pick-up ticket is closed when it is created">🚚 Change to delivery</button>' : ''}
       ${pkCan('sales_support') && ['open','balance','no_show'].includes(o.status) && !pkHeld(o) ? '<button class="btn" id="pko-cancel">Cancel ticket</button>' : ''}
+      ${pkCan('sales_support','wh_manager') && ['open','balance','no_show'].includes(o.status) && !pkHeld(o) && o.pickup_date <= localDate() ? '<button class="btn" id="pko-served" title="The client already has the items, but it was never recorded in HATID">✓ Already served</button>' : ''}
       <button class="btn" data-close>Close</button>${edit && (o.lines || []).length ? '<button class="btn primary" id="pko-save">Save ticks</button>' : ''}</div>`;
   bindClose(); if (pkHeld(o) || evs.some(e => e.kind === 'hold')) pkHoldsShow($('pko-holds'), 'order_id', o.id);
   $('pko-site')?.addEventListener('click', async () => { let v = null;
@@ -8560,6 +8566,15 @@ async function openPkOrder(id, opt = {}){
   $('pko-concern')?.addEventListener('click', () => pkConcern(null, [o]));
   $('pko-dlv')?.addEventListener('click', () => { const why = prompt(`Why is ${o.so_no} changing to delivery?`, o.status === 'no_show' ? 'Client did not pick up — asked for delivery' : 'Client asked for delivery');
     if (!why || !why.trim()) return; closeOverlay(); openNewJob({ pk: o, why: why.trim() }); });
+  $('pko-served')?.addEventListener('click', () => {
+    const box = document.createElement('div'); box.className = 'card pad'; box.style.marginTop = '8px';
+    box.innerHTML = `<b>Already served</b><div class="ft" style="margin:4px 0 8px">Use this only when the client already has <b>everything</b> on this ticket but it was not recorded in HATID. The ticket closes and leaves the missed list and the 6:30 PM report. It is not counted in promptness, and no message is sent.</div>
+      <label class="f">How was it served?<input class="i" id="pks-r" maxlength="300" placeholder="e.g. picked up 19 Nov, SI 12345, released without a queue number"></label>
+      <div class="row-btns" style="justify-content:flex-end"><button class="btn primary" id="pks-ok">Close as served</button></div>`;
+    $('pko-served').closest('.row-btns').before(box); $('pko-served').remove(); $('pks-r').focus();
+    $('pks-ok').addEventListener('click', async e => { const r = $('pks-r').value.trim(); if (!r){ $('pks-r').focus(); return toast('Say how it was served', 'error'); } e.target.disabled = true;
+      try { await pkRpc('Saving', 'pk_served', { p_order: o.id, p_reason: r }); toast(`${o.so_no}: closed as served`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
+  });
   $('pko-cancel')?.addEventListener('click', async () => { const r = prompt('Why cancel this ticket?'); if (!r) return;
     try { await pkRpc('Cancelling', 'pk_cancel', { p_order: o.id, p_reason: r }); closeOverlay(); loadPk(state.view); } catch {} });
 }
@@ -16139,6 +16154,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-10-pk-served', date: '10 Dec 2026', items: [
+    { icon: '✓', title: 'Close a pick-up that was already served', show: 'pickup',
+      text: 'If a client already has everything but the pick-up was never recorded in HATID, Sales Support or the Warehouse Manager can open the ticket and tap “✓ Already served”, then say how it was served. The ticket closes and leaves the missed list and the 6:30 PM report. It is not counted in promptness, and the client and agent get no message. Use “Cancel ticket” only when the client did not take the items.' }] },
   { id: '2026-12-10-pk-holds', date: '10 Dec 2026', items: [
     { icon: '⏸️', title: 'The clock stops when only a slab or a component is left', show: 'pickup',
       text: 'For SOs with a slab or an MSSI / CWLI service. When Logistics releases the truck, HATID asks about the slab (loading here, for pick-up at Steintek, or not available) and the component (being inspected, loading now, or damaged). Once everything else is loaded, the clock stops, but the SO stays open under Waiting: slab at Steintek / component inspection on the Logistics screen. No new queue number is needed. Tap Loaded there, with photos, when it is really loaded, and the SO closes. If only part is loaded, enter the quantity and say what happens to the rest: still waiting, or not available / damaged. Anything damaged or not available, at release or later, stays on the SO as a balance with its reason. The Report shows the waiting time apart from the promptness minutes. Other SOs work as before. To practice: Slab at Steintek, component being inspected.' }] },

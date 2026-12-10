@@ -14974,3 +14974,9 @@ Part can be loaded; what can't be loaded is an ordinary balance with its reason 
 - Sales Support gets a bell alert; the agent's release message adds "Why not loaded". The client's message does not say why.
 - DB `supabase_hatid_pk_partial.sql` (applied): `pk_why_apply`, `pk_only_held`, `pk_hold_return`; patches `pk_step`, `pk_hold_close`, `pk_msg_done`. Test `test_hatid_pk_partial.sql` (saves nothing).
 - The loading tables now fit a phone (they were 760px wide, so the quantity box was off the screen).
+
+## What was changed on 2026-12-10 (HATID — pick-up: close a ticket already served outside HATID)
+- 24 WCLI SOs from 13 Nov – 9 Dec were listed as missed although Sales Support confirmed they were served; they never got a queue number in HATID. Closed as `done` with `pk_orders.served_note` (Rommel's instruction).
+- New button on the ticket: **✓ Already served** (Sales Support, Warehouse Manager, manager, admin; reason required; not for a later date, not in the queue, not with an item on hold). RPC `pk_served(order, reason)`, SQL `supabase_hatid_pk_served.sql`.
+  No visit is created, so it adds nothing to promptness; no messages. Status shows "Served outside HATID". Test `tools/sim_hatid_pk_served.mjs`.
+- The guided practice blocks clicks outside its highlighted step: a sim that uses practice data for something else must make the step `free`.
