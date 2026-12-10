@@ -45,6 +45,9 @@ const run = async cost => {
       tc: 1500.25, cap: 3000, ctype: 'regular', sp: 'Ana', bkt: 0, lapse: -5, reason: null, outAt: '2026-12-02T08:55:00+08:00', outSrc: 'gps', target: '09:00', ticket: '77', docs: 'DR 1', cbm: 1.234, err: {}, sales: 25000, ...o });
     state.lr = { from: '2026-12-01', to: '2026-12-03', cmp: null, co: '', monthly: [], recs: [ rec({}),
       rec({ date: '2026-12-01', tripKey: 'x|1', src: 'excel', so: 'S2', bkt: 7, lapse: 75, reason: 'ld_weather', outAt: null, outSrc: null, target: null, cbm: undefined, err: { late: true, inc: true }, sales: null }),
+      rec({ so: 'S4', company: 'CWLI', items: [{ desc: 'Cutting Services', qty: 1, unit: 'LM' }, { desc: 'Solid White 12mmx3.05Mx0.76m Solid White Basic Slab', qty: 2 }], trip: 0, bkt: null, sales: 0 }),
+      rec({ so: 'S5', items: [{ desc: 'Steintek Service', qty: 1 }, { desc: 'MDF 4x8', qty: 9 }], trip: 0, bkt: null, sales: 0 }),
+      rec({ so: 'S6', items: [{ desc: 'MSSI Service', qty: 1 }], trip: 0, bkt: null, sales: 0 }),
       rec({ so: 'S3', trip: 0, bkt: null, lapse: null, cap: null, tc: 0, outAt: null, target: null }), ...Array.from({ length: N }, (_, i) => rec({ so: 'B' + i, tripKey: 'b' + i })) ] };
     return { canSee: canSeeCosts() }; }, { cost, N });
   const t0 = Date.now();
@@ -61,7 +64,8 @@ ok(D[1][H.indexOf('SO / reference')] === 'S2' && Number.isInteger(at('S1', 'Deli
 ok(Math.abs(at('S1', 'Departed') % 1 - 535 / 1440) < 1e-6 && Math.abs(at('S1', 'Target departure') % 1 - 540 / 1440) < 1e-6 && at('S2', 'Departed') == null, 'departed and target are times on the Manila clock');
 ok(at('S1', 'Order value') === 25000 && at('S1', 'Transport cost') === 1500.25 && at('S1', 'CBM') === 1.234 && at('S1', 'Minutes vs target') === -5, 'amounts are numbers');
 ok(at('S2', 'Dispatch') === 'Over 1 hr' && /Incomplete/.test(at('S2', 'Errors')) && at('S2', 'Late reason') === 'Weather', 'late dispatch, reason and errors in words');
-ok(N || S.Trips === 2 && S['Orders delivered'] === 3 && Math.abs(S['On-time dispatch (OTS)'] - .5) < 1e-9 && Math.abs(S.OTIF - .667) < 1e-9, 'scorecard figures, percentages as percentages');
+ok(N || S.Trips === 2 && S['Orders delivered'] === 6 && Math.abs(S['On-time dispatch (OTS)'] - .5) < 1e-9 && Math.abs(S.OTIF - .833) < 1e-9, 'scorecard figures, percentages as percentages');
+ok(at('S4', 'Slab / service') === 'Slab + CWLI service' && at('S4', 'Slab qty') === 2 && /^2 × Solid White.*; Cutting Services$/.test(at('S4', 'Slab / service items')) && at('S6', 'Slab / service') === 'MSSI service' && at('S5', 'Slab / service') == null && at('S2', 'Slab / service') === 'Not recorded', 'slab / service tags per order; Steintek blank; no item list says so');
 const w2 = await run(false), H2 = X.utils.sheet_to_json(w2.Sheets.Deliveries, { header: 1, range: 3 })[0].map(h => h.replace(/\n/g, ' '));
 const off = await page.evaluate(() => canSeeCosts());
 ok(!off && !H2.includes('Transport cost') && !H2.includes('Order value') && !JSON.stringify(w2.Sheets.Scorecard).includes('TC per trip'), 'no cost columns for people who may not see costs');

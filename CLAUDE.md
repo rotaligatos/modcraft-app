@@ -14915,10 +14915,10 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
   `xjSheet(wb, { name, title, sub, cols, rows })`: title, context line, heading row 4 frozen, filter buttons, real dates / Manila times / numbers,
   A4 landscape fitted to width. No merged cells. (`xlTime` is an older, unrelated helper — hence the `xj` prefix.)
 - **`pkContents(order, taken)`** = slab / slab qty / MSSI of one release, from the lines actually taken (`pk_visit_orders.taken`), else the ticket's lines.
-  Slab = the word "slab" in the item; Service = any "… Service(s)" line or `mssi_qt`, except Steintek (another company); **whose service follows the ticket's company** (Rommel): WCLI/MSSI ticket → MSSI service, CWLI ticket → CWLI service (`h.mssi` / `h.cwli`). Adhesive and fabrication lines are neither.
+  Slab = the word "slab" in the item; Service = any "… Service(s)" line or `mssi_qt`, except Steintek (a subsidiary with its own service, confirmed by Rommel); **whose service follows the ticket's company** (Rommel): WCLI/MSSI ticket → MSSI service, CWLI ticket → CWLI service (`h.mssi` / `h.cwli`). Adhesive and fabrication lines are neither.
 - Tag (`pkHasLbl`: Slab, MSSI service, CWLI service, or Slab + service) beside the SO plus the items behind it (`what`, prefixed with the SO when a visit has several) — on screen and in the SOs and Pick-ups in detail sheets; blank = neither.
 - Pick-ups in detail (screen): filter, text left-aligned, times without the repeated date, sticky heading.
 - **Type** (Scheduled / Same-day / Walk-in, from the tickets) on screen and in the Excel detail and SOs sheets; courier rider is its own column, so it no longer hides the type.
 - New Excel sheet **Slab and services** compares them with the other pick-ups. Practice p-report has a step for it. No database change.
-- **Delivery › Reports › Excel** (`exportDlExcel`) uses the same `xjSheet` layout: Scorecard + Deliveries, types in `DL_XJ`, two-line headings in `DL_XH`; the CSV keeps plain `dlExportCols`. No cost columns for people who may not see costs.
+- **Delivery › Reports › Excel** (`exportDlExcel`) uses the same `xjSheet` layout: Scorecard + Deliveries, types in `DL_XJ`, two-line headings in `DL_XH`; the CSV keeps plain `dlExportCols`. Slab / service tags per order (`dlHas`, same rule as pick-ups) from the items carried, returned pieces not deducted; old Excel rows have no items → "Not recorded". No cost columns for people who may not see costs.
 - Tests: `tools/sim_hatid_pk_excel.mjs`, `tools/sim_hatid_dl_excel.mjs`.
