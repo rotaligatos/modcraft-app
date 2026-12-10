@@ -2000,7 +2000,7 @@ function simRpc(fn, a){
     if (p.lock && !r.load_locked_at){
       if (!['admin','manager','dispatcher'].includes(state.me?.role)) return fail('Only the dispatcher (or a manager) checks and locks the load.');
       const hasDrv = (SIM.job_truck_drivers || []).some(d => d.day === a.p_date && d.truck_id === a.p_truck)
-        || (!company && !!(SIM.truck_crews || []).find(c => c.truck_id === a.p_truck && c.work_date === a.p_date)?.driver);
+        || !!(SIM.truck_crews || []).find(c => c.truck_id === a.p_truck && c.work_date === a.p_date)?.driver;
       if (!hasDrv) return fail('Assign the driver first.');
       const sch = tripJobs.filter(j => j.status === 'scheduled');
       if (sch.some(j => j.load_issue)) return fail('A drop is back with the warehouse for a loading problem — lock it once it is fixed and checked again.');
@@ -6459,6 +6459,34 @@ async function openMyDelegations(){
   }));
 }
 
+/* ----- Who can drive a truck (Rommel 2026-12-10): people with a HATID account AND the usual drivers typed on the trucks in Fleet
+   (same pool), each with their phone. Option values: a staff id, 'f:<truck id>' (that truck's usual driver) or 'x' (typed name). ----- */
+const drvKey = n => String(n || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function fleetDrivers(truck){
+  if (state.preview?.practice) return [];   // lessons use the practice drivers only
+  const seen = new Set();
+  return [...(state.ref?.trucks || [])].filter(t => drvKey(t.default_driver) && (t.status || 'active') !== 'retired' && !truckRemoved(t) && (t.id === truck.id || t.pool_id === truck.pool_id))
+    .sort((a, b) => (b.id === truck.id) - (a.id === truck.id) || String(a.default_driver).localeCompare(String(b.default_driver)))
+    .filter(t => { const k = drvKey(t.default_driver); if (seen.has(k)) return false; seen.add(k); return true; })
+    .map(t => ({ v: 'f:' + t.id, name: t.default_driver.trim(), phone: t.contact_no || null, helper: t.default_helper || null, truck: t.plate_no || t.label || '', usual: t.id === truck.id }));
+}
+/* { list, cur, html } — cur = the option now in use ('' = nobody yet) */
+function driverChoices(truck, staff, staffIds, typed){
+  const fleet = fleetDrivers(truck), byKey = new Map(fleet.map(f => [drvKey(f.name), f]));
+  const acc = staff.map(p => { const f = byKey.get(drvKey(p.name)); return { v: p.id, name: p.name || p.email || 'Driver', phone: f?.phone || null, helper: f?.helper || null, usual: !!f?.usual, acc: true }; });
+  const accKeys = new Set(staff.map(p => drvKey(p.name))), noAcc = fleet.filter(f => !accKeys.has(drvKey(f.name)));
+  const list = [...acc, ...noAcc], cur = staffIds[0] || (typed ? noAcc.find(f => drvKey(f.name) === drvKey(typed))?.v || 'x' : '');
+  const opt = d => `<option value="${esc(d.v)}" ${d.v === cur ? 'selected' : ''}>${esc(d.name)}${d.phone ? ' · ' + esc(d.phone) : ''}${d.usual ? ' — usual driver' : d.truck ? ' — ' + esc(d.truck) : ''}</option>`;
+  return { list, cur, html: (acc.length ? `<optgroup label="With a HATID account">${acc.map(opt).join('')}</optgroup>` : '') + (noAcc.length ? `<optgroup label="From Fleet (no HATID account)">${noAcc.map(opt).join('')}</optgroup>` : '') };
+}
+/* Saves who drives the truck that day. An account gets the trip on their phone; a Fleet or typed driver is kept by name only. */
+async function setTruckDriver(date, tid, prevIds, d, extra = {}){
+  for (const sid of prevIds) if (!d?.acc || sid !== d.v) await withRetry('Changing driver', () => sb.rpc('job_truck_driver_set', { p_day: date, p_truck: null, p_staff: sid }), 1);
+  if (d?.acc) await withRetry('Assigning driver', () => sb.rpc('job_truck_driver_set', { p_day: date, p_truck: tid, p_staff: d.v }), 1);
+  const row = { truck_id: tid, work_date: date, ...extra, ...(d?.acc ? {} : { driver: d?.name || null }) };
+  await withRetry('Saving crew', () => sb.from('truck_crews').upsert(row, { onConflict: 'truck_id,work_date' }), 1);
+}
+
 /* ----- Dispatcher: carry out the plan — A. crew, B. check every line (item, quantity, quality), C. lock (Rommel 2026-11-26) ----- */
 async function openLoadSheet(date, key){
   openOverlay(`<div class="sheet" role="dialog" aria-modal="true"><div class="sheet-h"><button class="x" data-close aria-label="Back">‹</button><h2>Loading</h2></div><div class="sheet-b"><span class="spin"></span></div></div>`); bindClose();
@@ -6473,17 +6501,19 @@ async function openLoadSheet(date, key){
   const t = fieldTrips(F).find(x => x.key === key); if (!t) { closeOverlay(); return toast('That trip has no deliveries any more', 'error'); }
   state.ldSheet = { date, key };
   const s = tripState(t), sn = stopNumbers(t.jobs), ro = s.locked || s.departed || !isDispatcher();
-  const drvIds = drivers.map(x => x.staff_id), company = s.company;
-  const typed = (crew?.driver || '').trim(), hasDriver = drvIds.length > 0 || (!company && !!typed);
+  const drvIds = drivers.map(x => x.staff_id);
+  const typed = (crew?.driver || '').trim(), hasDriver = drvIds.length > 0 || !!typed;
+  const dc = driverChoices({ ...t.truck, id: t.truck_id }, staff, drvIds, typed), usual = !hasDriver && dc.list.find(d => d.usual);
   const drvName = drvIds.map(id => staff.find(f => f.id === id)?.name).filter(Boolean).join(', ') || typed;
   const crewHtml = `<div class="card" style="padding:14px"><div class="f" style="font-weight:600;color:var(--ink)">A · Crew <span class="ft">— ${esc(t.truck.label || '')}, ${esc(FLEET_LABEL[t.truck.fleet_type] || '')}</span></div>
     ${ro ? `<div style="margin-top:4px">Driver: <b>${esc(drvName || '—')}</b> · Helper: <b>${esc(crew?.helper || '—')}</b>${crew?.contact_no ? ` · ${esc(crew.contact_no)}` : ''}</div>` : `
     <div class="grid2" style="margin-top:6px">
-      <label class="f">Driver *<select class="i" id="ld-drv"><option value="">— choose the driver —</option>${staff.map(f => `<option value="${esc(f.id)}" ${drvIds.includes(f.id) ? 'selected' : ''}>${esc(f.name || f.email || 'Driver')}</option>`).join('')}</select></label>
-      ${!company ? `<label class="f">…or driver without a HATID account<input class="i" id="ld-drvt" value="${esc(drvIds.length ? '' : typed)}" placeholder="Outside trucker’s driver"></label>` : ''}
+      <label class="f">Driver *<select class="i" id="ld-drv"><option value="">— choose the driver —</option>${dc.html}<option value="x" ${dc.cur === 'x' ? 'selected' : ''}>Someone else — type the name</option></select></label>
+      <label class="f ${dc.cur === 'x' ? '' : 'hidden'}" id="ld-drvt-l">Driver’s name *<input class="i" id="ld-drvt" value="${esc(dc.cur === 'x' ? typed : '')}" placeholder="e.g. Juan Dela Cruz"></label>
       <label class="f">Helper(s)<input class="i" id="ld-help" value="${esc(crew?.helper || '')}" placeholder="e.g. Juan Dela Cruz, Pedro Santos"></label>
       <label class="f">Contact no.<input class="i" id="ld-cno" value="${esc(crew?.contact_no || '')}" placeholder="Driver’s phone"></label>
-    </div><div class="ft" style="margin-top:4px">The driver sees this trip on their phone. The crew is for the truck’s whole day (every trip).</div>`}</div>`;
+    </div>${usual ? `<div class="row-btns" style="margin:6px 0 0"><button class="btn" id="ld-usual">Use the usual crew: ${esc(usual.name)}${usual.helper ? ' + ' + esc(usual.helper) : ''}</button></div>` : ''}
+    <div class="ft" style="margin-top:4px">${!hasDriver || drvIds.length ? 'A driver with a HATID account sees this trip on their phone.' : 'This driver has no HATID account, so they won’t see the trip on a phone. When the truck leaves, mark it departed on the Trip sheet.'} The crew is for the truck’s whole day (every trip).</div>`}</div>`;
   const dropHtml = t.jobs.map((j, i) => {
     const lines = outcomeLines(j), got = j.load_check?.lines || {}, closed = !OPEN_ST.includes(j.status), np = unprepared(j), issue = !!j.load_issue && j.status === 'scheduled';
     const dis = ro || closed || np || issue;
@@ -6536,19 +6566,26 @@ async function openLoadSheet(date, key){
   $('ld-sample')?.addEventListener('click', async () => { const ph = ldPh(); for (const b of await prSamplePhotos()) ph.push({ blob: b, url: URL.createObjectURL(b) }); drawPh(); refresh(); });
   if ($('ld-locked-th')) mediaLinks(t.row.load_photos).then(ls => { const box = $('ld-locked-th'); if (box) box.innerHTML = ls.map((l, i) => mediaThumbHtml(l, `Load photo ${i + 1}`)).join(''); });
   // A. crew
+  let ct;
+  const pickDriver = async d => { clearTimeout(ct);
+    const h = $('ld-help')?.value.trim() || d?.helper || null, c = d?.phone || (hasDriver ? null : $('ld-cno')?.value.trim()) || null;
+    await setTruckDriver(date, t.truck_id, drvIds, d, { helper: h, contact_no: c });
+    toast(!d ? 'Driver cleared' : d.acc ? 'Driver assigned — the trip shows on their phone' : `Driver set: ${d.name}`, 'ok'); reopen(); };
   $('ld-drv')?.addEventListener('change', async e => {
-    const sel = e.target; sel.disabled = true;
-    try { for (const sid of drvIds) if (sid !== sel.value) await sb.rpc('job_truck_driver_set', { p_day: date, p_truck: null, p_staff: sid });
-      if (sel.value) await withRetry('Assigning driver', () => sb.rpc('job_truck_driver_set', { p_day: date, p_truck: t.truck_id, p_staff: sel.value }), 1);
-      toast(sel.value ? 'Driver assigned — the trip shows on their phone' : 'Driver cleared', 'ok'); reopen(); } catch { sel.disabled = false; }
+    const sel = e.target;
+    if (sel.value === 'x'){ $('ld-drvt-l').classList.remove('hidden'); $('ld-drvt').focus(); return; }
+    sel.disabled = true;
+    try { await pickDriver(dc.list.find(d => d.v === sel.value) || null); } catch { sel.disabled = false; sel.value = dc.cur; }
   });
-  let ct; const saveCrew = () => { clearTimeout(ct); ct = setTimeout(async () => {
+  $('ld-usual')?.addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; try { await pickDriver(usual); } catch { b.disabled = false; } });
+  $('ld-drvt')?.addEventListener('change', async e => { const name = e.target.value.trim();
+    if (!name) return toast('Type the driver’s name', 'error'); if (name === typed && !drvIds.length) return;
+    e.target.disabled = true; try { await pickDriver({ name }); } catch { e.target.disabled = false; } });
+  const saveCrew = () => { clearTimeout(ct); ct = setTimeout(async () => {
     const vals = { helper: $('ld-help')?.value.trim() || null, contact_no: $('ld-cno')?.value.trim() || null };
-    if ($('ld-drvt') && !$('ld-drv')?.value) vals.driver = $('ld-drvt').value.trim() || null;
-    try { await withRetry('Saving crew', () => sb.from('truck_crews').upsert({ truck_id: t.truck_id, work_date: date, ...vals }, { onConflict: 'truck_id,work_date' }));
-      if ('driver' in vals){ state.ldHasDriver = !!vals.driver || !!$('ld-drv')?.value; refresh(); } } catch {}
+    try { await withRetry('Saving crew', () => sb.from('truck_crews').upsert({ truck_id: t.truck_id, work_date: date, ...vals }, { onConflict: 'truck_id,work_date' })); } catch {}
   }, 600); };
-  ['ld-help', 'ld-cno', 'ld-drvt'].forEach(id => $(id)?.addEventListener('input', saveCrew));
+  ['ld-help', 'ld-cno'].forEach(id => $(id)?.addEventListener('input', saveCrew));
   // B. check
   const saveJob = async jobId => {
     const j = t.jobs.find(x => x.id === jobId), boxes = [...document.querySelectorAll(`[data-ldc="${jobId}"]`)];
@@ -6575,7 +6612,7 @@ async function openLoadSheet(date, key){
       b.innerHTML = '<span class="spin"></span> Locking…';
       await withRetry('Locking the load', () => sb.rpc('job_trip_update', { p_date: date, p_truck: t.truck_id, p_trip: t.trip_no, p_patch: { lock: true, photos: paths } }), 1);
       delete state.ldPhotos[key];
-      toast('Load locked — the driver was told to receive it' + (state.preview?.sim ? ' (practice)' : ''), 'ok'); reopen(); }
+      toast((drvIds.length ? 'Load locked — the driver was told to receive it' : 'Load locked — mark it departed on the Trip sheet when the truck leaves') + (state.preview?.sim ? ' (practice)' : ''), 'ok'); reopen(); }
     catch { b.disabled = false; b.textContent = '🔒 Lock the load'; }
   });
   bindLoadUndo(k => k === t.key ? t : null, date, d => { if (d?.moved) { closeOverlay(); if (state.view === 'load') loadLoadCheck(); } else reopen(); });
@@ -12681,7 +12718,8 @@ async function openTripSheet(date, truckId = ''){
       .in('status', ['scheduled','dispatched','in_progress','completed','issue']).order('created_at'))); } catch { $('ts-body').innerHTML = '<div class="card empty">Could not load the trip sheet.</div>'; return; }
   const office = ['admin', 'manager', 'dispatcher'].includes(state.me.role);
   try { const { data } = await sb.from('job_trips').select('*').eq('trip_date', date); tripRows = Array.isArray(data) ? data : []; } catch {}
-  let trackers = [], drivers = [], fieldStaff = [];
+  let trackers = [], drivers = [], fieldStaff = [], crews = [];
+  try { const { data } = await sb.from('truck_crews').select('*').eq('work_date', date); crews = Array.isArray(data) ? data : []; } catch {}
   try { const { data } = await sb.rpc('job_tracker_status'); trackers = Array.isArray(data) ? data : []; } catch {}
   try { const { data } = await sb.from('job_truck_drivers').select('*').eq('day', date); drivers = Array.isArray(data) ? data : []; } catch {}
   if (office) try { const { data } = await sb.rpc('job_field_staff'); fieldStaff = Array.isArray(data) ? data : []; } catch {}
@@ -12700,8 +12738,9 @@ async function openTripSheet(date, truckId = ''){
       <div class="pool-h"><div><h3>${esc(t.label)}</h3><div class="ft">${esc([t.operator_name, FLEET_LABEL[t.fleet_type], t.powertrain !== 'diesel' ? POWERTRAIN[t.powertrain] : ''].filter(Boolean).join(' · '))}
         · leave by <b>${fmtHM(tgt.hm)}</b>${tgt.coded ? ' (coded today)' : ''}</div>
         ${(() => { const drv = drivers.filter(x => x.truck_id === t.id).map(x => x.staff_id), dtr = trackers.filter(x => x.truck_id === t.id && x.kind === 'driver');
-          const names = drv.map(id => fieldStaff.find(f => f.id === id)?.name || dtr.find(x => x)?.driver_name || 'Driver');
-          return `<div class="ft">Driver: ${office ? `<select class="i no-print" style="width:auto;display:inline-block;padding:2px 6px" data-drv="${esc(t.id)}" aria-label="Driver of ${esc(t.label)}"><option value="">— not set —</option>${fieldStaff.map(f => `<option value="${esc(f.id)}" ${drv.includes(f.id) ? 'selected' : ''}>${esc(f.name || 'Driver')}</option>`).join('')}</select><span class="print-only">${esc(names.join(', ') || '—')}</span>` : `<b>${esc(names.join(', ') || '—')}</b>`}
+          const typed = drv.length ? '' : (crews.find(c => c.truck_id === t.id)?.driver || '').trim(), dc = driverChoices(t, fieldStaff, drv, typed);
+          const names = typed ? [typed] : drv.map(id => fieldStaff.find(f => f.id === id)?.name || dtr.find(x => x)?.driver_name || 'Driver');
+          return `<div class="ft">Driver: ${office ? `<select class="i no-print" style="width:auto;display:inline-block;padding:2px 6px" data-drv="${esc(t.id)}" aria-label="Driver of ${esc(t.label)}"><option value="">— not set —</option>${dc.html}${dc.cur === 'x' ? `<option value="x" selected>${esc(typed)}</option>` : ''}</select><span class="print-only">${esc(names.join(', ') || '—')}</span>` : `<b>${esc(names.join(', ') || '—')}</b>`}
             ${drv.length && !dtr.length && !trackers.some(x => x.truck_id === t.id) ? ' <span style="color:var(--warn)">— driver’s phone tracker not set up (Field › Get Traccar Client)</span>' : ''}</div>`; })()}
         ${cw ? `<div class="ft" style="color:var(--warn)">⛔ ${esc(cw)}</div>` : ''}${av ? `<div class="ft" style="color:var(--bad)">Marked unavailable: ${esc(AVAIL_REASON[av.reason])}${av.note ? ' — ' + esc(av.note) : ''}</div>` : ''}</div></div>
       ${trips.map(n => {
@@ -12735,9 +12774,9 @@ async function openTripSheet(date, truckId = ''){
   document.querySelectorAll('[data-drv]').forEach(sel => sel.addEventListener('change', async () => {
     const tid = sel.dataset.drv, prev = drivers.filter(x => x.truck_id === tid).map(x => x.staff_id); sel.disabled = true;
     try {
-      for (const sid of prev) if (sid !== sel.value) await sb.rpc('job_truck_driver_set', { p_day: date, p_truck: null, p_staff: sid });
-      if (sel.value) await withRetry('Assigning driver', () => sb.rpc('job_truck_driver_set', { p_day: date, p_truck: tid, p_staff: sel.value }), 1);
-      toast(sel.value ? 'Driver assigned — their phone now times this truck' : 'Driver cleared', 'ok'); openTripSheet(date, truckId);
+      const d = driverChoices(state.ref.truckById[tid], fieldStaff, prev, '').list.find(x => x.v === sel.value) || null, crew = crews.find(c => c.truck_id === tid);
+      await setTruckDriver(date, tid, prev, d, { helper: crew?.helper || d?.helper || null, contact_no: d?.phone || null });
+      toast(!d ? 'Driver cleared' : d.acc ? 'Driver assigned — their phone now times this truck' : `Driver set: ${d.name}`, 'ok'); openTripSheet(date, truckId);
     } catch { sel.disabled = false; }
   }));
   document.querySelectorAll('[data-lr]').forEach(sel => sel.addEventListener('change', async () => {
@@ -15753,6 +15792,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-10-fleet-drivers', date: '10 Dec 2026', items: [
+    { icon: '🚚', title: 'Pick any driver from Fleet when loading', show: 'office',
+      text: 'The driver list on the loading screen and the Trip sheet now includes the usual drivers set up in Fleet, with their phone numbers, even if they have no HATID account. Choosing one fills in the helper and contact number. One tap uses the truck’s usual crew, or choose Someone else and type the name. A driver with no account won’t see the trip on a phone, so mark the trip departed on the Trip sheet when the truck leaves.' }] },
   { id: '2026-12-10-dl-excel', date: '10 Dec 2026', items: [
     { icon: '📗', title: 'Delivery report Excel, same clean layout', show: 'office',
       text: 'Delivery › Reports › Excel now has the same layout as the pick-up report: titled sheets, headings that stay in place, filter buttons, real dates, times and amounts, and colours for on-time dispatch. The top line says the dates, the company and any filters used. Each order is also tagged if it carried slabs or a service (MSSI or CWLI), with the slab quantity and the items. Deliveries from the old Excel records have no item list, so they say Not recorded.' }] },

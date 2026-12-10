@@ -14922,3 +14922,10 @@ The 6:30 PM pick-up no-show report went out every day while any missed pick-up w
 - New Excel sheet **Slab and services** compares them with the other pick-ups. Practice p-report has a step for it. No database change.
 - **Delivery › Reports › Excel** (`exportDlExcel`) uses the same `xjSheet` layout: Scorecard + Deliveries, types in `DL_XJ`, two-line headings in `DL_XH`; the CSV keeps plain `dlExportCols`. Slab / service tags per order (`dlHas`, same rule as pick-ups) from the items carried, returned pieces not deducted; old Excel rows have no items → "Not recorded". No cost columns for people who may not see costs.
 - Tests: `tools/sim_hatid_pk_excel.mjs`, `tools/sim_hatid_dl_excel.mjs`.
+
+## What was changed on 2026-12-10 (HATID — loading screen and Trip sheet offer the drivers set up in Fleet)
+Fleet's usual driver / helper / phone never reached the loading screen: its list had only people with a HATID account, and a company truck could not use anyone else.
+- `fleetDrivers(truck)` (same pool; not retired/removed; none in practice), `driverChoices()` (accounts + Fleet, one entry per name, with phones), `setTruckDriver()`; used by
+  `openLoadSheet` and `openTripSheet`. Option values: staff id, `f:<truck id>`, `x` (typed). "Use the usual crew" button; picking a driver fills helper and contact.
+- DB `job_trip_update`: locking now accepts a driver without an account on company trucks too (`supabase_hatid_fleet_drivers.sql`, applied). Such a trip is marked departed by the office on the Trip sheet.
+- Unchanged: a drop the warehouse has not ticked prepared still can't be checked or locked. Test `tools/sim_hatid_fleet_drivers.mjs`.
