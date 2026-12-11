@@ -3117,6 +3117,24 @@ const PROFILES = {
           } finally { w.liveClients = keep.lc; try { w.initQuotation(); } catch (e) {} w._linkedClientId = keep.linked; }
         }, { scope: 'Fabrication with Installation', noScope: '', address: '12 Mabini St', city: 'Quezon City', email: 'rei@test.ph',
              orderContactKept: '0917-ORDER', orderBizKept: 'Intensity Test Builder', reported: true });
+      /* 2026-12-11: Settings > Users shows each person as a folded row; clicking the name opens the
+         details, and the open state survives a redraw. */
+      if (typeof window.toggleUserCard === 'function')
+        check('Settings Users: folded by default, opens on click, stays open after a redraw', () => {
+          const w = window, keep = [w.sheetUsers, w.currentRole, w._userOpen];
+          try {
+            w.currentRole = 'Admin'; w._userOpen = {};
+            w.sheetUsers = [0, 1].map(n => ({ name: 'User ' + n, email: 'u' + n + '@x.ph', pos: 'Staff', active: n === 0, acc: {}, company: 'MSSI', accessCompanies: [] }));
+            w.renderUsers();
+            const vis = id => document.getElementById(id).style.display;
+            const before = [vis('u0body'), vis('u0act')];
+            w.toggleUserCard(0);
+            const opened = [vis('u0body'), vis('u0act'), vis('u1body')];
+            w.renderUsers();
+            const afterRedraw = [vis('u0body'), vis('u1body')];
+            return { before, opened, afterRedraw };
+          } finally { w.sheetUsers = keep[0]; w.currentRole = keep[1]; w._userOpen = keep[2]; }
+        }, { before: ['none', 'none'], opened: ['block', 'flex', 'none'], afterRedraw: ['block', 'none'] });
       /* 2026-11-27: Reports > Team trend. Each point is _teamStats() on that period alone, so the
          periods must add up to the table for the same dates, and the first/second-half comparison
          must pool the jobs (not average the weekly averages) and know that a LOWER response is better. */
