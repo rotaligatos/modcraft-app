@@ -9118,9 +9118,9 @@ function _daApplyDetached(stage,da,nextResult,id,areaName){
   } else if(numbered&&typeof supaReady==='function'&&supaReady()){
     if(stage==='fq'){
       if(nd) _saveFQDrawingAnalysis();
-      else supa.storage.from('quotations').remove([_fqDrawingAnalysisPath(base).path]).catch(function(e){ console.warn('[da] Stage 2 list file not removed',e); });
+      else if(!((qOptionsList||[]).length>1)) supa.storage.from('quotations').remove([_fqDrawingAnalysisPath(base).path]).catch(function(e){ console.warn('[da] Stage 2 list file not removed',e); });
     } else if(nd) _persistDrawingAnalysisForJo();
-    else supa.from('drawing_analyses').delete().eq('serial',base).then(function(r){ if(r&&r.error) console.warn('[da] list row not removed',r.error.message||r.error); });
+    else if(!((qOptionsList||[]).length>1)) supa.from('drawing_analyses').delete().eq('serial',base).then(function(r){ if(r&&r.error) console.warn('[da] list row not removed',r.error.message||r.error); });
   }
   if(typeof renderProjectSizeNote==='function') renderProjectSizeNote();
   var left=nd?(nd.componentCount+' parts remain'):'none remain';
@@ -42880,6 +42880,7 @@ function gSaveQuotation(opts){
     (function wait(){
       if(qDraftKey&&Date.now()-t0<30000) return setTimeout(wait,500);
       try{ _persistDrawingAnalysisForJo(); }catch(e){}
+      try{ _daKeepLists(); }catch(e){ console.warn('[da] list copies not saved',e); }
     })();
   })();
   opts=opts||{};
@@ -47844,26 +47845,75 @@ function _joBuild(result,ctx){
 
 // The analysis this quotation carries: the one reflected in this session, else the output saved
 // with it at an earlier lock (drawing_analyses → Storage).
+// ── Each cutting list keeps its own saved copy (2026-12-12) ─────────────────────────────────
+// There was ONE saved list per quotation number, so with options the last one reflected won: an
+// option's Job Order could be built from another option's list. A list is now identified by the
+// time it was reflected (analyzedAt, already on every option's summary) and saved under that stamp.
+var _daCache={};     // analyzedAt -> the full list, while this tab has it
+var _daKept={};      // base|analyzedAt -> already saved under its stamp
+function _daStampFile(base,stamp){
+  var name=base+' — cutting list '+String(stamp).replace(/[^0-9TZ]/g,'')+'.json';
+  return {name:name,path:_supaSafeStorageKey(base)+'/'+_supaSafeStorageKey(name)};
+}
+// Saves every list this quotation points to (both stages, every option) that has not been saved.
+function _daKeepLists(){
+  var base=qBaseSerial||qSerial;
+  if(!base||qDraftKey) return;
+  if(!window._TRN&&(typeof supaReady!=='function'||!supaReady())) return;
+  var all=[qDrawingAnalysis,fqDrawingAnalysis];
+  (qOptionsList||[]).forEach(function(o){ var sn=o.snapshot||{}; all.push(sn.drawingAnalysis,sn.fqDrawingAnalysis); });
+  all.forEach(function(d){
+    if(!d||!d.analyzedAt) return;
+    var full=d.result?d:_daCache[d.analyzedAt];
+    if(!full||!full.result) return;
+    _daCache[d.analyzedAt]=full;
+    var k=base+'|'+d.analyzedAt;
+    if(_daKept[k]) return;
+    _daKept[k]=1;
+    var body={fileName:full.fileName||'',fileType:full.fileType||'',analyzedAt:d.analyzedAt,
+      result:full.result,elevationResult:full.elevationResult||null,parts:full.parts||null};
+    if(window._TRN){ _trnDaPut(base+'|@'+d.analyzedAt,{result:body.result,fileName:body.fileName,elevation:!!body.elevationResult,parts:body.parts,analyzedAt:d.analyzedAt}); return; }
+    var failed=function(){ delete _daKept[k]; logActivity('⚠ A cutting list ('+(body.fileName||'unnamed')+') could not be saved. Save again before closing this tab, or its Job Order cannot be reserved.',base); };
+    supaUploadQuotationFile(base,_daStampFile(base,d.analyzedAt).name,'application/json',JSON.stringify(body))
+      .then(function(ok){ if(ok!==true) failed(); },failed);
+  });
+}
+function _daDownload(path){
+  return supa.storage.from('quotations').download(path).then(function(d){
+    if(!d||d.error||!d.data) return null;
+    return d.data.text().then(function(t){ return JSON.parse(t); });
+  }).catch(function(){ return null; });
+}
+function _daFromSaved(j,fileName){
+  return j&&j.result?{result:j.result,fileName:fileName||j.fileName||'',elevation:!!j.elevationResult||!!j.elevation,parts:j.parts||null}:null;
+}
+// The full list behind the stage on screen, for the option on screen. null = none, never another's.
 function _joAnalysisForQuotation(baseSerial,stage){
-  if(stage==='fq'){
-    // The Final Quotation's own list: in memory, else the file saved when it was reflected.
-    if(fqDrawingAnalysis&&fqDrawingAnalysis.result) return Promise.resolve({result:fqDrawingAnalysis.result,fileName:fqDrawingAnalysis.fileName||'',elevation:!!fqDrawingAnalysis.elevationResult});
-    if(window._TRN) return Promise.resolve(_trnDaGet(baseSerial+'|fq'));
-    if(!supaReady()) return Promise.resolve(null);
-    var fqPath=(fqDrawingAnalysis&&fqDrawingAnalysis.outputFilePath)||_fqDrawingAnalysisPath(baseSerial).path;
-    return supa.storage.from('quotations').download(fqPath).then(function(d){
-      if(!d||d.error||!d.data) return null;
-      return d.data.text().then(function(t){ var j=JSON.parse(t); return j&&j.result?{result:j.result,fileName:j.fileName||'',elevation:!!j.elevationResult,parts:j.parts||null}:null; });
-    }).catch(function(){ return null; });
+  var fq=stage==='fq', da=fq?fqDrawingAnalysis:qDrawingAnalysis;
+  var full=(da&&da.result)?da:((da&&da.analyzedAt&&_daCache[da.analyzedAt])||null);
+  if(full) return Promise.resolve({result:full.result,fileName:full.fileName||'',elevation:!!full.elevationResult,parts:full.parts||null});
+  var several=(qOptionsList||[]).length>1;
+  if(several&&!da) return Promise.resolve(null);     // this option has no list of its own
+  // With options, the older one-per-quotation copy counts only if it is this option's list.
+  var mine=function(j){ return !!(j&&j.result)&&(!several||String(j.analyzedAt||'')===String(da.analyzedAt||'')); };
+  var oldKey=fq?baseSerial+'|fq':baseSerial;
+  if(window._TRN){
+    var own=da&&da.analyzedAt?_trnDaGet(baseSerial+'|@'+da.analyzedAt):null;
+    if(!own){ var old=_trnDaGet(oldKey); if(mine(old)) own=old; }
+    return Promise.resolve(own);
   }
-  if(qDrawingAnalysis&&qDrawingAnalysis.result) return Promise.resolve({result:qDrawingAnalysis.result,fileName:qDrawingAnalysis.fileName||'',elevation:!!qDrawingAnalysis.elevationResult});
-  if(window._TRN) return Promise.resolve(_trnDaGet(baseSerial));
   if(!supaReady()) return Promise.resolve(null);
-  return supa.from('drawing_analyses').select('output_file_path,file_name').eq('serial',baseSerial).maybeSingle().then(function(r){
-    var row=r&&r.data; if(!row||!row.output_file_path) return null;
-    return supa.storage.from('quotations').download(row.output_file_path).then(function(d){
-      if(!d||d.error||!d.data) return null;
-      return d.data.text().then(function(t){ var j=JSON.parse(t); return j&&j.result?{result:j.result,fileName:row.file_name||'',elevation:!!j.elevationResult}:null; });
+  var stamped=da&&da.analyzedAt?_daDownload(_daStampFile(baseSerial,da.analyzedAt).path):Promise.resolve(null);
+  return stamped.then(function(j){
+    if(j&&j.result) return _daFromSaved(j);
+    if(fq){
+      // The Final Quotation's own list, saved when it was reflected.
+      var p=(da&&da.outputFilePath)||_fqDrawingAnalysisPath(baseSerial).path;
+      return _daDownload(p).then(function(o){ return mine(o)?_daFromSaved(o):null; });
+    }
+    return supa.from('drawing_analyses').select('output_file_path,file_name').eq('serial',baseSerial).maybeSingle().then(function(r){
+      var row=r&&r.data; if(!row||!row.output_file_path) return null;
+      return _daDownload(row.output_file_path).then(function(o){ return mine(o)?_daFromSaved(o,row.file_name):null; });
     });
   }).catch(function(){ return null; });
 }
@@ -49851,6 +49901,7 @@ function _saveBoardLayoutToDrive(){
 function _daLightweightSummary(da){
   if(!arguments.length) da=qDrawingAnalysis;
   if(!da) return null;
+  if(da.result&&da.analyzedAt) _daCache[da.analyzedAt]=da;   // switching options keeps only this summary
   var out={
     fileName:da.fileName||'', fileType:da.fileType||'',
     analyzedAt:da.analyzedAt||'',
@@ -49882,7 +49933,7 @@ function _trnDaGet(k){ try{ var m=JSON.parse(localStorage.getItem(TRN_DA_KEY)||'
 function _trnDaPut(k,v){
   try{ var m=JSON.parse(localStorage.getItem(TRN_DA_KEY)||'{}'); m[k]=Object.assign({at:Date.now()},v);
     var ks=Object.keys(m).sort(function(a,b){ return (m[b].at||0)-(m[a].at||0); });
-    ks.slice(6).forEach(function(x){ delete m[x]; });
+    ks.slice(16).forEach(function(x){ delete m[x]; });
     localStorage.setItem(TRN_DA_KEY,JSON.stringify(m)); }catch(e){ console.warn('[training] cutting list not kept in this browser',e); }
 }
 var _daPersistedSig='';
@@ -49892,7 +49943,7 @@ function _persistDrawingAnalysisForJo(){
   if(!da||!da.result||!base||qDraftKey) return;
   var sig=base+'|'+(da.analyzedAt||'')+'|'+((da.result.components||[]).length);
   if(sig===_daPersistedSig) return;
-  if(window._TRN){ _trnDaPut(base,{result:da.result,fileName:da.fileName||'',elevation:!!da.elevationResult}); _daPersistedSig=sig; return; }
+  if(window._TRN){ _trnDaPut(base,{result:da.result,fileName:da.fileName||'',elevation:!!da.elevationResult,analyzedAt:da.analyzedAt||''}); _daPersistedSig=sig; return; }
   if(typeof supaReady!=='function'||!supaReady()) return;
   var outputFileName=qSerial+' — '+driveClientName()+' — analysis output.json';
   var body=JSON.stringify({fileName:da.fileName||'',fileType:da.fileType||'',analyzedAt:da.analyzedAt||'',
@@ -49921,7 +49972,7 @@ function _persistDrawingAnalysisForJo(){
 function _saveFQDrawingAnalysis(){
   var da=fqDrawingAnalysis, base=qBaseSerial||qSerial;
   if(!da||!da.result||!base||qDraftKey) return;
-  if(window._TRN){ _trnDaPut(base+'|fq',{result:da.result,fileName:da.fileName||'',elevation:!!da.elevationResult,parts:da.parts||null}); return; }
+  if(window._TRN){ _trnDaPut(base+'|fq',{result:da.result,fileName:da.fileName||'',elevation:!!da.elevationResult,parts:da.parts||null,analyzedAt:da.analyzedAt||''}); return; }
   var loc=_fqDrawingAnalysisPath(base);
   da.outputFilePath=loc.path;
   var body=JSON.stringify({fileName:da.fileName||'',analyzedAt:da.analyzedAt||'',parts:da.parts||[],

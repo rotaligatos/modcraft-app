@@ -6365,6 +6365,25 @@ const PROFILES = {
           }
           out.push({ label, got, want: 2, ok: got === 2 });
         })();
+        // 2026-12-12: one saved list per quotation number meant an option's Job Order could be built from
+        // another option's list (JO-C00000024-O3-V1). Each list is now kept under its own stamp.
+        await (async () => { const label='Job Order: each option uses its own cutting list, never another option\'s'; let got;
+          const w = window, keep = { trn: w._TRN, da: w.qDrawingAnalysis, s: w.qSerial, dk: w.qDraftKey, o: w.qOptionsList };
+          const part = (n, i) => Array.from({ length: i }, (_, k) => ({ name: n + k }));
+          try {
+            w._TRN = true; localStorage.removeItem('mc_trn_drawing_analyses');
+            w.qSerial = 'QT-X00000098'; w.qDraftKey = '';
+            const A = { fileName: 'A', analyzedAt: '2026-01-01T00:00:00.001Z', result: { components: part('a', 2) } };
+            const B = { fileName: 'B', analyzedAt: '2026-01-01T00:00:00.002Z', result: { components: part('b', 3) } };
+            w.qOptionsList = [{ id: 1, snapshot: { drawingAnalysis: w._daLightweightSummary(A) } }, { id: 2, snapshot: { drawingAnalysis: w._daLightweightSummary(B) } }];
+            w.qDrawingAnalysis = B; w._persistDrawingAnalysisForJo(); w._daKeepLists();
+            for (const k in w._daCache) delete w._daCache[k];                                  // as after reopening
+            const count = async da => { w.qDrawingAnalysis = da; const an = await w._joAnalysisForQuotation('QT-X00000098', 's1'); return an && an.result ? an.result.components.length : 'none'; };
+            got = [await count(w._daLightweightSummary(A)), await count(w._daLightweightSummary(B)),
+                   await count({ fileName: 'C', analyzedAt: '2026-01-01T00:00:00.003Z' }), await count(null)];
+          } catch (e) { got = 'ERR ' + String(e).slice(0, 100); } finally { w._TRN = keep.trn; w.qDrawingAnalysis = keep.da; w.qSerial = keep.s; w.qDraftKey = keep.dk; w.qOptionsList = keep.o; localStorage.removeItem('mc_trn_drawing_analyses'); }
+          out.push({ label, got, want: [2, 3, 'none', 'none'], ok: JSON.stringify(got) === JSON.stringify([2, 3, 'none', 'none']) });
+        })();
         // 2026-10-16: lock on a never-saved quotation — the number is claimed during the lock, and the
         // Job Order used to be skipped because it was still a draft. It now waits for the number.
         await (async () => { const label = 'Job Order: locking an unsaved quotation still reserves one once its number arrives';
