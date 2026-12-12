@@ -653,6 +653,29 @@ const PROFILES = {
                                 window._prodPieceFitIssue(2439, 600, 'length', 'PB') !== ''];   // 2439 leaves a 1mm sliver to cut: kerf applies
                       } finally { window.prodSettings.machineType = mt; } },
               [true, true, true, true, true]);
+      check('Service requirement is per option: changing one leaves the others, old options take the saved value (2026-12-12)',
+            () => {
+              const w = window, keep = { o: w.qOptionsList, a: w.qActiveOptionId, l: w.logActivity, s: w.el('cl-service').value, st: w.qStage, ar: w.qAreas };
+              try {
+                w.logActivity = function () {};
+                w.qStage = 1;
+                w.el('cl-service').value = 'Fabrication only';
+                const s1 = w.captureQuotationSnapshot();
+                const s2 = w.captureQuotationSnapshot(); delete s2.service;          // saved before options had their own
+                w.qOptionsList = [{ id: 1, label: 'Option 1', snapshot: s1, status: 'active', grand: 0 },
+                                  { id: 2, label: 'Option 2', snapshot: s2, status: 'active', grand: 0 }];
+                w.qActiveOptionId = 1;
+                w._fillOptionService(w.qOptionsList, { client: { service: 'Fabrication only' } });
+                w.switchToOption(2);
+                w.el('cl-service').value = 'Fabrication with Installation';
+                w.onServiceUserChange();
+                const tags2 = w.qOptionsList.map(o => w._optSvcTag(o));
+                w.switchToOption(1);
+                const one = w.el('cl-service').value;
+                w.switchToOption(2);
+                return [tags2.join('|'), one, w.el('cl-service').value, !!w.el('cl-service').closest('#client-card'), w.el('cl-location').disabled];
+              } finally { w.qOptionsList = keep.o; w.qActiveOptionId = keep.a; w.logActivity = keep.l; w.qAreas = keep.ar; w.qStage = keep.st; w.el('cl-service').value = keep.s; w.onServiceChange(); }
+            }, ['Fab only|With install', 'Fabrication only', 'Fabrication with Installation', false, false]);
       check('_prodReflectFill: Replace takes the earlier list\'s lines out instead of adding a second copy (2026-10-30)',
             () => {
               const w = window, keep = { a: w.qAreas, f: w.prodState.fileName, l: w.logActivity };
