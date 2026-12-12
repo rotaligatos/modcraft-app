@@ -24,7 +24,7 @@ const ROLES = ['admin', 'manager', 'dispatcher', 'field', 'viewer', 'pickup'];
 const PK_ROLES = ['sales_support', 'warehouse', 'logistics', 'wh_manager'];
 const PK_SITES = ['plant1', 'annex', 'cwli'];
 const STEPS = ['review', 'confirm', 'approve'];
-const POSITIONS = ['admin', 'log_manager', 'wh_manager', 'manager', 'supervisor', 'wh_supervisor', 'scheduler', 'load_checker',
+const POSITIONS = ['admin', 'log_manager', 'wh_manager', 'manager', 'ppic', 'scm', 'supervisor', 'wh_supervisor', 'scheduler', 'load_checker',
   'sales_support', 'warehouse', 'pk_logistics', 'driver', 'view_only'];
 const CO_CODES = ['MSSI', 'WCLI', 'CWLI'];
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } });
