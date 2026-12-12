@@ -15021,3 +15021,15 @@ and call the attention of whoever made the mistake.
 - Positions also in command-center.html `JB_POS` and job-staff-sync `POSITIONS` (v15). Keep the three lists in step.
 - VV Velasco = PPIC (MSSI, WCLI), was View only. Michael = + Supply Chain Manager.
 - Practice: persona `ppic`, scenario `x-ppic`; `ticket_undo_requests` added to SIM_TABLES. What's new `2026-12-12-ppic`.
+
+## What was changed on 2026-12-13 (session — how buffers and contingencies apply; no code change)
+- Markups multiply the peso amount (same as marking up the unit price); quantities are never changed. Printout carries
+  them in the line's unit price and amount.
+- Live global rates checked: fab contingency 10, fab buffer 30, discount buffer 30. Fabrication only = x1.10; with
+  installation = x1.10 x1.30 x1.30 = x1.859, so the same fabrication prints 69% higher with installation.
+- **Decision (Rommel): keep all three.** Do not re-raise as redundancy.
+- A client compared line rates between a fabrication-only and a with-installation quotation (did not push through).
+  Rommel's rule to the team: don't send the full line-by-line detail in that case (By area / Lump sum still show the
+  fabrication subtotal, but no unit rates).
+- Offered, NOT built (only if it keeps happening): print fabrication line rates the same as fabrication only and move
+  the fab buffer + discount buffer difference into Mobilization & Installation; total unchanged.
