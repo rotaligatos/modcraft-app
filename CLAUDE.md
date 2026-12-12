@@ -14980,3 +14980,25 @@ Part can be loaded; what can't be loaded is an ordinary balance with its reason 
 - New button on the ticket: **✓ Already served** (Sales Support, Warehouse Manager, manager, admin; reason required; not for a later date, not in the queue, not with an item on hold). RPC `pk_served(order, reason)`, SQL `supabase_hatid_pk_served.sql`.
   No visit is created, so it adds nothing to promptness; no messages. Status shows "Served outside HATID". Test `tools/sim_hatid_pk_served.mjs`.
 - The guided practice blocks clicks outside its highlighted step: a sim that uses practice data for something else must make the step `free`.
+
+## What was changed on 2026-12-12 (HATID — pick-up: short releases, reasons, fixing a release)
+Why: S81116 / P1-014 (11 Dec) — the client's vehicle couldn't carry everything, the receipt was revised, but Logistics released
+with the pre-filled full quantities, so 29 boards were recorded as released. Spec: project doc `claude/hatid-pickup-short-release.md`.
+- **Load & release** (`openPkLoad`): no pre-filled quantities. Each line: **✓ n** (all planned loaded) or type the number; release
+  refused until every planned line is answered. A line short of plan (not a slab / component already explained) shows a **Why?**
+  picker (`PK_WHY.short`); the reason goes in `_why` like the slab/inspect ones. DB `pk_step` enforces both, writes
+  `pk_visits.short_note`; UI tag **Released — partial** (`pkShortTag`) on rows, queue number window, Queue board, Report detail.
+  Messages say "PARTLY RELEASED" / "🟠 Partly released" (`pk_msg_done`).
+- **One reason list** everywhere (vehicle can't fit · client later · not available · damaged → QA · wrong item → QA · other),
+  stored on the line as `why`. `pk_why_is_qa` + `pk_qa_send` (QA chat/email, shared with `pk_concern`).
+- **Sales Support left-outs need a reason**: upload list, paste form, ticket (`pkSsWhyBind` / `pkSsWhyRead`). Ticket saves
+  Client takes / This time / reasons in ONE call, new RPC **`pk_set_take`** — `pk_set_lines` now refuses 'want'/'plan'
+  ("reload"). `pk_upload` requires `why` on left-out lines and keeps Odoo Fulfillment Status in **`pk_orders.fulfillment`**;
+  lists say "Odoo said Full · Partial" (`pkFullSaid`), ticket shows the Odoo row.
+- **Report a concern** (Sales Support too): new default choice **Can't all go out this time** → RPC **`pk_concern_short`**:
+  before release lowers This time (balance + reason); after release files `ticket_undo_request_part` (reason = the picked reason).
+  `ticket_undo_apply` (partial) now puts the reason on put-back lines and appends to `short_note`; a full undo clears it.
+- **Pick-up history on the SO ticket** (`pkHistShow`, two plain queries — practice sim can't embed pk_visits) and
+  **Released — last 7 days** (collapsed) in Sales Support / Warehouse / Logistics.
+- Practice: sim mirrors all of it; new scenarios `p-short`, `p-short-after`; paste-partial tour has a reason step.
+- DB migration `supabase_hatid_pk_short_release.sql` (patches functions in place via `pg_temp.patch`, each pattern must match once).
