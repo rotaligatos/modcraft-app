@@ -15002,3 +15002,22 @@ with the pre-filled full quantities, so 29 boards were recorded as released. Spe
   **Released — last 7 days** (collapsed) in Sales Support / Warehouse / Logistics.
 - Practice: sim mirrors all of it; new scenarios `p-short`, `p-short-after`; paste-partial tour has a reason step.
 - DB migration `supabase_hatid_pk_short_release.sql` (patches functions in place via `pg_temp.patch`, each pattern must match once).
+
+## What was changed on 2026-12-12 (HATID — PPIC watch tower tab)
+Rommel: PPIC is the watch tower; she and the Supply Chain Manager see every pick-up and delivery, the problems,
+and call the attention of whoever made the mistake.
+- Tab 🗼 PPIC (`screen-ppic`, `canPpic()` = admin, or position ppic/scm, or an active delegation of one), in both
+  pick-up and delivery modes. Views: Needs attention (`ppicIssues`: client waiting/stuck, released in full while the
+  note says it didn't fit, partial, more than ordered, not picked up, no-show, Odoo Full/Partial contradicting the
+  plan, holds 2+ days, undo requests, concerns; deliveries overdue / issue / unconfirmed near date / not prepared /
+  load issue / partial; truck overloaded, pending load requests, SO open as pick-up AND delivery, two open tickets
+  for one SO), Schedule & status, Flags.
+- Call attention (`openPpicFlag`) → RPC `ppic_flag`: bell + must-answer screen (`#ppic-gate`, "Seen — I'll fix it" /
+  "Not my error" + reason; waits behind the announcement gate), email, SMS (number typed, saved in
+  `job_staff.mobile`), Chat (job_notify_channel 'ppic', empty until a webhook is set). Logged on the SO
+  (pk_log) / job (job_events note). `ppic_reply`, `ppic_resolve`, `ppic_list`, `ppic_mine`, `ppic_staff`, `ppic_info`.
+- DB (HATID project, migration `hatid_ppic_watch_tower`, file `supabase_hatid_ppic.sql`): positions ppic + scm
+  (manager tier, costs true), table `ppic_flags` (RLS on, no grants), job_staff.mobile.
+- Positions also in command-center.html `JB_POS` and job-staff-sync `POSITIONS` (v15). Keep the three lists in step.
+- VV Velasco = PPIC (MSSI, WCLI), was View only. Michael = + Supply Chain Manager.
+- Practice: persona `ppic`, scenario `x-ppic`; `ticket_undo_requests` added to SIM_TABLES. What's new `2026-12-12-ppic`.
