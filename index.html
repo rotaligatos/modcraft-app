@@ -48046,10 +48046,9 @@ function _reserveJobOrder(stage){
       return null;   // no cutting list on this quotation
     }
     // Each reserve supersedes the one before, so only the newest few rows can still be live.
-    return _joTable().select('id,version,status,jo_number,data').eq('serial',base).eq('option_id',optId)
-      .order('version',{ascending:false}).limit(3).then(function(r){
+    return _joOptionRows(base,optId,'id,version,status,jo_number,option_id,data').then(function(r){
       if(r.error) throw r.error;
-      var rows=r.data||[], v=(rows.length?rows[0].version:0)+1, jo=_joNumber(base,optId,v);
+      var rows=r.data||[], v=rows.reduce(function(m,x){ return Math.max(m,+x.version||0); },0)+1, jo=_joNumber(base,optId,v);
       var bander=an.result._bander||prodSettings.banderType||'trimmer';
       var data=_joBuild(an.result,{joNumber:jo,serial:qSerial,optionId:optId,optionLabel:optLabel,version:v,
         client:client,project:project,company:company,orderRef:_joOrderRef(base),preparedBy:who,bander:bander,source:an.fileName,
@@ -48064,12 +48063,19 @@ function _reserveJobOrder(stage){
       data.sourceKind=an.result._sourceKind||(an.elevation?'elevation':(an.result._structured?'typed_list':'drawing'));
       // Lock, then Send, locks twice. A second lock of the SAME content keeps the Job Order it
       // already has rather than minting an identical new version.
-      var top=rows[0];
-      if(top&&(top.status==='reserved'||top.status==='ready')&&_joSig(top.data)===_joSig(data)){
-        if(top.status==='reserved'&&fqClientApproved) _markJobOrderReady();
-        return top.jo_number;
+      var liveRows=rows.filter(_joIsLive), top=liveRows[0];
+      // Same content under another option number (made before the options existed) is still the same.
+      var topData=top&&top.option_id!==optId?Object.assign({},top.data,{optionLabel:data.optionLabel}):(top&&top.data);
+      if(top&&_joSig(topData)===_joSig(data)){
+        var extra=liveRows.slice(1).map(function(x){return x.id;});
+        var tidy=extra.length?_joTable().update({status:'superseded',superseded_at:new Date().toISOString(),
+          status_note:'replaced by '+top.jo_number}).in('id',extra):Promise.resolve({});
+        return tidy.then(function(){
+          if(top.status==='reserved'&&fqClientApproved) _markJobOrderReady();
+          return top.jo_number;
+        });
       }
-      var live=rows.filter(function(x){return x.status==='reserved'||x.status==='ready';}).map(function(x){return x.id;});
+      var live=liveRows.map(function(x){return x.id;});
       var sup=live.length?_joTable().update({status:'superseded',superseded_at:new Date().toISOString(),
         status_note:'replaced by '+jo}).in('id',live):Promise.resolve({});
       return sup.then(function(s){
@@ -48096,14 +48102,22 @@ function _reserveJobOrder(stage){
   });
 }
 
+// This option's Job Orders, newest first. The one made before the quotation had options (option 0)
+// is Option 1's: it was built from what became Option 1, and nothing else would ever supersede it.
+// With no options, every Job Order of the number belongs to the quotation.
+function _joOptionRows(base,optId,cols){
+  var q=_joTable().select(cols).eq('serial',base);
+  if(optId===1) q=q.in('option_id',[0,1]); else if(optId>0) q=q.eq('option_id',optId);
+  return q.order('reserved_at',{ascending:false}).limit(8);
+}
+function _joIsLive(x){ return x.status==='reserved'||x.status==='ready'; }
 // The client approved the Final Quotation for this option: its latest reserved Job Order is ready
 // for KEYSTONE to release.
 function _markJobOrderReady(){
   if(qDraftKey||!qSerial||(!window._TRN&&(typeof supaReady!=='function'||!supaReady()))) return Promise.resolve();
   var base=qBaseSerial||qSerial, optId=qActiveOptionId||0;
-  return _joTable().select('id,jo_number,status').eq('serial',base).eq('option_id',optId)
-    .order('version',{ascending:false}).limit(1).then(function(r){
-      var row=r&&r.data&&r.data[0];
+  return _joOptionRows(base,optId,'id,jo_number,status').then(function(r){
+      var all=(r&&r.data)||[], row=all.filter(_joIsLive)[0]||all[0];
       if(!row){ logActivity('⚠ Client approved, but no Job Order is reserved for '+(optId?'Option '+optId:'this quotation')+' — lock it again, or open Job Order to reserve one.',base); return; }
       if(row.status!=='reserved') return;
       return _joTable().update({status:'ready',ready_at:new Date().toISOString()}).eq('id',row.id).then(function(u){
@@ -48623,7 +48637,7 @@ function openJobOrders(){
       else{
         h+='<table class="data"><thead><tr><th>Job Order</th><th>Option</th><th>Status</th><th style="text-align:right">Pieces</th><th style="text-align:right">Boards</th><th>Reserved</th><th></th></tr></thead><tbody>';
         rows.forEach(function(x){
-          h+='<tr style="'+(x.status==='superseded'?'opacity:.55':'')+'"><td style="font-weight:600">'+escHtml(x.jo_number)+'</td><td>'+escHtml(x.option_label||'—')+'</td>'
+          h+='<tr style="'+(x.status==='superseded'?'opacity:.55':'')+'"><td style="font-weight:600">'+escHtml(x.jo_number)+'</td><td>'+escHtml(x.option_label||(!x.option_id&&(qOptionsList||[]).length?'Option 1':'—'))+'</td>'
             +'<td><span class="pill pill-'+(col[x.status]||'amber')+'">'+escHtml(x.status)+'</span>'+(x.status_note?'<div style="font-size:10px;color:var(--text2)">'+escHtml(x.status_note)+'</div>':'')+'</td>'
             +'<td style="text-align:right">'+(x.piece_count||0)+'</td><td style="text-align:right">'+(x.board_count||0)+'</td>'
             +'<td style="font-size:11px">'+escHtml(fmtDT(x.reserved_at))+'<br><span style="color:var(--text2)">'+escHtml(x.reserved_by||'')+'</span></td>'

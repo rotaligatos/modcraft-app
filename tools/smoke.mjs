@@ -6384,6 +6384,19 @@ const PROFILES = {
           } catch (e) { got = 'ERR ' + String(e).slice(0, 100); } finally { w._TRN = keep.trn; w.qDrawingAnalysis = keep.da; w.qSerial = keep.s; w.qDraftKey = keep.dk; w.qOptionsList = keep.o; localStorage.removeItem('mc_trn_drawing_analyses'); }
           out.push({ label, got, want: [2, 3, 'none', 'none'], ok: JSON.stringify(got) === JSON.stringify([2, 3, 'none', 'none']) });
         })();
+        // 2026-12-12: the Job Order made before a quotation had options is Option 1's.
+        await (async () => { const label='Job Order: the one made before options existed counts as Option 1\'s'; let got;
+          const w = window, keep = { trn: w._TRN };
+          try {
+            w._TRN = true; localStorage.removeItem('mc_trn_job_orders');
+            const add = (opt, at) => w._joTable().insert([{ jo_number: 'J' + opt + at, serial: 'QT-X00000097', option_id: opt, version: 1, status: 'reserved', reserved_at: at, data: {} }]);
+            await add(0, '2026-01-01'); await add(1, '2026-01-02'); await add(2, '2026-01-03');
+            const names = async o => (await w._joOptionRows('QT-X00000097', o, 'jo_number')).data.map(x => x.jo_number).join(',');
+            got = [await names(1), await names(2), await names(0)];
+          } catch (e) { got = 'ERR ' + String(e).slice(0, 100); } finally { w._TRN = keep.trn; localStorage.removeItem('mc_trn_job_orders'); }
+          const want = ['J12026-01-02,J02026-01-01', 'J22026-01-03', 'J22026-01-03,J12026-01-02,J02026-01-01'];
+          out.push({ label, got, want, ok: JSON.stringify(got) === JSON.stringify(want) });
+        })();
         // 2026-10-16: lock on a never-saved quotation — the number is claimed during the lock, and the
         // Job Order used to be skipped because it was still a draft. It now waits for the number.
         await (async () => { const label = 'Job Order: locking an unsaved quotation still reserves one once its number arrives';
