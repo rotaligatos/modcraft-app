@@ -676,6 +676,24 @@ const PROFILES = {
                 return [tags2.join('|'), one, w.el('cl-service').value, !!w.el('cl-service').closest('#client-card'), w.el('cl-location').disabled];
               } finally { w.qOptionsList = keep.o; w.qActiveOptionId = keep.a; w.logActivity = keep.l; w.qAreas = keep.ar; w.qStage = keep.st; w.el('cl-service').value = keep.s; w.onServiceChange(); }
             }, ['Fab only|With install', 'Fabrication only', 'Fabrication with Installation', false, false]);
+      check('A SKU picked by hand stays picked after a redraw, a recompute and loading the same list again (2026-12-12)',
+            () => {
+              const w = window, keep = { m: w.dbMaterials, r: w.prodState.result, s: w.prodState.summary, f: w.prodState.fileName, sv: w._prodSaveJargonRule };
+              try {
+                w._prodSaveJargonRule = () => {};
+                w.dbMaterials = [{ name: 'Oak MDF 4x8 2F (18mm, Matte)', unit: 'pc', price: 900 }, { name: 'Oak MDF 4x8 2F (18mm, Stipple)', unit: 'pc', price: 950 }];
+                const load = () => w.prodLoadStructuredList({ components: [{ area: 'C', name: 'Side', material: 'MDF', color: 'Oak', thickness: 18, length: 700, width: 500, qty: 2, faces: 2 }] }, 'x.xlsx');
+                const row = () => w.prodState.summary.materials[0];
+                load(); w.prodBuildSummary(w.prodState.result);
+                const asked = row().needsReview;
+                w._prodCatalogRowPicked('materials', 0, 'Oak MDF 4x8 2F (18mm, Stipple)');
+                const look = () => [row().name, row().needsReview, row().price];
+                w.prodBuildSummary(w.prodState.result); const redraw = look();
+                w.prodState.summary = null; w.prodBuildSummary(w.prodState.result); const rebuilt = look();
+                load(); w.prodBuildSummary(w.prodState.result); const reloaded = look();
+                return [asked, redraw, rebuilt, reloaded];
+              } finally { w.dbMaterials = keep.m; w.prodState.result = keep.r; w.prodState.summary = keep.s; w.prodState.fileName = keep.f; w._prodSaveJargonRule = keep.sv; }
+            }, [true, ['Oak MDF 4x8 2F (18mm, Stipple)', false, 950], ['Oak MDF 4x8 2F (18mm, Stipple)', false, 950], ['Oak MDF 4x8 2F (18mm, Stipple)', false, 950]]);
       check('_prodReflectFill: Replace takes the earlier list\'s lines out instead of adding a second copy (2026-10-30)',
             () => {
               const w = window, keep = { a: w.qAreas, f: w.prodState.fileName, l: w.logActivity };

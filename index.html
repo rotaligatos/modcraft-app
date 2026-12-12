@@ -51038,10 +51038,13 @@ function prodLoadStructuredList(payload,fileName){
   };
   r._bom=prodComputeBom(r.components);
   r._services=prodComputeServices(r.components,r.holeSchedule,r.extraServices);
+  var _sameList=prodState.fileName===(fileName||'structured cutting list');
   prodState.file=null;
   prodState.fileName=fileName||'structured cutting list';
   prodState.fileType='cutting-list';
   prodState.analyzing=false;
+  var _was=prodState.result;
+  if(_was&&_was._skuChoices&&_sameList) r._skuChoices=_was._skuChoices;
   prodState.result=r;
   prodState.elevationResult=null;
   prodState.phase='cutting-list';
@@ -52370,8 +52373,53 @@ function prodComputeBom(comps){
 }
 
 // __ Build editable reflect summary from AI result _________________________
+// ── What a person chose must survive a redraw (Rommel, 2026-12-12) ────────────────────────────
+// The summary used to be rebuilt from scratch every time the page was drawn, so a SKU picked by
+// hand was asked for again after reflecting and coming back. Now it is kept while the list is
+// unchanged, and each pick is saved on the list itself (result._skuChoices), so it also survives a
+// recompute after a correction, a saved draft and a re-opened analysis.
+function _prodSummarySig(result){
+  var skip={layout:1,plans:1,shelves:1};   // the board drawing changes nothing in the lines
+  return _strHash(JSON.stringify([result._bom,result._services,result.hardware,result.holeSchedule,result.carcassCount],
+    function(k,v){ return skip[k]?undefined:v; })+'|'+((dbMaterials||[]).length)+'|'+((dbHardware||[]).length)+'|'+((SERVICES||[]).length));
+}
+function _prodRememberPick(cat,row){
+  var r=prodState.result;
+  if(!r||!row||!row.aiName) return;
+  if(!r._skuChoices) r._skuChoices={};
+  r._skuChoices[cat+'|'+row.aiName]=cat==='services'?{name:row.name}
+    :{name:row.name,custom:!!row.custom,outsource:!!row.outsource,mto:!!row.mto,mtoLeadDays:row.mtoLeadDays||0,unit:row.unit};
+}
+function _prodApplyPicks(result,summary){
+  var ch=result._skuChoices;
+  if(!ch) return;
+  ['materials','hardware'].forEach(function(cat){
+    var arr=cat==='materials'?dbMaterials:dbHardware;
+    summary[cat].forEach(function(row){
+      var c=row.aiName&&ch[cat+'|'+row.aiName];
+      if(!c||row.clientSupplied) return;
+      var hit=(!c.outsource&&!c.custom&&c.name&&typeof lookupInSource==='function')?lookupInSource(arr,c.name):null;
+      row.name=c.name||row.name; row.unit=(hit&&hit.unit)||c.unit||row.unit; row.price=hit?(hit.price||0):0;
+      row.custom=c.custom||c.outsource?true:!hit; row.outsource=c.outsource; row.mto=c.mto; row.mtoLeadDays=c.mtoLeadDays;
+      if(hit&&typeof _forceEdgeTapeUnit==='function') _forceEdgeTapeUnit(row,hit.name);
+      delete row._lazyQ;
+      if(row.matchCandidates&&c.name&&!c.outsource&&row.matchCandidates.indexOf(c.name)<0) row.matchCandidates.unshift(c.name);
+      // a missing quantity or an order mismatch is a different question — that flag stays
+      if(!row._keepFlag){ row.needsReview=false; row.reviewNote=''; }
+    });
+  });
+  summary.services.forEach(function(row){
+    var c=row.aiName&&ch['services|'+row.aiName];
+    if(!c) return;
+    for(var i=0;i<SERVICES.length;i++) if(SERVICES[i].name===c.name){
+      row.svcIdx=i; row.name=SERVICES[i].name; row.unit=SERVICES[i].unit; row.needsReview=false; row.reviewNote=''; break;
+    }
+  });
+}
 function prodBuildSummary(result) {
   if (!result||result.error) { prodState.summary=null; return; }
+  var sig=_prodSummarySig(result);
+  if(prodState.summary&&prodState.summary._sig===sig) return;   // same list: keep every edit
   var applyJargon=_prodApplyJargon;
   // Real cutting lists almost never use your exact Price DB SKU names — search the actual catalog
   // by word overlap instead of just carrying the AI's free-text description through as a custom
@@ -52475,7 +52523,7 @@ function prodBuildSummary(result) {
     if(bm.clientBoard) _prodClientSuppliedRow(mats[mats.length-1],rn,'board');
     if(bm.hpl&&bm.hplOrdered>0&&mats.length){
       var srow=mats[mats.length-1];
-      if(bm.hplOrdered<(bm.boardsNeeded||0)){ srow.needsReview=true; srow.reviewNote=(srow.reviewNote?srow.reviewNote+' ':'')+'The panels need '+bm.boardsNeeded+' laminated boards but the order says '+bm.hplOrdered+' — confirm the quantity with the client.'; }
+      if(bm.hplOrdered<(bm.boardsNeeded||0)){ srow.needsReview=true; srow._keepFlag=true; srow.reviewNote=(srow.reviewNote?srow.reviewNote+' ':'')+'The panels need '+bm.boardsNeeded+' laminated boards but the order says '+bm.hplOrdered+' — confirm the quantity with the client.'; }
       else if(bm.hplOrdered>(bm.boardsNeeded||0)) srow.orderNote=bm.hplOrdered+' boards laminated as ordered; the panels use '+bm.boardsNeeded+'.';
     }
     if(bm.hpl){
@@ -52601,7 +52649,7 @@ function prodBuildSummary(result) {
     var hwCatalog=isTapeLike?dbMaterials.concat(dbHardware):dbHardware;
     var hwRow=catalogMatchRow(hw[h].name,applyJargon(hw[h].name,'hardware'),hwCatalog,hw[h].qty,hw[h].unit||'pcs');
     if(hwNoQty){
-      hwRow.needsReview=true;
+      hwRow.needsReview=true; hwRow._keepFlag=true;
       hwRow.reviewNote=(hw[h].qty>0
           ? '"'+hw[h].name+'" — one of its rows has no quantity, so '+hw[h].qty+' may be short. Enter the missing count.'
           : '"'+hw[h].name+'" arrived without a quantity — enter how many, or it prices at nothing.')
@@ -52740,7 +52788,8 @@ function prodBuildSummary(result) {
         reviewNote:'No matching service found in your catalog for "'+hp.label+'" — pick the right one from the dropdown.'});
     }
   }
-  prodState.summary={materials:mats,hardware:hws,services:svcs};
+  prodState.summary={materials:mats,hardware:hws,services:svcs,_sig:sig};
+  _prodApplyPicks(result,prodState.summary);
 }
 // Renders one materials/hardware row, including the ambiguous-match dropdown or no-match/Outsource
 // prompt when the catalog search (see catalogMatchRow in prodBuildSummary) didn't land on exactly
@@ -52916,6 +52965,7 @@ function _prodCatalogRowPicked(cat,idx,itemName,isOutsource){
   }
   if(isOutsource){
     row.outsource=true; row.mto=false; row.mtoLeadDays=0; row.needsReview=false; row.reviewNote=''; row._searchQuery='';
+    _prodRememberPick(cat,row);
     var slot2=el('prod-summary-wrap'); if(slot2) slot2.innerHTML=prodBuildSummaryHtml();
     return;
   }
@@ -52930,6 +52980,7 @@ function _prodCatalogRowPicked(cat,idx,itemName,isOutsource){
   } else { row.name=itemName; row.mto=false; row.mtoLeadDays=0; }
   row.outsource=false; row.needsReview=false; row.reviewNote=''; row._searchQuery='';
   _prodSaveJargonRule(row.aiName,cat,row.name);
+  _prodRememberPick(cat,row);
   var slot=el('prod-summary-wrap'); if(slot) slot.innerHTML=prodBuildSummaryHtml();
 }
 // "Made to Order" resolution (materials only) — for a laminated board WCLI produces in-house
@@ -52940,6 +52991,7 @@ function _prodCatalogRowMarkMto(cat,idx){
   var row=prodState.summary&&prodState.summary[cat]&&prodState.summary[cat][idx]; if(!row) return;
   row.mto=true; row.mtoLeadDays=_mtoDefaultLeadDays(row.texture); row.custom=true;
   row.outsource=false; row.needsReview=false; row.reviewNote=''; row._searchQuery='';
+  _prodRememberPick(cat,row);
   var slot=el('prod-summary-wrap'); if(slot) slot.innerHTML=prodBuildSummaryHtml();
 }
 // "Keep as custom item" resolution (hardware, or any row with no MTO concept) — a plain unpriced
@@ -52950,6 +53002,7 @@ function _prodCatalogRowKeepCustom(cat,idx){
   var row=prodState.summary&&prodState.summary[cat]&&prodState.summary[cat][idx]; if(!row) return;
   row.custom=true; row.outsource=false; row.mto=false; row.mtoLeadDays=0;
   row.needsReview=false; row.reviewNote=''; row._searchQuery='';
+  _prodRememberPick(cat,row);
   var slot=el('prod-summary-wrap'); if(slot) slot.innerHTML=prodBuildSummaryHtml();
 }
 function prodRemoveSummaryRow(cat,idx){if(!prodState.summary)return;prodState.summary[cat].splice(idx,1);var slot=el('prod-summary-wrap');if(slot)slot.innerHTML=prodBuildSummaryHtml();}
@@ -52966,6 +53019,7 @@ function _prodServiceRowCorrected(idx,newVal){
   var s=prodState.summary.services[idx]; if(!s) return;
   var newIdx=parseInt(newVal);
   s.svcIdx=newIdx; s.name=SERVICES[newIdx].name; s.unit=SERVICES[newIdx].unit;
+  _prodRememberPick('services',s);
   if(s.needsReview){
     s.needsReview=false;
     _prodSaveJargonRule(s.aiName,'services',SERVICES[newIdx].name,SERVICES[newIdx].unit);
