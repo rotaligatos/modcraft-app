@@ -15022,7 +15022,7 @@ and call the attention of whoever made the mistake.
 - VV Velasco = PPIC (MSSI, WCLI), was View only. Michael = + Supply Chain Manager.
 - Practice: persona `ppic`, scenario `x-ppic`; `ticket_undo_requests` added to SIM_TABLES. What's new `2026-12-12-ppic`.
 
-## What was changed on 2026-12-13 (session — how buffers and contingencies apply; no code change)
+## What was changed on 2026-12-13 (session — how buffers apply; discount limit built; training scenario 17)
 - Markups multiply the peso amount (same as marking up the unit price); quantities are never changed. Printout carries
   them in the line's unit price and amount.
 - Live global rates checked: fab contingency 10, fab buffer 30, discount buffer 30. Fabrication only = x1.10; with
@@ -15045,3 +15045,21 @@ and call the attention of whoever made the mistake.
   `onOverride`, limits in `act()`. Fab-only: note says no buffer. Gap: an override for a quotation that is not open
   AND whose model failed its proof has no note/limit (no figures to compute from).
 - What's new `2026-12-13-disc-limit`, Lami guide line. Training scenario **17** (`disclimit`): 25% refused by the Training Approver (scenario `decide`), 10% approved, then (approvers, Practise as requester off) the override note below/at the minimum. `tools/sim_trn17.mjs` runs it headless: 6/6, no writes outside training. Note: the sim must set CF rates itself (settings never load there).
+- Commits: `015ffe7` (notes), `c7cbf64` (discount limit + override note/block, laptop + phone), `61008dc` (scenario 17). All live.
+- **Discussed, NOT built (Rommel's call each time):**
+  - Mark-up on quantity instead of price: advised against (quotation quantities feed the MRF / Order Form / PMES
+    materials; the Job Order comes from the cutting list). Kept on price.
+  - Fixed unit rates on the printout (rate said at inquiry = rate printed, e.g. ₱15 cutting, ₱500 minimum): would mean
+    moving the fab contingency into the price list and the with-installation buffers into Mobilization & Installation.
+    Offered, no answer.
+  - Material allowance reference for Extra board requests (PMES + KEYSTONE): quoted qty, allowance = fab contingency %
+    (10%, at least 1 board), extra already approved, this request -> within/over. Offered, no answer.
+- Explained to Rommel: service prices already carry their margin (Settings cost breakdown); the Cost Factors add on
+  top. Estimated profit = services margin + materials 30% + hardware real cost + all contingency/buffer/markup amounts
+  (contingency counted as profit even if later spent).
+
+# OPEN — added 2026-12-13 (everything in earlier OPEN lists still stands)
+- Someone to run training scenario 17 once in the live app's training mode.
+- First real discount above 23.1%, and the first override blocked by the buffer note — watch both.
+- Fixed unit rates on the printout, and the Extra-board allowance reference: offered, waiting on Rommel.
+
