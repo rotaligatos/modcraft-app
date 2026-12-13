@@ -137,7 +137,7 @@ const PROFILES = {
       if (typeof window.recalcFQ === 'function')
         check('Stage 2 summary service lines use the line\'s own price (_svcLineTotal), not the price list',
               () => { const src = String(window.recalcFQ) + String(window._recalcFQCore || '');
-                      return [/fmtMoney\(fs\.price\*fsi\.qty\)/.test(src), /fmtMoney\(_svcLineTotal\(fsi\)\)/.test(src)]; },
+                      return [/fmtMoney\(fs\.price\*fsi\.qty\)/.test(src), /fmtMoney\(_svcLineTotal\(fsi\)/.test(src)]; },
               [false, true]);
       /* 2026-10-14: training mode blocked every job_orders write, so a trainee could never see the
          Job Order a lock produced. In training the same queries run against a copy in this browser. */
@@ -3000,8 +3000,8 @@ const PROFILES = {
       if (typeof window._buildPrintBodyCore === 'function')
         check('_buildPrintBodyCore: Fabrication subtotal + GRAND TOTAL blank the unit-count cell in itemized mode', () => {
           const src = window._buildPrintBodyCore.toString();
-          const fabRowMatch = /Fabrication subtotal<\/td><td[^>]*>'\+\(isItemizedMode\?'—':fmtUnits\(qFabMode==='services'\?_printUnits\(\):totU\)\)\+'/.test(src);
-          const grandRowMatch = /GRAND TOTAL'[\s\S]{0,140}?<td[^>]*>'\+\(isItemizedMode\?'—':fmtUnits\(qFabMode==='services'\?_printUnits\(\):totU\)\)\+'/.test(src);
+          const fabRowMatch = /Fabrication subtotal'\)\+'<\/td><td[^>]*>'\+\(isItemizedMode\|\|isSummaryMode\?'—':fmtUnits\(qFabMode==='services'\?_printUnits\(\):totU\)\)\+'/.test(src);
+          const grandRowMatch = /GRAND TOTAL'[\s\S]{0,140}?<td[^>]*>'\+\(isItemizedMode\|\|isSummaryMode\?'—':fmtUnits\(qFabMode==='services'\?_printUnits\(\):totU\)\)\+'/.test(src);
           // Neither row may fall back to the old unconditional fmtUnits(totU) call anywhere in
           // their own cell -- would silently reprint the bogus figure whenever isItemizedMode.
           const noUnconditionalFabCall = !/Fabrication subtotal<\/td><td[^>]*>'\+fmtUnits\(totU\)\+'/.test(src);
@@ -5116,7 +5116,7 @@ const PROFILES = {
           && typeof window._fabBucketRaw === 'function')
         check('_fabBucketRaw + Fabrication breakdown: marked-up total, placed inline under each area\'s own Materials/Hardware/Services', () => {
           const w = window;
-          const saved = { qAreas: w.qAreas, qFabMode: w.qFabMode, qChargeMatHw: w.qChargeMatHw,
+          const saved = { qQtyMk: w.qQtyMk, qAreas: w.qAreas, qFabMode: w.qFabMode, qChargeMatHw: w.qChargeMatHw,
                            fabContingency: w.CF.fabContingency, fabBuffer: w.CF.fabBuffer,
                            qCustomCFApproved: w.qCustomCFApproved, fabBreakdownOpen: w._fabBreakdownOpen,
                            clService: document.getElementById('cl-service').value,
@@ -5125,6 +5125,7 @@ const PROFILES = {
             document.getElementById('cl-type').value = 'Direct';
             if (typeof w.onClientTypeChange === 'function') w.onClientTypeChange();
             document.getElementById('cl-service').value = 'Fabrication only';   // ni=false -- buffer must not apply
+            w.qQtyMk = false;   // this check is about the old method (contingency in the amount)
             w.qFabMode = 'services';
             w.qChargeMatHw = null;
             w.qCustomCFApproved = false;
@@ -5176,7 +5177,7 @@ const PROFILES = {
                      noCombinedBlendedBreakdown, noBufferRowInBreakdown, noDuplicateStandaloneBlock, rawSumsToFabBase };
           } finally {
             w.qAreas = saved.qAreas; w.qFabMode = saved.qFabMode; w.qChargeMatHw = saved.qChargeMatHw;
-            w.CF.fabContingency = saved.fabContingency; w.CF.fabBuffer = saved.fabBuffer;
+            w.CF.fabContingency = saved.fabContingency; w.CF.fabBuffer = saved.fabBuffer; w.qQtyMk = saved.qQtyMk;
             w.qCustomCFApproved = saved.qCustomCFApproved; w._fabBreakdownOpen = saved.fabBreakdownOpen;
             document.getElementById('cl-service').value = saved.clService;
             if (saved.clType !== undefined && typeof w.onClientTypeChange === 'function') {
@@ -8683,6 +8684,93 @@ const PROFILES = {
             }
           },
           { limit: 23.08, kOk: true, min: '11.2%', mgr23: false, mgr24: true, dir24: false, mgrBlocked: true, note: true, dirNeedsReason: true, dirAllowed: true, okAbove: true, fabOnly: true });
+      }
+      /* 2026-12-13: new quotations put the fabrication contingency in the QUANTITY (rounded up per
+         item), keep the buffers in the RATE, and print a minimum charge on its own service line. Old
+         quotations (qQtyMk false) price exactly as before. Real quantities stay in the quotation. */
+      if (typeof window._qtyMkOn === 'function') {
+        check('Contingency in quantity: 5.6 boards -> 7, 20 lm cutting -> 22 lm with the P500 minimum on its line, rates at price list, old quotations unchanged',
+          () => {
+            const w = window, svc = document.getElementById('cl-service'), typ = document.getElementById('cl-type');
+            const keep = { svc: svc.value, typ: typ.value, S: w.SERVICES.slice(), cf: Object.assign({}, w.CF), pb: w._printBreakdown };
+            try {
+              w.initQuotation();
+              typ.value = 'Direct'; if (w.onClientTypeChange) w.onClientTypeChange();
+              svc.value = 'Fabrication only';
+              Object.assign(w.CF, { fabContingency: 10, fabBuffer: 30, discountBuffer: 30 });
+              w.qCustomCFApproved = false; w.qChargeMatHw = null; w.qFabCont = null;
+              w.SERVICES.push({ name: 'Cutting', unit: 'lm', price: 15 }, { name: 'Cutting (minimum charge)', unit: 'lot', price: 500 });
+              const ci = w.SERVICES.length - 2;
+              w.qFabMode = 'services';
+              w.qAreas = [{ name: 'Kitchen', items: [], bomItems: [], svcItems: [{ svcIdx: ci, qty: 20 }],
+                matItems: [{ name: 'White PB 18mm', qty: 5.6, unit: 'pc', price: 1000 }],
+                hwItems: [{ name: 'Hinge', qty: 10, unit: 'pc', price: 50 }], outsourceMaterials: [], outsourceHardware: [] }];
+              const realQtyKept = () => w.qAreas[0].matItems[0].qty === 5.6 && w.qAreas[0].svcItems[0].qty === 20;
+              const isNew = w.qQtyMk === true;
+              w.recalc(); const pNew = Object.assign({}, w._pCalc);
+              w._printBreakdown = 'itemized'; const html = w._buildPrintBody();
+              const cutLine = html.indexOf('Cutting (min. charge ' + w.fmtMoney(500) + ')') > -1;
+              const rowOf = (name) => { const i = html.indexOf(name); return i < 0 ? '' : html.slice(i, i + 600); };
+              const board = rowOf('White PB 18mm');
+              const boardOk = />7</.test(board) && board.indexOf(w.fmtMoney(1000)) > -1 && board.indexOf(w.fmtMoney(7000)) > -1;
+              const cutRow = rowOf('Cutting (min. charge');
+              const cutOk = />22</.test(cutRow) && cutRow.indexOf(w.fmtMoney(15)) > -1 && cutRow.indexOf(w.fmtMoney(500)) > -1;
+              const noSeparateMin = html.indexOf('Minimum charge \u2014 Cutting') < 0 && html.indexOf('Minimum charge — Cutting') < 0;
+              svc.value = 'Fabrication with Installation'; w.recalc(); const pInst = Object.assign({}, w._pCalc);
+              const model = w._apprOverrideModel('s1');
+              w.qQtyMk = false; svc.value = 'Fabrication only'; w.recalc(); const pOld = Object.assign({}, w._pCalc);
+              return { isNew, realQtyKept: realQtyKept(), fabNew: +pNew.regularFabC.toFixed(2), extra: +pNew.qmExtra.toFixed(2),
+                       min: +pNew.minCharge.total.toFixed(2), cutLine, boardOk, cutOk, noSeparateMin,
+                       fabInst: +pInst.regularFabC.toFixed(2), modelProved: !!(model && model.verified && model.qm),
+                       fabOld: +pOld.regularFabC.toFixed(2), oldNotQm: !pOld.qtyMk };
+            } finally {
+              w.SERVICES.length = 0; keep.S.forEach(x => w.SERVICES.push(x)); Object.assign(w.CF, keep.cf);
+              svc.value = keep.svc; typ.value = keep.typ; w._printBreakdown = keep.pb; w.initQuotation();
+            }
+          },
+          { isNew: true, realQtyKept: true, fabNew: 8050, extra: 1480, min: 170, cutLine: true, boardOk: true, cutOk: true, noSeparateMin: true,
+            fabInst: 10465, modelProved: true, fabOld: 7700, oldNotQm: true });
+      }
+      /* 2026-12-13: a new quotation with installation opens its printout on Summary, the detailed view
+         is locked until a manager allows it (a request for staff), and the BOM report carries hidden
+         allowance columns. An older quotation keeps By area and a free detailed view. */
+      if (typeof window._resolvePrintMode === 'function' && typeof window.requestDetailPrint === 'function') {
+        check('Summary view default, detailed view locked until allowed, BOM allowance columns; old quotations unchanged',
+          () => {
+            const w = window, svc = document.getElementById('cl-service'), typ = document.getElementById('cl-type');
+            const keep = { svc: svc.value, typ: typ.value, role: w.currentRole, osr: w.openSendRequest, req: w._requireSavedForRequest,
+                           op: w.openPrint, cf: Object.assign({}, w.CF), pb: w._printBreakdown };
+            const sent = [];
+            try {
+              w.initQuotation(); typ.value = 'Direct'; svc.value = 'Fabrication with Installation';
+              Object.assign(w.CF, { fabContingency: 10, fabBuffer: 30, discountBuffer: 30 });
+              w.qFabMode = 'services'; w.qCustomCFApproved = false; w.qChargeMatHw = null;
+              w.qAreas = [{ name: 'Kitchen', items: [], bomItems: [], svcItems: [],
+                matItems: [{ name: 'White PB 18mm', qty: 20, unit: 'pc', price: 1000 }], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+              w.recalc();
+              w._printBreakdown = 'area'; w._printModeFor = '';
+              w._resolvePrintMode(); const defMode = w._printBreakdown;
+              const sumHtml = w._buildPrintBody();
+              const summaryNoLines = sumHtml.indexOf('White PB 18mm') < 0 && /Fabrication<\/td>/.test(sumHtml) && /Mobilization/.test(sumHtml);
+              w.openPrint = function () {}; w._requireSavedForRequest = () => true;
+              w.openSendRequest = function (t) { sent.push(t); };
+              w.currentRole = 'Staff'; w.setPrintBreakdown('itemized');
+              const staffBlocked = w._printBreakdown !== 'itemized' && sent[0] === 'printdetail';
+              w._printBreakdown = 'itemized'; w._resolvePrintMode(); const forcedBack = w._printBreakdown === 'summary';
+              w.qDetailPrintOk = true; w.setPrintBreakdown('itemized'); const allowed = w._printBreakdown === 'itemized';
+              const bom = w._buildBomHtml(w._collectBomData(), '');
+              const bomCols = /Show allowances/.test(bom) && /class="al num" style="display:none">2\.00/.test(bom) && /class="al num" style="display:none">6\.00/.test(bom)
+                              && /display:none;font-weight:700">28</.test(bom);
+              w.qQtyMk = false; w.qDetailPrintOk = false; w._printBreakdown = 'itemized'; w._printModeFor = 'x'; w._resolvePrintMode();
+              const oldFree = w._printBreakdown === 'itemized';
+              const oldBomNoCols = !/onclick="_tgA\(this\)"/.test(w._buildBomHtml(w._collectBomData(), ''));
+              return { defMode, summaryNoLines, staffBlocked, forcedBack, allowed, bomCols, oldFree, oldBomNoCols };
+            } finally {
+              Object.assign(w, { currentRole: keep.role, openSendRequest: keep.osr, _requireSavedForRequest: keep.req, openPrint: keep.op, _printBreakdown: keep.pb });
+              Object.assign(w.CF, keep.cf); svc.value = keep.svc; typ.value = keep.typ; w.initQuotation();
+            }
+          },
+          { defMode: 'summary', summaryNoLines: true, staffBlocked: true, forcedBack: true, allowed: true, bomCols: true, oldFree: true, oldBomNoCols: true });
       }
       /* 2026-12-03: a site visit deduction only counts when it points to a real, issued,
          site-visit-only quotation of the same client, not already deducted elsewhere. No typed amount. */

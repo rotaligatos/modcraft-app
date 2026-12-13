@@ -2832,6 +2832,7 @@ Everything not in the file is removed. To add a few items instead, use the save 
     </div>
     <div id="print-ctrl" style="display:flex;align-items:center;gap:6px;padding:8px 18px;background:var(--bg);border-bottom:.5px solid var(--border);flex-wrap:wrap">
       <span style="font-size:11px;font-weight:600;color:var(--text2);margin-right:4px">Cost breakdown:</span>
+      <label id="pb-lbl-summary" onclick="setPrintBreakdown('summary')" style="display:none;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:4px 12px;border-radius:20px;border:1.5px solid var(--border);background:var(--card);color:var(--text1);transition:all .15s"><i class="ti ti-list"></i>Summary</label>
       <label id="pb-lbl-area" onclick="setPrintBreakdown('area')" style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:4px 12px;border-radius:20px;border:1.5px solid var(--navy);background:var(--navy);color:var(--on-accent);font-weight:600;transition:all .15s"><i class="ti ti-map-pin"></i>By area</label>
       <label id="pb-lbl-type" onclick="setPrintBreakdown('type')" style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:4px 12px;border-radius:20px;border:1.5px solid var(--border);background:var(--card);color:var(--text1);transition:all .15s"><i class="ti ti-layout-grid"></i>By cabinet type</label>
       <label id="pb-lbl-lump" onclick="setPrintBreakdown('lump')" style="display:flex;align-items:center;gap:5px;font-size:12px;cursor:pointer;padding:4px 12px;border-radius:20px;border:1.5px solid var(--border);background:var(--card);color:var(--text1);transition:all .15s"><i class="ti ti-sum"></i>Lump sum</label>
@@ -4085,6 +4086,15 @@ var qProjectSize = 0;
 // true once this quotation has been priced with whole-unit rounding while open for editing; a
 // quotation locked before rounding existed keeps its issued figures until it is unlocked.
 var qMatRoundOn = false;
+// Contingency in the QUANTITY (Rommel, 2026-12-13). New quotations only: set by initQuotation, saved
+// with the quotation, never switched on for one saved before it (revisions, unlocks and options of
+// an older quotation keep the old method; an additional order follows its original).
+var qQtyMk = false;
+// Detailed printout (Services, Materials & Hardware) on a new quotation with installation needs a
+// manager's approval first, so the line-by-line rates are not released by accident. Once approved
+// it stays approved for that quotation (Rommel, 2026-12-13).
+var qDetailPrintOk = false;
+function _detailGateOn(){ var sv=el('cl-service')?el('cl-service').value:''; return !!qQtyMk&&sv.indexOf('Installation')>=0; }
 // Its own switch for the Final Quotation (2026-11-28). One shared switch let an open Final turn
 // rounding on for an Initial issued before rounding existed, so the issued Initial displayed and
 // reprinted with figures the client never received.
@@ -7920,7 +7930,7 @@ function initQuotation() {
   if(el('cl-lead-other'))el('cl-lead-other').style.display='none';
   if(el('fab-date'))el('fab-date').value='';
   if(el('inst-date'))el('inst-date').value='';
-  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false; qInstSiteJob=false; fqInstSiteJob=false; qInstQaqcSide=false; fqInstQaqcSide=false; qSiteFees={};
+  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qQtyMk=true; qDetailPrintOk=false; _printModeFor=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false; qInstSiteJob=false; fqInstSiteJob=false; qInstQaqcSide=false; fqInstQaqcSide=false; qSiteFees={};
   qInstWorkers=0; qInstDays=0;
   qClientSupplyMat=false; qChargeMatHw=null; qClientSupplyMatList=[]; qClientMatMultOverride=0;
   qInstRegion='metro'; qInstRegionManual=false;
@@ -9862,6 +9872,118 @@ function _materialRoundingTopUps(locked,fq){
 // 3.1 -- the summary and quotation should show 6 and 4"), so the line itself carries the whole
 // figure instead of a separate "Rounding" line. A kind spread over several lines rounds on its last
 // line only, so the total is whole without overcharging the others.
+// ── Contingency in the quantity (new quotations, 2026-12-13) ───────────────────────────────
+// Fabrication contingency goes into each item's QUANTITY, rounded up to a whole unit per item
+// across the whole quotation (once, on its last line); the buffers stay in the RATE. Outsourced
+// items: their own contingency in the quantity, their buffer and markup in the rate. Real
+// quantities stay in the quotation itself, so the warehouse request, Order Form, PMES, BOM report,
+// cutting list, Job Order and project size never see the larger figure -- only the price and the
+// printed lines do. Carcass mode prices whole cabinets, so it keeps the contingency in the amount.
+function _qtyMkOn(){ return !!qQtyMk&&(qFabMode==='bom'||qFabMode==='services'); }
+function _qmCeil(x){ return Math.ceil(Math.round(x*1e6)/1e6-1e-9); }
+// Everything rate-independent: each kind's total quantity and average price, its minimum-charge
+// family, and whatever regular/outsource cost is NOT on a quantity line (a BOM cabinet with no rows
+// falls back to a base cost) -- that keeps its contingency in the amount, as before.
+function _qtyMarkupData(){
+  var fams=_minChargeFamilies(), chargeMH=_chargeMatHw(), kinds={}, order=[];
+  function add(cat,name,unit,qty,cost,isOut,loc){
+    name=String(name||'').trim(); if(!name||!(qty>0)) return;
+    var key=(isOut?'out':cat)+'|'+name.toLowerCase()+'|'+String(unit||'').toLowerCase();
+    var k=kinds[key];
+    if(!k){
+      k=kinds[key]={name:name,unit:unit||'',cat:cat,out:!!isOut,qty:0,cost:0,lines:[],fam:-1};
+      if(cat==='services'&&!isOut){ var fm=_minChargeFamilyFor(name,fams); k.fam=fm?fams.indexOf(fm):-1; }
+      order.push(key);
+    }
+    k.qty+=qty; k.cost+=cost; k.lines.push({loc:loc,qty:qty});
+  }
+  var rawReg=0, rawOut=0;
+  for(var a=0;a<qAreas.length;a++){
+    var ar=qAreas[a]; if(!ar) continue;
+    var sub=getAreaSubtotal(a), outSub=getAreaOutsourceSubtotal(a);
+    rawReg+=sub-outSub; rawOut+=outSub;
+    if(qFabMode==='bom'){
+      (ar.bomItems||[]).forEach(function(bi,ci){
+        var m=(bi.qty||1);   // the same multiplier getAreaSubtotal prices with
+        (bi.services||[]).forEach(function(r,i){ var q=(parseFloat(r.qty)||0)*m; add('services',r.name,r.unit,q,q*(parseFloat(r.price)||0)*clientMatMultFor(r),false,'bs|'+a+'|'+ci+'|'+i); });
+        if(chargeMH){
+          (bi.materials||[]).forEach(function(r,i){ var q=(parseFloat(r.qty)||0)*m; add('materials',r.name,r.unit,q,q*(parseFloat(r.price)||0),false,'bm|'+a+'|'+ci+'|'+i); });
+          (bi.hardware||[]).forEach(function(r,i){ var q=(parseFloat(r.qty)||0)*m; add('hardware',r.name,r.unit,q,q*(parseFloat(r.price)||0),false,'bh|'+a+'|'+ci+'|'+i); });
+        }
+        (bi.outsourceMaterials||[]).forEach(function(r,i){ var q=(parseFloat(r.qty)||0)*m; add('materials',r.name,r.unit,q,q*(parseFloat(r.price)||0),true,'bom|'+a+'|'+ci+'|'+i); });
+        (bi.outsourceHardware||[]).forEach(function(r,i){ var q=(parseFloat(r.qty)||0)*m; add('hardware',r.name,r.unit,q,q*(parseFloat(r.price)||0),true,'boh|'+a+'|'+ci+'|'+i); });
+      });
+    } else {
+      (ar.svcItems||[]).forEach(function(si,i){
+        var sv=SERVICES[si.svcIdx]||{}, q=parseFloat(si.qty)||0;
+        add('services',_svcNameOf(si),sv.unit||'',q,_svcLineTotal(si),false,'s|'+a+'|'+i);
+      });
+      if(chargeMH){
+        (ar.matItems||[]).forEach(function(r,i){ var q=parseFloat(r.qty)||0; add('materials',r.name,r.unit,q,q*(parseFloat(r.price)||0),false,'m|'+a+'|'+i); });
+        (ar.hwItems||[]).forEach(function(r,i){ var q=parseFloat(r.qty)||0; add('hardware',r.name,r.unit,q,q*(parseFloat(r.price)||0),false,'h|'+a+'|'+i); });
+      }
+    }
+    (ar.outsourceMaterials||[]).forEach(function(r,i){ var q=parseFloat(r.qty)||0; add('materials',r.name,r.unit,q,q*(parseFloat(r.price)||0),true,'om|'+a+'|'+i); });
+    (ar.outsourceHardware||[]).forEach(function(r,i){ var q=parseFloat(r.qty)||0; add('hardware',r.name,r.unit,q,q*(parseFloat(r.price)||0),true,'oh|'+a+'|'+i); });
+  }
+  var list=order.map(function(k){ return kinds[k]; }), kReg=0, kOut=0;
+  list.forEach(function(k){ k.price=k.qty>0?k.cost/k.qty:0; if(k.out) kOut+=k.cost; else kReg+=k.cost; });
+  var o=rawReg-kReg; if(Math.abs(o)<0.005) o=0;
+  var oo=rawOut-kOut; if(Math.abs(oo)<0.005) oo=0;
+  return {kinds:list, fams:fams,
+    pack:{k:list.filter(function(k){ return !k.out; }).map(function(k){ return [k.qty,k.price,k.fam]; }),
+          fl:fams.map(function(f){ return f.floor; }), o:o},
+    outPack:{k:list.filter(function(k){ return k.out; }).map(function(k){ return [k.qty,k.price]; }), o:oo}};
+}
+// The regular fabrication total at contingency fc, BEFORE the buffers: every kind at its rounded-up
+// marked quantity, the minimum charge measured on those marked amounts, and anything not on a
+// quantity line with fc in its amount. Pure, so the override model and the phone can run it too
+// and agree with the engine to the centavo. cl = the cutting list charge (contingency in amount).
+function _qmRegular(pack,fc,cl){
+  var tot=0, fv=(pack.fl||[]).map(function(){ return 0; });
+  (pack.k||[]).forEach(function(x){ var v=_qmCeil(x[0]*(1+fc/100))*x[1]; tot+=v; if(x[2]>=0) fv[x[2]]+=v; });
+  var mt=0; fv.forEach(function(v,i){ if(v>0&&v<pack.fl[i]) mt+=pack.fl[i]-v; });
+  return {total:tot+mt+((pack.o||0)+(cl||0))*(1+fc/100), min:mt, fv:fv};
+}
+function _qmOutsource(outPack,oc){
+  var tot=0; (outPack.k||[]).forEach(function(x){ tot+=_qmCeil(x[0]*(1+oc/100))*x[1]; });
+  return tot+(outPack.o||0)*(1+oc/100);
+}
+// Display rows in the shape _matRoundAt readers already use: each line carries its own contingency
+// quantity (line qty x fc), and the LAST line of each kind also carries the rounding up, so the
+// kind's total is whole. topUp = that extra x the kind's average price (raw, before buffers).
+function _qtyMarkupRows(d,fc,oc){
+  var res={qm:true,total:0,outTotal:0,rows:[]};
+  d.kinds.forEach(function(k){
+    var c=(k.out?oc:fc)/100, whole=_qmCeil(k.qty*(1+c)), rem=whole-k.qty*(1+c);
+    k.lines.forEach(function(ln,i){
+      var extra=ln.qty*c+(i===k.lines.length-1?rem:0);
+      if(!(extra>1e-9)) return;
+      var up=extra*k.price;
+      res.rows.push({name:k.name,unit:k.unit,cat:k.cat,out:k.out,qty:k.qty,whole:whole,extra:extra,price:k.price,charged:true,topUp:up,loc:ln.loc});
+      if(k.out) res.outTotal+=up; else res.total+=up;
+    });
+  });
+  return res;
+}
+// Minimum-charge rows in the usual shape, measured on the marked amounts.
+function _qmMinRows(d,fc){
+  var r=_qmRegular(d.pack,fc,0), rows=[], total=0;
+  d.fams.forEach(function(f,i){
+    var got=r.fv[i]||0; if(got<=0||got>=f.floor) return;
+    rows.push({name:f.name,floor:f.floor,actual:got,topUp:f.floor-got}); total+=f.floor-got;
+  });
+  return {total:total,rows:rows,qm:true};
+}
+// The contingency quantities' money by discount bucket, so a scoped discount comes off the marked lines.
+function _qmAddBucketExtra(rb,rnd){
+  (rnd&&rnd.rows||[]).forEach(function(x){
+    if(x.out) return;
+    if(x.cat==='services') rb.services+=x.topUp;
+    else if(x.cat==='hardware') rb.hardware+=x.topUp;
+    else if(_isEdgeTapeName(x.name)) rb.edgeband+=x.topUp; else rb.materials+=x.topUp;
+  });
+}
 function _matRoundAt(r,loc){
   if(!r||!r.rows) return null;
   for(var i=0;i<r.rows.length;i++) if(r.rows[i].loc===loc) return r.rows[i];
@@ -9869,6 +9991,7 @@ function _matRoundAt(r,loc){
 }
 function _matRoundQty(qty,row){ var q=(parseFloat(qty)||0)+(row?row.extra:0); return Math.round(q*1000)/1000; }
 function _matRoundSummaryHtml(r,services){
+  if(r&&r.qm) return '';   // new method: every line already shows its marked quantity
   // Services mode: materials and hardware are rounded on their own summary lines, so only what
   // has no line there (outsourced items) is listed here. BOM mode has no per-item summary lines.
   if(r&&r.rows&&services){
@@ -12290,20 +12413,27 @@ function _recalcCore(fast) {
     outsourceBase+=outSub;
   }
   // Minimum charge per service family, measured across the whole quotation.
-  var _minCh=_minChargeTopUps(); fabBase+=_minCh.total;
+  var _qmOn=_qtyMkOn(), _qmD=null, _minCh, _matRnd;
+  if(_qmOn){ _qmD=_qtyMarkupData(); _matRnd=_qtyMarkupRows(_qmD,cf,getOutRates().contingency||0); _minCh=_qmMinRows(_qmD,cf); }
+  else _minCh=_minChargeTopUps();
+  fabBase+=_minCh.total;
   // Whole units per kind — see _materialRoundingTopUps. Regular items take fabrication's markup;
   // outsource items join outsourceBase so they take outsource's own.
-  var _matRnd=_materialRoundingTopUps(!!qLocked); fabBase+=_matRnd.total+_matRnd.outTotal; outsourceBase+=_matRnd.outTotal;
+  if(!_qmOn) _matRnd=_materialRoundingTopUps(!!qLocked);
+  fabBase+=_matRnd.total+_matRnd.outTotal; outsourceBase+=_matRnd.outTotal;
   var clCost=qCuttingList.enabled?calcCuttingListCost():0;
   var dcCost=qDesignCharge.enabled?calcDesignChargeCost():0;
   var ocTotals=getOtherCostTotals(na);
   var regularBase=fabBase-outsourceBase+clCost; // cutting list silently folded into fab
   var outRates=getOutRates();
-  var outsourceFinal=outsourceBase*(1+outRates.contingency/100)*(1+outRates.buffer/100)*(1+outRates.markup/100);
+  // New method: the contingency is already in the marked quantities inside outsourceBase.
+  var outsourceFinal=(_qmOn?(outsourceBase+(_qmD.outPack.o||0)*outRates.contingency/100):outsourceBase*(1+outRates.contingency/100))*(1+outRates.buffer/100)*(1+outRates.markup/100);
   var totU=getTotU();
   var instUnits=getInstallCarcassUnits(); // real cabinet count for Installation/Assembly billing (see getInstallCarcassUnits)
 
-  var regularFabC=regularBase*(1+cf/100)*(ni?(1+fabBuf/100):1);
+  // New method: regularBase already carries the marked quantities (and the minimum charge measured
+  // on them); only what is not on a quantity line, and the cutting list charge, take cf in the amount.
+  var regularFabC=(_qmOn?(regularBase+((_qmD.pack.o||0)+clCost)*cf/100):regularBase*(1+cf/100))*(ni?(1+fabBuf/100):1);
   var fabC=regularFabC+outsourceFinal; // combined for display
   var mobSel=el("mob-area");
   var mobRegionCost, mobPlanner;
@@ -12386,8 +12516,8 @@ function _recalcCore(fast) {
   // discount comes off the selling price of those parts and not off their raw cost.
   var _dScope=_discScopeOn(), _dBase=preDisc, _dParts=null;
   if(_dScope){
-    var _rb=_discRawBases();
-    var _fabF=(1+cf/100)*(ni?(1+fabBuf/100):1);            // same factor that produced regularFabC
+    var _rb=_discRawBases(); if(_qmOn) _qmAddBucketExtra(_rb,_matRnd);
+    var _fabF=(_qmOn?1:(1+cf/100))*(ni?(1+fabBuf/100):1);            // same factor that produced regularFabC
     var _upF=(1+discBuf/100)*(1+((mssiCommApplies&&CF.mssiCommissionEnabled?(CF.mssiCommPct||0):0)
                                 +((ni&&CF.designersCommissionEnabled)?(CF.designersCommPct||0):0))/100);
     _dParts={materials:_rb.materials*_fabF,edgeband:_rb.edgeband*_fabF,
@@ -12413,9 +12543,10 @@ function _recalcCore(fast) {
   var grand=afterDWithBonds+vatAmt+premAmt;
   // Cache for openPrint()
   _pCalc={stage:1,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBaseRaw,svInMob:mobBase-mobBaseRaw,instBase:instBase,instRateMargin:_instRateMg,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,svFree:_svFree(),svFreeValue:_svFree()?getSiteVisitValue():0,svLabel:_svLabel(),svCredit:svCr,svCreditRef:svCr?(_svCreditOf(qStage===2).serial||''):'',preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,biCosts:biCosts,bondState:qBondIns,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:!!qVatApproved,discOn:!!(qDiscApproved&&dA),discPct:qDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!qPremApproved,ni:ni,na:na,
-    regularBase:regularBase,clCost:clCost,bufAmt:discBufAmt,mkAmt:mkAmt,
+    regularBase:regularBase,clCost:clCost,regularFabC:regularFabC,
+    qtyMk:_qmOn,qmPack:_qmOn?_qmD.pack:null,qmOutPack:_qmOn?_qmD.outPack:null,qmExtra:_qmOn?_matRnd.total:0,qmOutExtra:_qmOn?_matRnd.outTotal:0,bufAmt:discBufAmt,mkAmt:mkAmt,
     discBufAmt:discBufAmt,mssiCommAmt:mssiCommAmt,designerCommAmt:designerCommAmt,
-    fabContAmt:regularBase*cf/100,mobContAmt:mobBase*cm/100,instContAmt:(instBase+assmBase)*ci/100,
+    fabContAmt:_qmOn?(_matRnd.total+((_qmD.pack.o||0)+clCost)*cf/100):regularBase*cf/100,mobContAmt:mobBase*cm/100,instContAmt:(instBase+assmBase)*ci/100,
     mobRegionCost:mobRegionCost,mobPlanner:mobPlanner,qaqcBase:qaqcBase,
     otherCostInstTotal:ocTotals.inst,otherCostInstItems:ocTotals.instItems,otherCostStandaloneTotal:ocTotals.standalone,otherCostStandaloneItems:ocTotals.standaloneItems,
     rates:{fabCont:cf,fabBuf:fabBuf,mobCont:cm,mobBuf:mobBuf,mobMk:mobMk,instCont:ci,instBuf:instBuf,instMk:instMk,discBuf:discBuf,vat:vat,outCont:outRates.contingency,outBuf:outRates.buffer,outMarkup:outRates.markup}};
@@ -12534,9 +12665,10 @@ function _recalcCore(fast) {
       for(var i=0;i<area.svcItems.length;i++){
         var si=area.svcItems[i];
         var s=SERVICES[si.svcIdx]||{name:"Service",price:0,unit:""};
+        var _srw=_matRoundAt(typeof _matRnd!=='undefined'?_matRnd:null,'s|'+a+'|'+i);   // new method: contingency in the quantity
         lines+='<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0 4px 10px;border-bottom:.5px solid var(--border)">'
-          +'<span>'+s.name+' <span style="color:var(--text2)">×'+si.qty+' '+s.unit+'</span></span>'
-          +'<span>'+fmtMoney(_svcEffectivePrice(si)*si.qty)+'</span></div>';
+          +'<span>'+s.name+' <span style="color:var(--text2)"'+(_srw?' title="'+si.qty+' needed + contingency, rounded up for the whole quotation"':'')+'>×'+_matRoundQty(si.qty,_srw)+' '+s.unit+'</span></span>'
+          +'<span>'+fmtMoney(_svcEffectivePrice(si)*si.qty+(_srw?_srw.topUp:0))+'</span></div>';
         _areaSvcRaw+=_svcLineTotal(si);   // the real, uplift-included amount that actually feeds fabBase
       }
       if(_fabBreakdownOpen&&area.svcItems.length) lines+=_fabBucketLineHtml('Services',_areaSvcRaw,cf,fabBuf,ni);
@@ -12558,7 +12690,7 @@ function _recalcCore(fast) {
   // Includes the cutting list charge (with the same contingency), exactly as the printout's
   // Fabrication line does -- Rommel, 2026-10-14: make the summary and the printout look the same.
   var _clMarked=clCost>0?clCost*_fabContF*_fabBufF:0;
-  var _fabMarked=_fabRaw?(fabBase-outsourceBase)*_fabContF*_fabBufF+_clMarked:0;
+  var _fabMarked=_fabRaw?(_qmOn?regularFabC:(fabBase-outsourceBase)*_fabContF*_fabBufF+_clMarked):0;
   lines+='<div style="border-top:.5px solid var(--border);margin-top:6px;padding-top:2px">'
     +(_svOnlyNoFab?'':'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0 4px 10px;font-weight:500">'
     // Say WHAT this figure covers. When materials and hardware are not billed it is labour and
@@ -13226,6 +13358,19 @@ function renderPieces() {
 
 // ── Quotation print breakdown mode ───────────────────────────────────────
 var _printBreakdown='area';
+// Which quotation the view was last chosen on by hand -- a new quotation with installation opens on
+// Summary until someone picks another view for it.
+var _printModeFor='';
+function _printModeKey(){ return String(qBaseSerial||qSerial||qDraftKey||''); }
+// The one place the view is settled, used by the preview AND every print / share path, so a PDF can
+// never be built in a view the quotation is not allowed (e.g. a share made without opening the
+// preview while the detailed view was left on from another quotation).
+function _resolvePrintMode(){
+  // New quotations with installation open on Summary (Rommel, 2026-12-13) until a view is picked.
+  if(_detailGateOn()&&_printModeFor!==_printModeKey()) _printBreakdown='summary';
+  if(_printBreakdown==='itemized'&&_detailGateOn()&&!qDetailPrintOk) _printBreakdown='summary';
+  if(_printBreakdown==='summary'&&!_detailGateOn()) _printBreakdown='area';
+}
 // Whether the totals section shows Mobilization & Installation as one combined row (default,
 // Rommel's stated preference) or the two separate rows the PR #7 rule computes. A view
 // preference, not a pricing one -- the grand total is identical either way.
@@ -13244,8 +13389,8 @@ function setPrintMiCombined(v){ _printMiCombined=!!v; openPrint(); }
 var _printRevealHidden=false;
 function setPrintRevealHidden(v){ _printRevealHidden=!!v; openPrint(); }
 function syncPrintToggle(mode){
-  var modes=['area','type','lump','itemized'];
-  var hints={area:'Showing all items grouped by area / location',type:'Showing total cost grouped by cabinet type',lump:'Showing a single combined total only',itemized:'Showing services, materials and hardware itemized per area'};
+  var modes=['summary','area','type','lump','itemized'];
+  var hints={summary:'Showing the totals only: Fabrication, Mobilization and Installation',area:'Showing all items grouped by area / location',type:'Showing total cost grouped by cabinet type',lump:'Showing a single combined total only',itemized:'Showing services, materials and hardware itemized per area'};
   for(var i=0;i<modes.length;i++){
     var lbl=el('pb-lbl-'+modes[i]);
     if(!lbl) continue;
@@ -13275,6 +13420,8 @@ function syncPrintToggle(mode){
   hint.textContent=txt;
 }
 function setPrintBreakdown(mode){
+  if(mode==='itemized'&&_detailGateOn()&&!qDetailPrintOk){ requestDetailPrint(); return; }
+  _printModeFor=_printModeKey();
   _printBreakdown=mode;
   syncPrintToggle(mode);
   openPrint();
@@ -13341,6 +13488,16 @@ function _collectAreaMatNames(area){
 // quietly diverge on which rate applies to what.
 function _fabMarkupFactors(pC){
   var rates=(pC&&pC.rates)||{};
+  // New method: the contingencies are in the quantities, so the RATE carries the buffers -- the fab
+  // buffer and, with installation, the discount buffer too (Rommel: "the buffers both discount and
+  // buffer to the cost"). Then the printed lines add up to the Fabrication figure on their own.
+  if(pC&&pC.qtyMk){
+    var _db=pC.ni?(1+(rates.discBuf||0)/100):1;
+    return {
+      reg:(pC.ni?(1+(rates.fabBuf||0)/100):1)*_db,
+      out:(1+(rates.outBuf||0)/100)*(1+(rates.outMarkup||0)/100)*_db
+    };
+  }
   return {
     reg:(1+(rates.fabCont||0)/100)*((pC&&pC.ni)?(1+(rates.fabBuf||0)/100):1),
     out:(1+(rates.outCont||0)/100)*(1+(rates.outBuf||0)/100)*(1+(rates.outMarkup||0)/100)
@@ -13541,7 +13698,7 @@ function buildItemizedPrintRows(pool,pC,assemblyTrueAmt){
   // The cutting list charge prints once, on the last area (see cuttingListHere below), so that
   // area's subtotal must carry all of it — splitting it across every area would leave the earlier
   // areas over and the last one short.
-  var _clAll=(pool!=null&&pC&&pC.clCost>0)?Math.round(pC.clCost*fac.reg*100)/100:0;
+  var _clAll=(pool!=null&&pC&&pC.clCost>0)?Math.round(pC.clCost*fac.reg*(pC.qtyMk?(1+((pC.rates||{}).fabCont||0)/100):1)*100)/100:0;
   // Whole-unit rounding: added to the LAST line each kind appears on (its quantity rounds up to a
   // whole number and its amount carries the extra with that line's own markup), so the client sees
   // 6 boards, not 5.6 plus a "Rounding" line (Rommel, 2026-12-05). Each area carries its own lines'
@@ -13551,7 +13708,7 @@ function buildItemizedPrintRows(pool,pC,assemblyTrueAmt){
   if(pool!=null&&_mr&&_mr.rows){
     _mr.rows.forEach(function(x){
       var amt=Math.round((x.topUp||0)*(x.out?fac.out:fac.reg)*100)/100;
-      var mm=/^(m|h|om|oh)\|(\d+)\|(\d+)$/.exec(x.loc||'');
+      var mm=/^(s|m|h|om|oh)\|(\d+)\|(\d+)$/.exec(x.loc||'');
       if(mm){ _rndAt[x.loc]={row:x,amt:amt}; var ai=+mm[2]; _rndByArea[ai]=(_rndByArea[ai]||0)+amt; }
       else _rndLoose+=amt;
       _rndAll+=amt;
@@ -13563,6 +13720,18 @@ function buildItemizedPrintRows(pool,pC,assemblyTrueAmt){
     if(_clAll||_rndLoose) areaAlloc[areaAlloc.length-1]=Math.round((areaAlloc[areaAlloc.length-1]+_clAll+_rndLoose)*100)/100;
   }
   function _rndLine(loc){ return _rndAt[loc]||null; }
+  // New method: a minimum charge prints ON the last service line of its family, named beside it --
+  // "Cutting (min. charge P500)" -- instead of a separate row (Rommel, 2026-12-13). A family with no
+  // such line here (none expected) keeps the separate row.
+  var _mcAt={}, _mcLoose=null;
+  if(pool!=null&&pC&&pC.qtyMk&&pC.minCharge&&pC.minCharge.total>0){
+    var _mcFams=_minChargeFamilies(); _mcLoose=[];
+    (pC.minCharge.rows||[]).forEach(function(r){
+      var fm=_mcFams.filter(function(x){ return x.name===r.name; })[0], last=null;
+      if(fm) for(var a2=0;a2<qAreas.length;a2++) (qAreas[a2].svcItems||[]).forEach(function(si2,i2){ if(_minChargeFamilyFor(_svcNameOf(si2),_mcFams)===fm) last='s|'+a2+'|'+i2; });
+      if(last) _mcAt[last]=r; else _mcLoose.push(r);
+    });
+  }
   for(var a=0;a<qAreas.length;a++){
     var area=qAreas[a];
     var isLastArea=(a===qAreas.length-1);
@@ -13622,7 +13791,7 @@ function buildItemizedPrintRows(pool,pC,assemblyTrueAmt){
     // service-family floor (Cutting/Edgebanding/Grooving), so it belongs inside the SERVICES
     // section rather than as its own standalone block between the areas and the Fabrication
     // subtotal.
-    var minChargeRowsHere=(isLastArea&&pC&&pC.minCharge&&pC.minCharge.total>0)?(pC.minCharge.rows||[]):[];
+    var minChargeRowsHere=(_mcLoose!==null)?(isLastArea?_mcLoose:[]):((isLastArea&&pC&&pC.minCharge&&pC.minCharge.total>0)?(pC.minCharge.rows||[]):[]);
     // Printed WITH the fab contingency, like every other service line beside it -- printed raw, the
     // contingency on the top-up hid in the leftover and the column ran short (QT-W00000261 Opt 1).
     var _mcF=(fac?fac.reg:1);
@@ -13638,12 +13807,16 @@ function buildItemizedPrintRows(pool,pC,assemblyTrueAmt){
       for(var i=0;i<svcItems.length;i++){
         var si=svcItems[i];
         var sv=SERVICES[si.svcIdx]||{name:'Service',price:0,unit:''};
-        var qty=si.qty||0;
-        var amt=lineAlloc?lineAlloc[li]:_svcUnitPrice(si)*qty; li++;
-        var up=qty>0?amt/qty:_svcUnitPrice(si);
+        var _sloc='s|'+a+'|'+i, _rls=_rndLine(_sloc), _mcr=_mcAt[_sloc]||null;
+        var qty=_rls?_matRoundQty(si.qty||0,_rls.row):(si.qty||0);
+        var _mcAmt=_mcr?Math.round((_mcr.topUp||0)*_mcF*100)/100:0; minChargeTotalHere+=_mcAmt;
+        var amt=(lineAlloc?lineAlloc[li]:_svcUnitPrice(si)*qty)+(_rls?_rls.amt:0)+_mcAmt; li++;
+        // New method: the rate is the price-list rate (x buffers with installation), never a
+        // figure worked back from the amount -- that would print P25/lm on a minimum-charge line.
+        var up=(pC&&pC.qtyMk&&fac)?_svcUnitPrice(si)*fac.reg:(qty>0?amt/qty:_svcUnitPrice(si));
         // Each row here is one line's own name — same reasoning as the By area mode above, and
         // silent when the toggle is off (clientMatMultFor's own gate).
-        var svName=sv.name+(clientMatMultFor(si)!==1?' (Client-supplied material)':'')+_svcNoteInline(si);
+        var svName=sv.name+(_mcr?' (min. charge '+fmtMoney((_mcr.floor||0)*_mcF)+')':'')+(clientMatMultFor(si)!==1?' (Client-supplied material)':'')+_svcNoteInline(si);
         rows+='<tr><td style="'+tdS+'">'+escHtml(svName)+'</td><td style="'+tdS+';text-align:center">'+qty+'</td><td style="'+tdS+';text-align:center">'+escHtml(sv.unit||'')+'</td><td style="'+tdS+';text-align:right">'+fmtMoney(up)+'</td><td style="'+tdS+';text-align:right">'+fmtMoney(amt)+'</td></tr>';
       }
       for(var _mr=0;_mr<minChargeRowsHere.length;_mr++){
@@ -13809,7 +13982,7 @@ function _buildPrintBodyCore() {
     var _r=pC.rates||{};
     var _pc=function(v){return 1+(Number(v)||0)/100;};
     var _regBase=pC.regularBase||0;
-    var _regularFabC=_regBase*_pc(_r.fabCont)*_pc(_r.fabBuf);
+    var _regularFabC=pC.qtyMk&&pC.regularFabC!=null?pC.regularFabC:_regBase*_pc(_r.fabCont)*_pc(_r.fabBuf);
     var _outBase=pC.outsourceBase||0;
     var _outsourceFinal=pC.outsourceFinal||(_outBase*_pc(_r.outCont)*_pc(_r.outBuf)*_pc(_r.outMarkup));
     // Stage 1 saves mobBase WITHOUT a site visit charged under Mobilization (svInMob holds it);
@@ -13862,7 +14035,7 @@ function _buildPrintBodyCore() {
     var _pa=function(v){return 1+(Number(v)||0)/100;};
     // No fab buffer: the engine applies it only when installation is included (ni), and this
     // branch is the no-installation case. pC.rates still reports the rate, so it must not be read.
-    var _fabNa=(pC.regularBase||0)*_pa(_ra.fabCont)
+    var _fabNa=(pC.qtyMk&&pC.regularFabC!=null?pC.regularFabC:(pC.regularBase||0)*_pa(_ra.fabCont))
       +(pC.outsourceFinal||((pC.outsourceBase||0)*_pa(_ra.outCont)*_pa(_ra.outBuf)*_pa(_ra.outMarkup)))
       +(foldDC?dcCost:0);
     var _discRateNa=(_ra.discBuf!=null)?Number(_ra.discBuf)||0:0;
@@ -13903,7 +14076,10 @@ function _buildPrintBodyCore() {
   // line actually computes to a real cost or 0 -- so keeping both meant the blanket rule silently
   // overrode a deliberate per-quotation choice. Removed 2026-09-03; materials now print exactly
   // like hardware always has: whatever the line actually computed to.
+  _resolvePrintMode();
+  if(_printBreakdown==='itemized'&&!itemizedAvailable) _printBreakdown='area';
   var isItemizedMode=(_printBreakdown==='itemized');
+  var isSummaryMode=(_printBreakdown==='summary');
   // By area/type/lump: the minimum-charge rows print as their own standalone block between the
   // areas and the Fabrication subtotal, exactly as before -- unaffected by anything below.
   //
@@ -13944,13 +14120,20 @@ function _buildPrintBodyCore() {
     miRegroup.assm=pAssmBase+(foldCont?0:overheadAmt)-(miRegroup.fab-(totVal+foldedIntoFab+_minChAll+matRoundTotal));
   var fabTotalPrinted=miRegroup?miRegroup.fab:(totVal+foldedIntoFab+minChargeTotal+matRoundTotal);
   var fabRowPool=fabTotalPrinted-minChargeTotal;
-  var itemRows=isItemizedMode?buildItemizedPrintRows(fabRowPool,pC,assemblyTrueAmt):buildPrintRows(_printBreakdown,fabRowPool,pC);
+  var itemRows=isSummaryMode?'':(isItemizedMode?buildItemizedPrintRows(fabRowPool,pC,assemblyTrueAmt):buildPrintRows(_printBreakdown,fabRowPool,pC));
+  if(isSummaryMode) minChargeRows='';   // inside the Fabrication figure; Summary lists no lines
   // Sync toggle button visual state (visual only — no recursion)
   syncPrintToggle(_printBreakdown);
   // Must run AFTER syncPrintToggle — that function unconditionally rewrites every mode button's
   // full style.cssText (including "display:flex" for whichever isn't the active one), which would
   // otherwise clobber the display:none set here for a quotation where this mode isn't offered.
-  var itemizedBtn=el('pb-lbl-itemized'); if(itemizedBtn) itemizedBtn.style.display=itemizedAvailable?'flex':'none';
+  var itemizedBtn=el('pb-lbl-itemized'); if(itemizedBtn){
+    itemizedBtn.style.display=itemizedAvailable?'flex':'none';
+    var _locked=_detailGateOn()&&!qDetailPrintOk;
+    itemizedBtn.innerHTML='<i class="ti ti-'+(_locked?'lock':'list-details')+'"></i>Services, Materials &amp; Hardware'+(_locked?' <span style="font-weight:400;font-size:11px">(needs a manager\u2019s approval)</span>':'');
+    itemizedBtn.title=_locked?'The detailed view of a quotation with installation needs a manager\u2019s approval before it can be printed or sent.':'';
+  }
+  var summaryBtn=el('pb-lbl-summary'); if(summaryBtn) summaryBtn.style.display=_detailGateOn()?'flex':'none';
   var revealRow=el('pb-reveal-hidden-row'); if(revealRow) revealRow.style.display=isItemizedMode?'flex':'none';
   // Moved earlier than its original spot (previously right before the header) so it is
   // ready for the Project Name row below. Same computation, same optTag markup, used twice.
@@ -14012,7 +14195,9 @@ function _buildPrintBodyCore() {
           +'<b>PROJECT SIZE:</b> '+projectSizeValue()+' component'+(projectSizeValue()===1?'':'s')+'</div>'
         : '')
     + '<table style="width:100%;border-collapse:collapse;margin-bottom:16px"><thead><tr>'
-      +(isItemizedMode
+      +(isSummaryMode
+        ?'<th colspan="4" style="'+thS+'">Description</th><th style="'+thS+'">Amount</th>'
+        :isItemizedMode
         ?'<th style="'+thS+'">Item</th><th style="'+thS+'">Qty</th><th style="'+thS+'">Unit</th><th style="'+thS+'">Unit Price</th><th style="'+thS+'">Amount</th>'
         :'<th style="'+thS+'">Area</th><th style="'+thS+'">Cabinet / Scope</th><th style="'+thS+'">Type of Materials</th><th style="'+thS+'">No. of Units</th><th style="'+thS+'">'+(_quotBillsMaterials()?'Total Material &amp; Fabrication':'Total Fabrication')+'</th>')
       +'</tr></thead>'
@@ -14023,7 +14208,7 @@ function _buildPrintBodyCore() {
     // header -- a raw unit count with no per-unit price meaning printed there reads as a bogus
     // price, not a quantity. Blank there, same as every other itemized-mode summary line (Assembly,
     // minimum charge) already uses "--" in a cell that has nothing meaningful to show.
-    + '<tr style="background:#fafaf8"><td colspan="3" style="'+tdS+';text-align:right;font-weight:bold">Fabrication subtotal</td><td style="'+tdS+';text-align:center;font-weight:bold">'+(isItemizedMode?'—':fmtUnits(qFabMode==='services'?_printUnits():totU))+'</td><td style="'+tdS+';text-align:right;font-weight:bold">'+fmtMoney(fabTotalPrinted)+'</td></tr>'
+    + '<tr style="background:#fafaf8"><td colspan="3" style="'+tdS+';text-align:'+(isSummaryMode?'left':'right')+';font-weight:bold">'+(isSummaryMode?'Fabrication':'Fabrication subtotal')+'</td><td style="'+tdS+';text-align:center;font-weight:bold">'+(isItemizedMode||isSummaryMode?'—':fmtUnits(qFabMode==='services'?_printUnits():totU))+'</td><td style="'+tdS+';text-align:right;font-weight:bold">'+fmtMoney(fabTotalPrinted)+'</td></tr>'
     + (miRegroup
         ? (miRegroup.naOnly
             ? (miRegroup.withAssm
@@ -14050,7 +14235,7 @@ function _buildPrintBodyCore() {
         // nothing at all left that ambiguous — silence read as "VAT included". Say it plainly.
         :'<tr><td colspan="4" style="'+tdS+'">VAT</td><td style="'+tdS+';text-align:right;font-weight:600">VAT EXCLUSIVE</td></tr>')
     + (pC.premOn?'<tr style="color:#ba7517"><td colspan="4" style="'+tdS+'">Holiday / Weekend Premium</td><td style="'+tdS+';text-align:right">'+fmtMoney(pC.premAmt||0)+'</td></tr>':'')
-    + '<tr style="background:#fff8dc"><td colspan="3" style="'+tdS+';text-align:right;font-weight:bold">GRAND TOTAL'+(pC.vatOn?'':' <span style="font-weight:600">(VAT ex.)</span>')+'</td><td style="'+tdS+';text-align:center;font-weight:bold">'+(isItemizedMode?'—':fmtUnits(qFabMode==='services'?_printUnits():totU))+'</td><td style="'+tdS+';text-align:right;font-weight:bold;font-size:12px">'+fmtMoney(grandFabSvc)+'</td></tr>'
+    + '<tr style="background:#fff8dc"><td colspan="3" style="'+tdS+';text-align:right;font-weight:bold">GRAND TOTAL'+(pC.vatOn?'':' <span style="font-weight:600">(VAT ex.)</span>')+'</td><td style="'+tdS+';text-align:center;font-weight:bold">'+(isItemizedMode||isSummaryMode?'—':fmtUnits(qFabMode==='services'?_printUnits():totU))+'</td><td style="'+tdS+';text-align:right;font-weight:bold;font-size:12px">'+fmtMoney(grandFabSvc)+'</td></tr>'
     + '</tbody></table>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0"><b style="font-size:13px">TOTAL COST'+(pC.vatOn?'':' <span style="font-weight:600">(VAT ex.)</span>')+':</b><div style="border:2px solid #000;padding:8px 24px;min-width:200px;text-align:center;font-weight:bold;font-size:16px;text-decoration:underline">'+fmtMoney(grandFabSvc)+'</div></div>'
     + '<p style="font-size:10px;color:#666;text-align:right;margin-bottom:14px">Valid until: <b>'+exp+'</b></p>'
@@ -14133,6 +14318,7 @@ function _clientMatPrintHtml(){
 }
 function openPrint() {
   try{ setTimeout(_sigPrepareBold,0); }catch(e){}
+  _resolvePrintMode();
   var useFQ=(qStage===2);
   if(useFQ){ fqPreviewed=true; }
   html("print-body",_buildPrintBody());
@@ -14172,6 +14358,7 @@ function getPdfFilename(optLabel){
 // Print / Save PDF — opens browser print dialog.
 // When embedded in Google Sites (iframe), window.print() is blocked so we open a new tab instead.
 function printQuotation(optLabel){
+  _logDetailPrint('printed / saved as PDF');
   html('print-body',_buildPrintBody());
   var title=getPdfFilename(optLabel||'');
   var inIframe=false;
@@ -14339,6 +14526,7 @@ function _generatePdfBlobOnly(onDone){
 // Builds a real PDF blob for email attachment; falls back to the print dialog
 // (the pre-SnapDOM workaround) only when capture fails.
 function _buildPdfBlob(onDone){
+  _logDetailPrint('made into a PDF to share');
   _generatePdfBlobOnly(function(blob){
     if(!blob) printQuotation('');
     onDone(blob);
@@ -14779,7 +14967,10 @@ var CCF_RATE_FROM_PCALC={fabContingency:'fabCont',fabBuffer:'fabBuf',mobContinge
   instMarkup:'instMk',discountBuffer:'discBuf'};
 function _ccfEval(m,r){
   var pc=function(v){ return 1+(Number(v)||0)/100; };
-  var fabC = m.regularBase*pc(r.fabContingency)*(m.ni?pc(r.fabBuffer):1);
+  // New method (contingency in the quantity, rounded up per item): the same pure function the engine
+  // prices with, so the model cannot drift from it.
+  var fabC = m.qm ? _qmRegular(m.qm.pack,Number(r.fabContingency)||0,m.qm.cl).total*(m.ni?pc(r.fabBuffer):1)
+                  : m.regularBase*pc(r.fabContingency)*(m.ni?pc(r.fabBuffer):1);
   var mobC = m.mobBase *pc(r.mobContingency)*pc(r.mobBuffer)*pc(r.mobMarkup);
   var instC= m.instBase*pc(r.instContingency)*pc(r.instBuffer)*pc(r.instMarkup);
   var combined = fabC+mobC+instC+m.otherFixed;
@@ -14811,7 +15002,9 @@ function _apprOverrideModel(ctx){
   var regularBase=p.regularBase||0, mobBase=p.mobBase||0,
       instBase=(p.instBase||0)+(p.assmBase||0);
   var ni=!!p.ni;
-  var fabC=regularBase*pcv(cur.fabContingency)*(ni?pcv(cur.fabBuffer):1);
+  var qm=p.qtyMk&&p.qmPack?{pack:p.qmPack,cl:p.clCost||0}:null;
+  var fabC=qm?_qmRegular(qm.pack,Number(cur.fabContingency)||0,qm.cl).total*(ni?pcv(cur.fabBuffer):1)
+             :regularBase*pcv(cur.fabContingency)*(ni?pcv(cur.fabBuffer):1);
   var mobC=mobBase*pcv(cur.mobContingency)*pcv(cur.mobBuffer)*pcv(cur.mobMarkup);
   var instC=instBase*pcv(cur.instContingency)*pcv(cur.instBuffer)*pcv(cur.instMarkup);
   var preDisc=p.preDisc||0, mssi=p.mssiCommAmt||0, des=p.designerCommAmt||0;
@@ -14823,7 +15016,7 @@ function _apprOverrideModel(ctx){
   var otherFixed=combined-(fabC+mobC+instC);
   var afterDisc=preDisc-(p.discAmt||0);
   var m={
-    regularBase:regularBase, mobBase:mobBase, instBase:instBase, otherFixed:otherFixed, ni:ni,
+    regularBase:regularBase, mobBase:mobBase, instBase:instBase, otherFixed:otherFixed, ni:ni, qm:qm,
     mssiRate:(subtotal>0?mssi/subtotal:0), desRate:(subtotal>0?des/subtotal:0),
     discPct:(preDisc>0?(p.discAmt||0)/preDisc*100:0),
     premRate:(afterDisc>0?(p.premAmt||0)/afterDisc:0),
@@ -19507,16 +19700,60 @@ function findApprover(){
 }
 
 // Open the confirmation popup for a given request type
+// Every print or share of a gated detailed view is recorded (Rommel, 2026-12-13).
+function _logDetailPrint(how){
+  if(_printBreakdown==='itemized'&&_detailGateOn())
+    logActivity('Detailed printout (Services, Materials & Hardware) '+how+' by '+((gUser&&gUser.name)||currentRole)+'.');
+}
+// Locked detailed view: a manager, director or admin unlocks it with their PIN; anyone else sends a
+// request through Approval Routing ("Detailed printout").
+function requestDetailPrint(){
+  if(qDetailPrintOk){ _printBreakdown='itemized'; openPrint(); return; }
+  if(isApprover()){
+    var d=el('ov-printdetail');
+    if(!d){
+      d=document.createElement('div'); d.className='overlay'; d.id='ov-printdetail';
+      d.innerHTML='<div class="modal"><div class="modal-head"><h3><i class="ti ti-list-details"></i> Allow the detailed printout</h3>'
+        +'<button class="modal-close" onclick="closeModal(\'ov-printdetail\')">×</button></div><div class="modal-body">'
+        +'<div class="alert alert-warn"><i class="ti ti-alert-triangle"></i><span>The Services, Materials &amp; Hardware view shows the line-by-line rates of a quotation with installation. Once allowed it stays allowed for this quotation, and every print or share is recorded.</span></div>'
+        +'<label class="fld">Reason <span style="font-weight:400;text-transform:none;font-size:11px;color:var(--text2)">(optional — recorded in the activity log)</span></label>'
+        +'<textarea id="pd-reason" class="reason-box" rows="2" style="width:100%;border:.5px solid var(--border);border-radius:6px;padding:8px 10px;font-size:12px;font-family:inherit;box-sizing:border-box"></textarea>'
+        +'<label class="fld pin-approver-lbl" style="margin-top:10px">Your PIN</label>'
+        +'<input type="password" id="pd-pin" placeholder="••••" style="letter-spacing:8px;text-align:center;font-size:18px">'
+        +'<p id="pd-err" style="color:var(--coral);font-size:12px;display:none;margin-top:4px">Incorrect PIN.</p>'
+        +'<div style="display:flex;gap:8px;margin-top:14px"><button class="btn" onclick="closeModal(\'ov-printdetail\')">Cancel</button>'
+        +'<button class="btn btn-primary" onclick="confirmDetailPrint()"><i class="ti ti-check"></i> Allow</button></div></div></div>';
+      document.body.appendChild(d);
+    }
+    _pinModalApprover=findApproverForSelf();
+    _openPinModal('ov-printdetail','pd-pin','pd-err');
+  } else {
+    if(!_requireSavedForRequest()) return;
+    openSendRequest('printdetail',{ctx:qStage===2?'fq':'s1'});
+  }
+}
+function confirmDetailPrint(){
+  _verifyApproverPin((el('pd-pin')||{}).value||'').then(function(ok){
+    if(!ok){ var e=el('pd-err'); if(e) e.style.display='block'; return; }
+    var r=_reasonOf('pd-reason');
+    qDetailPrintOk=true;
+    logActivity('Detailed printout allowed by '+((gUser&&gUser.name)||currentRole)+'.'+_reasonSuffix(r));
+    closeModal('ov-printdetail');
+    if(qSerial&&!qDraftKey) try{ gSaveQuotation(); }catch(e){}
+    _printModeFor=_printModeKey(); _printBreakdown='itemized'; openPrint();
+  });
+}
 function openSendRequest(type,data){
   _sreqCtx={type:type,data:data||{}};
-  var titles={nonvat:'Non-VAT Treatment',discount:'Discount Request',override:'Cost Factor Override',premium:'Holiday/Weekend Premium',unlock:'Unlock Quotation'};
-  var icons ={nonvat:'ti-receipt-tax',discount:'ti-percentage',override:'ti-adjustments-alt',premium:'ti-calendar-event',unlock:'ti-lock-open'};
+  var titles={nonvat:'Non-VAT Treatment',discount:'Discount Request',override:'Cost Factor Override',premium:'Holiday/Weekend Premium',unlock:'Unlock Quotation',printdetail:'Detailed printout'};
+  var icons ={nonvat:'ti-receipt-tax',discount:'ti-percentage',override:'ti-adjustments-alt',premium:'ti-calendar-event',unlock:'ti-lock-open',printdetail:'ti-list-details'};
   var infos ={
     nonvat:'Removing VAT (12%) from this quotation requires approval from a Manager or Supervisor.',
     discount:'Applying a discount requires approval from a Manager or Supervisor.',
     override:'Overriding cost factors for this quotation requires approval from a Supervisor or Manager.',
     premium:'Scheduling on a holiday or weekend requires a premium surcharge and Manager approval.',
-    unlock:'Unlocking a sent/locked quotation requires approval from a Manager or Supervisor.'
+    unlock:'Unlocking a sent/locked quotation requires approval from a Manager or Supervisor.',
+    printdetail:'The Services, Materials & Hardware view shows the line-by-line rates. On a quotation with installation it needs a manager\u2019s approval before it can be printed or sent.'
   };
   var title=el('sreq-title');
   if(title) title.innerHTML='<i class="ti '+icons[type]+'"></i> Send approval request — '+titles[type];
@@ -19627,7 +19864,8 @@ function submitApprovalRequest(){
     discount:'Discount of '+(data.discPct||0)+'%'+(_discScopeOn()?' on '+_discScopeLabel()+' only':' on the whole quotation')+' requested'+(note?' — '+note:'')+'.',
     override:'Cost factor adjustment requested'+(overrideReason?' — '+overrideReason:'')+'.',
     premium:'Holiday/weekend premium approval requested'+(note?' — '+note:'')+'.',
-    unlock:'Unlock requested for '+(data.ctx==='fq'?'Final Quotation':'Initial Quotation')+(note?' — '+note:'')+'.'
+    unlock:'Unlock requested for '+(data.ctx==='fq'?'Final Quotation':'Initial Quotation')+(note?' — '+note:'')+'.',
+    printdetail:'Detailed printout (Services, Materials & Hardware) requested'+(note?' — '+note:'')+'.'
   };
   var _optCtx=_apprOptionContext();
   var req={
@@ -19733,6 +19971,12 @@ function _applyApprovedRequest(notif){
   // five form-mutating types only; 'reactivate' already does its own serial check internally with
   // a real not-open fallback, and 'client_update' isn't quotation-form-scoped at all.
   var appliesToOpenQuotation = !notif.serial || notif.serial===(qBaseSerial||qSerial);
+  if(type==='printdetail'&&appliesToOpenQuotation){
+    qDetailPrintOk=true;
+    showToast('Detailed printout approved for '+(notif.serial||'this quotation')+'.');
+    var _po=el('ov-print'); if(_po&&_po.classList.contains('show')) openPrint();
+    return;
+  }
   if(type==='nonvat'&&appliesToOpenQuotation){
     if(ctx==='fq'){
       qVatApproved=false;
@@ -19902,6 +20146,7 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
   else if(type==='premium') mutate=ctx==='fq'?function(s){ s.fqPremApproved=true; }:function(s){ s.premApproved=true; };
   // A signature is not stage-specific — it signs the issued document, not a stage.
   else if(type==='signature'&&notif.sigSlot&&notif.sigValue) mutate=function(s){ s.signatures=s.signatures||{}; s.signatures[notif.sigSlot]=notif.sigValue; };
+  else if(type==='printdetail') mutate=function(s){ s.detailPrintOk=true; };
   // Restoring a lock timestamp the old restore bug destroyed. Writing the STATE is what matters —
   // the ladder and the response clock read from there, and without it the next save would simply
   // wipe the sheet cell again.
@@ -20784,7 +21029,7 @@ function _apprNeedsMyAction(n){
 var APPR_TYPE_LABELS={nonvat:'Non-VAT',discount:'Discount',holiday:'Holiday Premium',
   premium:'Holiday Premium',client_update:'Client Update',unlock:'Unlock',override:'CF Override',
   reactivate:'Reactivation',revision:'Revision',signature:'Signature',
-  accommodation:'Accommodation',order_pause:'Pause Order'};
+  accommodation:'Accommodation',order_pause:'Pause Order',printdetail:'Detailed printout'};
 var APPR_TYPE_COLORS={nonvat:'coral',revision:'navy',client_update:'teal',signature:'navy'};
 function _apprTypeLabel(t){
   var s=String(t||'');
@@ -31680,6 +31925,7 @@ function createAdditionalOrder(sourceSerial){
         navigate('quotation');
         initQuotation();
         qAdditionalFrom=sourceSerial;      // set AFTER initQuotation, which clears it
+        qQtyMk=!!state.qtyMk;              // an additional order follows its original's pricing method
         // Carry the client across so nobody retypes it, then let the DOM settle first —
         // same polling approach exportOrderToQuotation uses.
         var tries=0;
@@ -32812,23 +33058,27 @@ function _recalcFQCore() {
   var na=ni||(svc==='Fabrication only'&&qAssembly&&qAssembly.enabled);
 
   // qAreas is Stage 2's own fqAreas here — see recalcFQ.
-  var fabBase=0, _minCh={total:0,rows:[]}, _matRnd={total:0,outTotal:0,rows:[]};
+  var fabBase=0, _minCh={total:0,rows:[]}, _matRnd={total:0,outTotal:0,rows:[]}, _qmOn=false, _qmD=null;
   if(fqFabBasis==='cutting'){
     fabBase=fqFabCostOverride||0;   // a single typed figure — a per-service floor cannot apply to it
   } else {
     for(var a=0;a<qAreas.length;a++) fabBase+=getAreaSubtotal(a);
     // Same rule as Stage 1. qAreas is Stage 2's own scope here, so the floor is measured against
     // what Stage 2 actually quotes rather than what Stage 1 did.
-    _minCh=_minChargeTopUps(); fabBase+=_minCh.total;
+    _qmOn=_qtyMkOn();
+    if(_qmOn){ _qmD=_qtyMarkupData(); _matRnd=_qtyMarkupRows(_qmD,cf,getOutRates().contingency||0); _minCh=_qmMinRows(_qmD,cf); }
+    else { _minCh=_minChargeTopUps(); _matRnd=_materialRoundingTopUps(!!fqLocked,true); }
+    fabBase+=_minCh.total;
     // Same rule as Stage 1, on Stage 2's own scope.
-    _matRnd=_materialRoundingTopUps(!!fqLocked,true); fabBase+=_matRnd.total+_matRnd.outTotal;
+    fabBase+=_matRnd.total+_matRnd.outTotal;
   }
   var outsourceBase=0;
   if(fqFabBasis!=='cutting') for(var _oa=0;_oa<qAreas.length;_oa++) outsourceBase+=getAreaOutsourceSubtotal(_oa);
   outsourceBase+=_matRnd.outTotal;
   _refreshScopeSums('fq-');   // live per-row amounts in the Stage 2 scope editor
   var outRates=getOutRates();
-  var outsourceFinal=outsourceBase*(1+outRates.contingency/100)*(1+outRates.buffer/100)*(1+outRates.markup/100);
+  // New method: the contingency is already in the marked quantities inside outsourceBase.
+  var outsourceFinal=(_qmOn?(outsourceBase+(_qmD.outPack.o||0)*outRates.contingency/100):outsourceBase*(1+outRates.contingency/100))*(1+outRates.buffer/100)*(1+outRates.markup/100);
   var totU=getTotU();
   var instUnits=getInstallCarcassUnits();
   var clCost=qCuttingList.enabled?calcCuttingListCost():0;
@@ -32846,7 +33096,9 @@ function _recalcFQCore() {
   var _fqsvd=el('fq-sv-cost-disp'); if(_fqsvd) _fqsvd.textContent=fmtMoney(svCost);
   var ocTotals=getOtherCostTotals(na);
   var regularBase=fabBase-outsourceBase+clCost;
-  var regularFabC=regularBase*(1+cf/100)*(ni?(1+fabBuf/100):1);
+  // New method: regularBase already carries the marked quantities (and the minimum charge measured
+  // on them); only what is not on a quantity line, and the cutting list charge, take cf in the amount.
+  var regularFabC=(_qmOn?(regularBase+((_qmD.pack.o||0)+clCost)*cf/100):regularBase*(1+cf/100))*(ni?(1+fabBuf/100):1);
   var fabC=regularFabC+outsourceFinal;
 
   var fqMobSel=el('fq-mob-area');
@@ -32912,8 +33164,8 @@ function _recalcFQCore() {
   // scope of work, not Stage 1's.
   var _dScope=_discScopeOn(), _dBase=preDisc;
   if(_dScope){
-    var _rb=_discRawBases();
-    var _fabF=(1+cf/100)*(ni?(1+fabBuf/100):1);
+    var _rb=_discRawBases(); if(_qmOn) _qmAddBucketExtra(_rb,_matRnd);
+    var _fabF=(_qmOn?1:(1+cf/100))*(ni?(1+fabBuf/100):1);
     var _upF=(1+discBuf/100)*(1+((mssiCommApplies&&CF.mssiCommissionEnabled?(CF.mssiCommPct||0):0)
                                 +((ni&&CF.designersCommissionEnabled)?(CF.designersCommPct||0):0))/100);
     var _dParts={materials:_rb.materials*_fabF,edgeband:_rb.edgeband*_fabF,
@@ -32937,7 +33189,8 @@ function _recalcFQCore() {
   var grand=afterDWithBonds+vatAmt+premAmt;
   // Cache for openPrint()
   _pCalc={stage:2,fabBaseRaw:fabBase-outsourceBase,outsourceBase:outsourceBase,outsourceFinal:outsourceFinal,mobBase:mobBase,instBase:instBase,instRateMargin:_instRateMg,assmBase:assmBase,dcCost:dcCost,svCost:svSep?svCost:0,svFree:_svFree(),svFreeValue:_svFree()?getSiteVisitValue():0,svLabel:_svLabel(),svCredit:svCr,svCreditRef:svCr?(_svCreditOf(qStage===2).serial||''):'',preDisc:preDisc,discAmt:dA,biTotal:biCosts.total,vatAmt:vatAmt,premAmt:premAmt,grand:grand,totU:totU,vatOn:vatOn,discOn:!!(fqDiscApproved&&dA),discPct:fqDiscPct||0,discScoped:_dScope,discScopeLabel:_discScopeLabel(),minCharge:_minCh,matRound:_matRnd,premOn:!!fqPremApproved,ni:ni,na:na,
-    regularBase:regularBase,clCost:clCost,bufAmt:discBufAmt,mkAmt:mkAmt,
+    regularBase:regularBase,clCost:clCost,regularFabC:regularFabC,
+    qtyMk:_qmOn,qmPack:_qmOn?_qmD.pack:null,qmOutPack:_qmOn?_qmD.outPack:null,qmExtra:_qmOn?_matRnd.total:0,qmOutExtra:_qmOn?_matRnd.outTotal:0,bufAmt:discBufAmt,mkAmt:mkAmt,
     discBufAmt:discBufAmt,mssiCommAmt:mssiCommAmt,designerCommAmt:designerCommAmt,
     fabContAmt:regularFabC-regularBase,mobContAmt:mobBase*cm/100,instContAmt:(instBase+assmBase)*ci/100,
     mobRegionCost:mobBase,mobPlanner:0,qaqcBase:qaqcBase,
@@ -33000,7 +33253,7 @@ function _recalcFQCore() {
       }
       if(area.svcItems.length) lines+='<div style="font-size:10px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;padding:4px 0 2px 10px">Services</div>';
       var _areaSvcRaw=0;
-      for(var i=0;i<area.svcItems.length;i++){var fsi=area.svcItems[i];var fs=SERVICES[fsi.svcIdx]||{name:'Service',price:0,unit:''};lines+='<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0 4px 10px;border-bottom:.5px solid var(--border)"><span>'+fs.name+' <span style="color:var(--text2)">×'+fsi.qty+' '+fs.unit+'</span></span><span>'+fmtMoney(_svcLineTotal(fsi))+'</span></div>';_areaSvcRaw+=_svcLineTotal(fsi);}
+      for(var i=0;i<area.svcItems.length;i++){var fsi=area.svcItems[i];var fs=SERVICES[fsi.svcIdx]||{name:'Service',price:0,unit:''};var _fsrw=_matRoundAt(typeof _matRnd!=='undefined'?_matRnd:null,'s|'+a+'|'+i);lines+='<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0 4px 10px;border-bottom:.5px solid var(--border)"><span>'+fs.name+' <span style="color:var(--text2)">×'+_matRoundQty(fsi.qty,_fsrw)+' '+fs.unit+'</span></span><span>'+fmtMoney(_svcLineTotal(fsi)+(_fsrw?_fsrw.topUp:0))+'</span></div>';_areaSvcRaw+=_svcLineTotal(fsi);}
       if(_fabBreakdownOpen&&area.svcItems.length) lines+=_fabBucketLineHtml('Services',_areaSvcRaw,cf,fabBuf,ni);
     }
     if(qAreas.length>1) lines+='<div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 0;color:var(--text2)"><span style="padding-left:10px">'+area.name+' subtotal</span><span style="font-weight:500">'+fmtMoney(sub)+'</span></div>';
@@ -33018,7 +33271,7 @@ function _recalcFQCore() {
   var _fabContF=1+cf/100, _fabBufF=ni?(1+fabBuf/100):1;
   // Includes the cutting list charge, exactly as the printout does (see recalc()).
   var _clMarked=clCost>0?clCost*_fabContF*_fabBufF:0;
-  var _fabMarked=(fabBase-outsourceBase)*_fabContF*_fabBufF+_clMarked;
+  var _fabMarked=_qmOn?regularFabC:(fabBase-outsourceBase)*_fabContF*_fabBufF+_clMarked;
   lines+='<div style="border-top:.5px solid var(--border);margin-top:6px;padding-top:2px">'
     +(_svOnlyNoFab?'':'<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0 4px 10px;font-weight:500">'
     // Say WHAT this figure covers. When materials and hardware are not billed it is labour and
@@ -39890,10 +40143,33 @@ function _buildBomHtml(d, optLabel){
     +'td{padding:5px 8px;border-bottom:.5px solid #eee;vertical-align:top}'
     +'.num{text-align:right}.ttl td{background:#e6edf5;font-weight:700}'
     +'@media print{.nop{display:none!important}}';
+  // Allowances (new quotations, Rommel 2026-12-13): beside each consolidated item, how much the
+  // contingency and the fabrication buffer are worth IN QUANTITY, and the total rounded up --
+  // quantities only, no money, no discount buffer or markup. Hidden until "Show allowances".
+  // Outsourced items use their own contingency and buffer. The buffer applies with installation only.
+  var alOn=!!qQtyMk&&(d.mode==='bom'||d.mode==='services'), al=null;
+  if(alOn){
+    var _svAl=el('cl-service')?el('cl-service').value:'', _niAl=_svAl.indexOf('Installation')>=0;
+    var _aCF=(isFinal?(fqCustomCFApproved&&fqCustomCF):(qCustomCFApproved&&qCustomCF))||CF, _or=getOutRates();
+    al={cf:(!_niAl&&qFabCont&&qFabCont.pct!=null)?qFabCont.pct:(_aCF.fabContingency||0), fb:_niAl?(_aCF.fabBuffer||0):0,
+        oc:_or.contingency||0, ob:_or.buffer||0};
+  }
+  function alHdr(){ return alOn?'<th class="al num" style="display:none">Contingency</th><th class="al num" style="display:none">Buffer</th><th class="al num" style="display:none">Total (rounded up)</th>':''; }
+  function alCells(q,out){
+    if(!alOn) return '';
+    var c=(q||0)*(out?al.oc:al.cf)/100, b=(q||0)*(out?al.ob:al.fb)/100;
+    return '<td class="al num" style="display:none">'+fN(c)+' <span style="color:#888;font-size:10px">('+(out?al.oc:al.cf)+'%)</span></td>'
+      +'<td class="al num" style="display:none">'+((out?al.ob:al.fb)>0?fN(b)+' <span style="color:#888;font-size:10px">('+(out?al.ob:al.fb)+'%)</span>':'—')+'</td>'
+      +'<td class="al num" style="display:none;font-weight:700">'+Math.ceil(Math.round(((q||0)+c+b)*1e6)/1e6-1e-9)+'</td>';
+  }
+  function alBlank(){ return alOn?'<td class="al" style="display:none"></td><td class="al" style="display:none"></td><td class="al" style="display:none"></td>':''; }
   var mHdr='<tr><th>Material</th><th class="num">Qty</th><th>Unit</th>'
     +'<th class="pc num">Unit Price</th><th class="pc num">Total</th>'
     +(hasW?'<th class="num">Weight</th><th class="num">CBM</th>':'')+'</tr>';
-  var hHdr='<tr><th>Hardware / Item</th><th class="num">Qty</th><th>Unit</th>'
+  var mHdrC='<tr><th>Material</th><th class="num">'+(alOn?'Needed':'Qty')+'</th><th>Unit</th>'+alHdr()
+    +'<th class="pc num">Unit Price</th><th class="pc num">Total</th>'
+    +(hasW?'<th class="num">Weight</th><th class="num">CBM</th>':'')+'</tr>';
+  var hHdr='<tr><th>Hardware / Item</th><th class="num">'+(alOn?'Needed':'Qty')+'</th><th>Unit</th>'+alHdr()
     +'<th class="pc num">Unit Price</th><th class="pc num">Total</th></tr>';
   // Consolidated materials rows
   var totalMatPrice=d.consMats.reduce(function(s,m){return s+(m.totalPrice||0);},0);
@@ -39901,10 +40177,10 @@ function _buildBomHtml(d, optLabel){
   var cMatRows=d.consMats.length
     ?d.consMats.map(function(m){
         var uP=m.totalQty?(m.totalPrice/m.totalQty):0;
-        return '<tr><td>'+es(m.name)+(m.out?' <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;border-radius:3px;padding:0 4px;margin-left:4px">OUTSOURCE</span>':'')+'</td><td class="num">'+fN(m.totalQty)+'</td><td>'+es(m.unit||'sheet')+'</td>'
+        return '<tr><td>'+es(m.name)+(m.out?' <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;border-radius:3px;padding:0 4px;margin-left:4px">OUTSOURCE</span>':'')+'</td><td class="num">'+fN(alOn&&m.exactQty!=null?m.exactQty:m.totalQty)+'</td><td>'+es(m.unit||'sheet')+'</td>'+alCells(m.exactQty!=null?m.exactQty:m.totalQty,m.out)
           +'<td class="pc num">'+fP(uP)+'</td><td class="pc num">'+fP(m.totalPrice)+'</td>'
           +(hasW?'<td class="num">'+(m.weightKg!=null?m.weightKg+' kg':'—')+'</td><td class="num">'+(m.cbm!=null?m.cbm:'—')+'</td>':'')+'</tr>';
-      }).join('')+'<tr class="ttl"><td colspan="2">TOTAL</td><td></td>'
+      }).join('')+'<tr class="ttl"><td colspan="2">TOTAL</td><td></td>'+alBlank()
       +'<td></td><td class="pc num">'+fP(totalMatPrice)+'</td>'
       +(hasW?'<td class="num">'+d.totalWeightKg+' kg</td><td class="num">'+d.totalCbm+'</td>':'')+'</tr>'
     :'<tr><td colspan="'+colSpan+'" style="color:#999;font-style:italic;padding:8px">No materials found'+(d.mode==='carcass'&&!dbTemplates.length?' — Price Database not connected':d.mode==='carcass'?' — check cabinet templates have materials':'')+'.</td></tr>';
@@ -39912,9 +40188,9 @@ function _buildBomHtml(d, optLabel){
   var cHwRows=d.consHws.length
     ?d.consHws.map(function(h){
         var uP=h.totalQty?(h.totalPrice/h.totalQty):0;
-        return '<tr><td>'+es(h.name)+(h.out?' <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;border-radius:3px;padding:0 4px;margin-left:4px">OUTSOURCE</span>':'')+'</td><td class="num">'+fN(h.totalQty)+'</td><td>'+es(h.unit||'pc')+'</td>'
+        return '<tr><td>'+es(h.name)+(h.out?' <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:#9a3412;background:#ffedd5;border:1px solid #fdba74;border-radius:3px;padding:0 4px;margin-left:4px">OUTSOURCE</span>':'')+'</td><td class="num">'+fN(alOn&&h.exactQty!=null?h.exactQty:h.totalQty)+'</td><td>'+es(h.unit||'pc')+'</td>'+alCells(h.exactQty!=null?h.exactQty:h.totalQty,h.out)
           +'<td class="pc num">'+fP(uP)+'</td><td class="pc num">'+fP(h.totalPrice)+'</td></tr>';
-      }).join('')+'<tr class="ttl"><td colspan="2">TOTAL</td><td></td><td></td><td class="pc num">'+fP(totalHwPrice)+'</td></tr>'
+      }).join('')+'<tr class="ttl"><td colspan="2">TOTAL</td><td></td>'+alBlank()+'<td></td><td class="pc num">'+fP(totalHwPrice)+'</td></tr>'
     :'<tr><td colspan="5" style="color:#999;font-style:italic;padding:8px">No hardware found.</td></tr>';
   // Per-area breakdown (only when multiple areas have data)
   var areaSection='';
@@ -39959,7 +40235,7 @@ function _buildBomHtml(d, optLabel){
     wBlock='<div style="background:#fff8e1;border:1px solid #ffe082;border-radius:4px;padding:8px 12px;margin-top:12px;font-size:11px;color:#795548">'
       +'<b>Weight not computed</b> — No materials matched Logistics DB entries. Ensure material names include keywords like MDF, Plywood, Melamine, etc.</div>';
   }
-  var toggleScript='<scr'+'ipt>var _sp=true;function _tgP(btn){_sp=!_sp;var c=document.querySelectorAll(\'.pc\');for(var i=0;i<c.length;i++)c[i].style.display=_sp?\'\':\' none\';btn.textContent=_sp?\'Hide prices\':\'Show prices\';}<\/scr'+'ipt>';
+  var toggleScript='<scr'+'ipt>var _sa=false;function _tgA(btn){_sa=!_sa;var c=document.querySelectorAll(\'.al\');for(var i=0;i<c.length;i++)c[i].style.display=_sa?\'\':\'none\';btn.textContent=_sa?\'Hide allowances\':\'Show allowances\';}var _sp=true;function _tgP(btn){_sp=!_sp;var c=document.querySelectorAll(\'.pc\');for(var i=0;i<c.length;i++)c[i].style.display=_sp?\'\':\' none\';btn.textContent=_sp?\'Hide prices\':\'Show prices\';}<\/scr'+'ipt>';
   var optBadge=optLabel?'<span style="display:inline-block;background:#1a3a5c;color:#fff;font-size:10px;font-weight:700;padding:2px 8px;border-radius:10px;margin-left:8px;vertical-align:middle">'+es(optLabel)+'</span>':'';
   var titleStr=_quotRefLabel()+(optLabel?' — '+optLabel:'')+' — BOM';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">'
@@ -39977,7 +40253,8 @@ function _buildBomHtml(d, optLabel){
       ?'<div style="background:#d1e7dd;border:1px solid #198754;border-radius:4px;padding:8px 14px;margin-bottom:14px;font-size:11px;color:#0f5132">✓ <b>FINAL BOM — Stage 2.</b> This bill of materials is confirmed for production.</div>'
       :'<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:4px;padding:8px 14px;margin-bottom:14px;font-size:11px;color:#856404">⚠ <b>PRELIMINARY — Stage 1.</b> Quantities are subject to revision upon finalization in Stage 2. Do not issue materials without Stage 2 confirmation.</div>')
     +'<button class="nop" onclick="_tgP(this)" style="background:#1a3a5c;color:#fff;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:11px;margin-bottom:12px">Hide prices</button>'
-    +'<h2>Consolidated Materials</h2><table>'+mHdr+cMatRows+'</table>'
+    +(alOn?' <button class="nop" onclick="_tgA(this)" title="Contingency and buffer worth in quantity, and the total rounded up. Quantities only." style="background:#fff;color:#1a3a5c;border:1px solid #1a3a5c;padding:5px 12px;border-radius:4px;cursor:pointer;font-size:11px;margin-bottom:12px">Show allowances</button>':'')
+    +'<h2>Consolidated Materials</h2><table>'+mHdrC+cMatRows+'</table>'
     +'<h2>Consolidated Hardware</h2><table>'+hHdr+cHwRows+'</table>'
     +wBlock+areaSection
     +'<hr style="border:none;border-top:1px solid #eee;margin-top:24px">'
@@ -43653,7 +43930,7 @@ function getFullQuotationState(){
     siteVisit:JSON.parse(JSON.stringify(qSiteVisit)), svCredit:JSON.parse(JSON.stringify(qSvCredit||{on:false,serial:'',amount:0})), fqSvCredit:fqSvCredit?JSON.parse(JSON.stringify(fqSvCredit)):null,
     fabCont:JSON.parse(JSON.stringify(qFabCont||{pct:null,mode:'line'})),
     lockedRates:qLockedRates?JSON.parse(JSON.stringify(qLockedRates)):null,
-    projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, instQaqcSide:!!qInstQaqcSide, fqInstQaqcSide:!!fqInstQaqcSide, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
+    qtyMk:!!qQtyMk, detailPrintOk:!!qDetailPrintOk, projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, instQaqcSide:!!qInstQaqcSide, fqInstQaqcSide:!!fqInstQaqcSide, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
     // Neither of these was persisted before. revisedFrom drives the "Revised from:"
     // line on the printout, so it was silently lost whenever a quotation was
     // reopened; revisionPending is the unlock-owes-a-revision flag, which has to
@@ -44076,6 +44353,8 @@ function restoreFullQuotationState(state){
   qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qInstQaqcJob=!!state.instQaqcJob; fqInstQaqcJob=!!state.fqInstQaqcJob; qInstSiteJob=!!state.instSiteJob; fqInstSiteJob=!!state.fqInstSiteJob; qInstQaqcSide=!!state.instQaqcSide; fqInstQaqcSide=!!state.fqInstQaqcSide; qSiteFees=(state.siteFees&&typeof state.siteFees==='object')?JSON.parse(JSON.stringify(state.siteFees)):{}; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
   qRevisedFrom=state.revisedFrom||'';
   qAdditionalFrom=state.additionalFrom||'';
+  qQtyMk=!!state.qtyMk;   // absent on every quotation saved before 2026-12-13 -> the old method
+  qDetailPrintOk=!!state.detailPrintOk; _printModeFor='';
   qRevisionPending=!!state.revisionPending;
   qSignatures=state.signatures?JSON.parse(JSON.stringify(state.signatures)):{};
   qSigBaseTotal=(state.sigBaseTotal!=null)?state.sigBaseTotal:null;
@@ -49913,6 +50192,7 @@ function _directCostFromPCalc(p,fabMargin){
     +(p.outsourceBase||0)+(p.mobBase||0)+(p.instBase||0)+(p.assmBase||0)
     +(p.dcCost||0)+(p.svCost||0)+(p.biTotal||0)
     -fabMargin
+    -(p.qtyMk?((p.qmExtra||0)+(p.qmOutExtra||0)):0)
     -(p.instRateMargin||0)
     -_fabMaterialMarginTotal()
     -_fabCarcassMarginTotal();
@@ -55265,6 +55545,8 @@ function renderApprovalRoutingSettings(){
     {key:'premium',      label:'Holiday/Weekend Premium'},
     {key:'unlock',       label:'Unlock Quotation'},
     {key:'accommodation',label:'Accommodation Exception'},
+    {key:'printdetail',  label:'Detailed printout',
+     hint:'Services, Materials & Hardware view of a quotation with installation (new quotations)'},
     {key:'order_pause',  label:'Pause Order (SLA freeze)',
      hint:'Routed by the ORDER’s own company, not the requester’s — any user can request this'},
     {key:'checked',      label:'Signature — Checked by'},
@@ -55776,6 +56058,7 @@ var LAMI_APP_MANUAL=
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
   +'- USERS & ROLES (Settings → Users, Admin/Director only): Admin > Manager > Supervisor > Approver > Encoder > Staff > Viewer. Manager/Supervisor PIN required for non-VAT, discounts, unlock, revision, holiday-premium override. Approval Routing assigns a named approver per action type per company.\n'
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
+  +'- NEW-QUOTATION PRICING (from 13 Dec 2026): on new quotations (Cutting list and BOM modes) the fabrication contingency is in the QUANTITY, rounded up to whole units per item for the whole quotation; the buffers are in the RATE (Fabrication only = price-list rate; with installation = rate x fab buffer x discount buffer). Real quantities stay in the quotation, so the warehouse request, Order Form, PMES, cutting list and Job Order use the real amounts. A minimum charge shows on its service line, e.g. "Cutting (min. charge P500)". Older, revised and unlocked quotations keep the old method. With installation the printout opens on Summary; the Services, Materials & Hardware view needs a manager to allow it (Detailed printout request, or a Manager/Director/Admin PIN) and stays allowed for that quotation; every print/share of it is logged. Generate BOM has Show allowances (contingency and buffer as quantities, total rounded up).\n'
   +'- DISCOUNT LIMIT: the discount buffer (30%) is added before a discount and the discount comes off after, so it covers a discount of only 23.1%. A discount above 23.1% (on everything or on selected parts) needs a Director or Admin, with a reason. Once a discount is given, the cost factor override shows under Discount buffer how low the buffer may go (e.g. 10% on everything -> keep it at 11.2% or more); lower needs a Director or Admin and a reason. Fabrication-only quotations have no discount buffer at all.\n'
   +'- WHO DECIDES A REQUEST: only the person it is routed to, or the person they delegated to (during the delegation dates). Another Manager who can see it cannot decide it. Admin or Director can press **Re-assign** on a pending request to give it to someone else (e.g. the approver is on leave and did not delegate), or act on it themselves when it is urgent; every such step is logged. A signature is never delegated: it names the person who signed.\n'
   +'- PHONE ALERTS: anyone who can receive a request is shown a QR code once a day until their phone alerts are on: scan it, sign in to the approval app, press Turn on notifications (iPhone: Share \u2192 Add to Home Screen first). Admins/Directors see who is still off in Settings \u2192 Approval Routing.\n'
@@ -56948,6 +57231,17 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-13-qty-markup', date:'13 Dec 2026', items:[
+    {id:'qty-markup', icon:'ti-list-numbers', title:'New quotations: contingency in the quantity, price-list rates',
+     text:'On new quotations the fabrication contingency goes into the quantity, rounded up to a whole unit (5.6 boards become 7 at the 10% contingency, 20 lm cutting becomes 22 lm). Rates print at the price list on Fabrication only; with installation the rate carries the buffers. A minimum charge now shows on the service line itself, e.g. Cutting (min. charge ₱500). Existing, revised and unlocked quotations are unchanged.',
+     show:'quotations'},
+    {id:'summary-view', icon:'ti-list', title:'Summary printout, and the detailed view needs approval',
+     text:'New quotations with installation open the printout on Summary: Fabrication, Mobilization & Installation, VAT and total. The Services, Materials & Hardware view is locked until a manager allows it (a Detailed printout request; Managers, Directors and Admins allow it with their PIN). Once allowed it stays allowed for that quotation, and every print or share is recorded.',
+     show:'quotations'},
+    {id:'bom-allow', icon:'ti-package', title:'BOM report shows allowances',
+     text:'Generate BOM on a new quotation has a Show allowances button: contingency and buffer worth in quantity, and the total rounded up. Quantities only.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-13-disc-limit', date:'13 Dec 2026', items:[
     {id:'disc-limit', icon:'ti-shield-check', title:'Discounts above 23.1% need a Director or Admin',
      text:'The 30% discount buffer covers a discount of up to 23.1%, not 30%. Above that, the discount cuts into the price without the buffer, so only a Director or Admin may approve it, with a reason. This applies whether the discount is on the whole quotation or on selected parts. In the cost factor override, the note under Discount buffer now shows how low the buffer can go once a discount is given; going lower needs a Director or Admin and a reason.',
@@ -58233,7 +58527,36 @@ window.sendChat=function(){
        why:'The note turns grey — now it can be approved with your PIN. Press Cancel to finish without changing anything.',
        why_tl:'Magiging gray ang note — puwede na itong i-approve gamit ang PIN mo. Pindutin ang Cancel para tapusin nang walang binabago.',
        go:null,sel:'#ccf-discBuf',ok:function(){ var o=$('ov-custom-cf'); if(!(o&&o.classList.contains('show'))) return false;
-         var v=parseFloat(($('ccf-discBuf')||{}).value); return !!(window._ccfBufCheck&&v>=_ccfBufCheck.min-1e-9); }}]}
+         var v=parseFloat(($('ccf-discBuf')||{}).value); return !!(window._ccfBufCheck&&v>=_ccfBufCheck.min-1e-9); }}]},
+   {id:'detailprint',title:'18. New pricing: Summary printout and the detailed view',title_tl:'18. Bagong presyo: Summary printout at ang detailed view',
+    goal:'On a new quotation with installation, see the Summary printout, ask for the detailed view, then open it once it is allowed.',
+    goal_tl:'Sa bagong quotation na may installation, tingnan ang Summary printout, humingi ng detailed view, tapos buksan ito kapag pinayagan na.',
+    start:function(){
+      freshQuotation();
+      try{
+        var sv=$('cl-service'); if(sv){ sv.value='Fabrication with Installation'; if(typeof onServiceChange==='function') onServiceChange(); }
+        qFabMode='services';
+        qAreas[0].matItems=[{name:'White PB 18mm (practice)',qty:5.6,unit:'pc',price:1000}];
+        renderItems(); recalc();
+      }catch(e){}
+    },
+    steps:[
+      {t:'Fill in the client name and press Save draft',t_tl:'Ilagay ang pangalan ng client at pindutin ang Save draft',
+       why:'Asking for the detailed view needs a saved quotation number. The practice line is 5.6 boards — on the printout it becomes 7: the 10% contingency is in the quantity, rounded up.',
+       why_tl:'Kailangan ng naka-save na quotation number para humingi ng detailed view. 5.6 boards ang practice line — sa printout magiging 7: nasa quantity ang 10% contingency, rounded up.',
+       go:Q2,sel:'#s1-savedraft-btn',ok:function(){ return T(); }},
+      {t:'Press Preview & Print and look at the Summary view',t_tl:'Pindutin ang Preview & Print at tingnan ang Summary view',
+       why:'With installation, the printout opens on Summary: Fabrication, Mobilization & Installation, VAT and total — no line-by-line rates.',
+       why_tl:'Kapag may installation, Summary ang bubukas: Fabrication, Mobilization & Installation, VAT at total — walang rate bawat linya.',
+       go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&_printBreakdown==='summary'; }},
+      {t:'Click Services, Materials & Hardware and send the request',t_tl:'I-click ang Services, Materials & Hardware at ipadala ang request',
+       why:'It is locked so the rates are not sent by accident. A manager allows it once, for this quotation; the Training Approver will answer in a few seconds.',
+       why_tl:'Naka-lock ito para hindi maipadala nang hindi sinasadya ang rates. Isang beses lang papayagan ng manager para sa quotation na ito; sasagot ang Training Approver sa ilang segundo.',
+       go:null,sel:'#pb-lbl-itemized',ok:function(){ return !!qDetailPrintOk||(window.NOTIFS||[]).some(function(n){ return n.type==='printdetail'&&n.serial===(qBaseSerial||qSerial); }); }},
+      {t:'Once allowed, open Services, Materials & Hardware again',t_tl:'Kapag pinayagan na, buksan ulit ang Services, Materials & Hardware',
+       why:'Now it shows each line at the rate with the buffers. Every print or share of this view is recorded. Tip: Generate BOM has a Show allowances button with the quantities.',
+       why_tl:'Makikita na ang bawat linya sa rate na may buffers. Naka-record ang bawat print o share nito. Tip: may Show allowances button ang Generate BOM para sa quantities.',
+       go:null,sel:'#pb-lbl-itemized',ok:function(){ return !!qDetailPrintOk&&_printBreakdown==='itemized'; }}]}
   ];
   window._TRN_SCENARIOS=S;
 

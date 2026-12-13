@@ -15063,3 +15063,28 @@ and call the attention of whoever made the mistake.
 - First real discount above 23.1%, and the first override blocked by the buffer note — watch both.
 - Fixed unit rates on the printout, and the Extra-board allowance reference: offered, waiting on Rommel.
 
+
+## What was changed on 2026-12-13 (session 2 — new-quotation pricing: contingency in quantity, Summary printout, detailed-view approval, BOM allowances)
+Rommel's rule (new quotations only; existing, revised, unlocked and their options keep the old method; an
+additional order follows its original): **contingency in the QUANTITY, buffers in the RATE.**
+- Flag `qQtyMk` (set by `initQuotation`, saved as `state.qtyMk`, read back as `!!state.qtyMk` -> absent = old).
+  `_qtyMkOn()` = flag && BOM/cutting-list mode (carcass keeps contingency in the amount).
+- Engine (both stages): `_qtyMarkupData()` (kinds per name+unit across the quotation, avg price, min-charge family,
+  `pack.o` = cost not on a quantity line), `_qmRegular(pack,fc,cl)` (pure: Σ ceil(Q×(1+fc))×p + minimum on marked
+  amounts + (o+cl)×(1+fc)), `_qmOutsource`, `_qtyMarkupRows` (per-line rows in the `_matRoundAt` shape: line qty×c,
+  rounding on the kind's last line), `_qmMinRows`. `regularFabC=(regularBase+(o+cl)×cf)×buf`; outsource contingency
+  in quantity. `_pCalc`: `qtyMk, qmPack, qmOutPack, qmExtra, qmOutExtra, regularFabC`. Cost report subtracts qmExtra.
+  ⚠ `_qmCeil` uses round-to-1e-6 before ceil (100×1.1 must stay 110). Old whole-unit rounding is replaced, not stacked.
+- Override model + phone (`_ccfEval`/`ovrEval`) price via the same `_qmRegular` copy (`qmRegular` in approve.html —
+  change both together); the request-time proof still certifies them.
+- Printout: `_fabMarkupFactors` for qtyMk = fab buffer × discount buffer (with installation), so detailed lines add
+  up on their own. Minimum charge on the family's last service line: "Cutting (min. charge ₱X)" (X = floor × rate
+  factor, so ₱845 with installation). Rates fixed (price × factor), quantities = marked.
+- **Summary** view (`pb-lbl-summary`), default for new quotations with installation (`_resolvePrintMode`, used by
+  preview AND print/PDF/share). Detailed view gated by `_detailGateOn()` until `qDetailPrintOk` (state `detailPrintOk`,
+  stays after unlock): staff -> request type `printdetail` ("Detailed printout" row in Approval Routing); Manager/
+  Director/Admin -> PIN window `ov-printdetail`. `_logDetailPrint` logs every print/PDF of it.
+- BOM report: `Show allowances` (class `al`, hidden): Needed (exact) · Contingency · Buffer (with installation) ·
+  Total rounded up; quantities only; new quotations only.
+- What's new `2026-12-13-qty-markup`, Lami guide line, training scenario **18** (`detailprint`), `tools/sim_trn18.mjs` 4/4.
+- Price effect: rounding up after contingency costs a little more (test: ₱8,050 vs ₱7,700 fab-only).
