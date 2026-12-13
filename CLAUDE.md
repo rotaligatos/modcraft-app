@@ -15033,3 +15033,15 @@ and call the attention of whoever made the mistake.
   fabrication subtotal, but no unit rates).
 - Offered, NOT built (only if it keeps happening): print fabrication line rates the same as fabrication only and move
   the fab buffer + discount buffer difference into Mobilization & Installation; total unchanged.
+- **Built same day — discount limit (Rommel's rule):** a discount above what the buffer covers
+  (`_discTopAuthPct` = buf/(100+buf) = 23.1% at 30%; lower if THIS quotation's override buffer is lower) needs a
+  Director or Admin (`_isTopAuthRole`; Rommel = Admin = Head of Plant Operations), with a reason. Same % limit whatever
+  the scope. Managers route above it (`_discNeedsEscalation(d,ctx)`), Director/Admin self-approve with a required
+  reason (`confirmDisc`), `doApprovalAction` refuses a delegate/Manager approving or countering above it,
+  `findApproverForAction` escalates, `_apprRouteReason` says why. Decision context carries `topAuthPct` for the phone.
+- **Override note + block:** `_ccfPaintBufNote` under Discount buffer: lowest buffer that still covers the discount
+  already given, `_discBufMinPct(k)` = k/(1-k), k = discAmt/(preDisc − commissions) (`_discShareOfPCalc`; model path
+  uses m.discPct). `confirmCustomCF` refuses lower unless Director/Admin + reason; logged. Phone: `ovrBufMin`, note in
+  `onOverride`, limits in `act()`. Fab-only: note says no buffer. Gap: an override for a quotation that is not open
+  AND whose model failed its proof has no note/limit (no figures to compute from).
+- What's new `2026-12-13-disc-limit`, Lami guide line. No training scenario yet.

@@ -8638,6 +8638,52 @@ const PROFILES = {
           },
           { cost: 4500, printed: true, oldSaveIsOne: 1500 });
       }
+      /* 2026-12-13: a discount above what the discount buffer covers (30% buffer -> 23.1%) needs a
+         Director or Admin; once a discount is given, the override may not drop the buffer below
+         what still covers it (10% on everything -> 11.2%) unless a Director/Admin gives a reason. */
+      if (typeof window._discTopAuthPct === 'function') {
+        check('Discount limit: 23.1% with a 30% buffer, Managers routed above it, override buffer blocked below what covers the discount',
+          () => {
+            const w = window, svc = document.getElementById('cl-service'), keepSvc = svc ? svc.value : null;
+            const keep = { role: w.currentRole, buf: w.CF.discountBuffer, toast: w.showToast, pin: w._verifyApproverPin, tgt: w._ccfTargetSerial, idx: w._pendingOverrideNotifIdx };
+            const toasts = []; let pinAsked = 0;
+            try {
+              w.CF.discountBuffer = 30;
+              w.initQuotation(); if (svc) svc.value = 'Fabrication with Installation';
+              w.qFabMode = 'carcass'; w.qAreas[0].items = [{ type: 'Kitchen Base Cabinet', qty: 3 }];
+              w.qDiscPct = 10; w.qDiscApproved = true; w.recalc();
+              const p = w._pCalc, sub = p.preDisc - (p.mssiCommAmt || 0) - (p.designerCommAmt || 0);
+              const k = w._discShareOfPCalc(p);
+              w.currentRole = 'Manager';
+              const mgr23 = w._discNeedsTopAuth(23, 's1'), mgr24 = w._discNeedsEscalation(24, 's1');
+              w.currentRole = 'Director';
+              const dir24 = w._discNeedsEscalation(24, 's1');
+              w.showToast = (m) => toasts.push(String(m));
+              w._verifyApproverPin = () => { pinAsked++; return new Promise(() => {}); };
+              w._ccfTargetSerial = ''; w._pendingOverrideNotifIdx = -1; w.modalCtx = 's1';
+              w._setCCFFields(Object.assign({}, w.CF, { discountBuffer: 5 }));
+              const r = document.getElementById('ccf-appr-reason'); if (r) r.value = '';
+              w.currentRole = 'Manager'; w.confirmCustomCF();
+              const mgrBlocked = pinAsked === 0 && /cannot go below 11\.2%/.test(toasts.join('|'));
+              const note = (document.getElementById('ccf-discBuf-note') || {}).textContent || '';
+              w.currentRole = 'Director'; w.confirmCustomCF();
+              const dirNeedsReason = pinAsked === 0 && /reason is required/.test(toasts.join('|'));
+              if (r) r.value = 'Matching the client budget'; w.confirmCustomCF();
+              const dirAllowed = pinAsked === 1;
+              w._setCCFFields(Object.assign({}, w.CF, { discountBuffer: 12 })); w.currentRole = 'Manager'; w.confirmCustomCF();
+              const okAbove = pinAsked === 2;
+              return { limit: +w._discTopAuthPct('s1').toFixed(2), kOk: Math.abs(k - (p.discAmt / sub)) < 1e-9 && Math.abs(k * sub / p.preDisc - 0.1) < 1e-6,
+                       min: w._fmtPctUp(w._discBufMinPct(0.1)), mgr23, mgr24, dir24, mgrBlocked, note: /11\.2%/.test(note), dirNeedsReason, dirAllowed, okAbove,
+                       fabOnly: (svc.value = 'Fabrication only', w.recalc(), w._discShareOfPCalc(w._pCalc) > 0 && !w._pCalc.ni) };
+            } finally {
+              Object.assign(w, { currentRole: keep.role, showToast: keep.toast, _verifyApproverPin: keep.pin, _ccfTargetSerial: keep.tgt, _pendingOverrideNotifIdx: keep.idx });
+              w.CF.discountBuffer = keep.buf; w.qDiscPct = 0; w.qDiscApproved = false;
+              if (svc && keepSvc != null) svc.value = keepSvc;
+              try { w.closeModal && w.closeModal('ov-custom-cf'); } catch (e) {}
+            }
+          },
+          { limit: 23.08, kOk: true, min: '11.2%', mgr23: false, mgr24: true, dir24: false, mgrBlocked: true, note: true, dirNeedsReason: true, dirAllowed: true, okAbove: true, fabOnly: true });
+      }
       /* 2026-12-03: a site visit deduction only counts when it points to a real, issued,
          site-visit-only quotation of the same client, not already deducted elsewhere. No typed amount. */
       if (typeof window._svCreditLookup === 'function') {
@@ -8884,6 +8930,12 @@ const PROFILES = {
           const src = window.act.toString();
           return { pendingOnly: /\.eq\('status','pending'\)\.select\('id'\)/.test(src), noRowsHandled: /already handled elsewhere/.test(src) };
         }, { pendingOnly: true, noRowsHandled: true });
+      if (typeof window.ovrBufMin === 'function')
+        check('ovrBufMin / act: the phone keeps the discount buffer above what covers a given discount, and limits discounts above the buffer to Director/Admin', () => {
+          const src = window.act.toString();
+          return { min: window.pctUp(window.ovrBufMin({ ni: true, discPct: 10, mssiRate: 0, desRate: 0 })), fabOnly: window.ovrBufMin({ ni: false, discPct: 10 }),
+                   discLimit: /DEC\.topAuthPct/.test(src) && /isTopAuth\(\)/.test(src), bufLimit: /ovrBufMin\(OVR\)/.test(src) };
+        }, { min: '11.2%', fabOnly: 0, discLimit: true, bufLimit: true });
       if (typeof window.watchRequest === 'function')
         check('watchRequest: the open request is watched live and redrawn when it changes', () => {
           const src = window.watchRequest.toString();

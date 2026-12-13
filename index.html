@@ -2753,6 +2753,7 @@ Everything not in the file is removed. To add a few items instead, use the save 
           <div>
             <label class="fld">Discount buffer (%) <span id="ccf-def-discBuf" style="font-size:10px;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0"></span></label>
             <input type="number" id="ccf-discBuf" style="height:32px" oninput="_ccfUpdateProfit()">
+            <div id="ccf-discBuf-note" style="font-size:11px;margin-top:3px;line-height:1.35"></div>
           </div>
           <div>
             <label class="fld">Material margin in price (%) <span id="ccf-def-matMargin" style="font-size:10px;color:var(--muted);font-weight:400;text-transform:none;letter-spacing:0"></span></label>
@@ -6429,9 +6430,11 @@ function findApproverForSelf() {
 // not by mistake. Rommel, 2026-10-27, after Stiffany asked why her discount went to Kathleen.
 function _apprRouteReason(type,data,appr){
   var thr=CF.discountEscalationThreshold||10, pct=parseFloat(data&&data.discPct)||0;
-  if(type!=='discount'||pct<=thr||!appr||!appr.email) return '';
+  var top=type==='discount'&&_discNeedsTopAuth(pct,data&&data.ctx);
+  if(type!=='discount'||(pct<=thr&&!top)||!appr||!appr.email) return '';
   var esc=findEscalatedDiscountApprover();
   if(!esc||String(esc.email).toLowerCase()!==String(appr.email).toLowerCase()) return '';
+  if(top) return 'A discount above '+_discTopAuthText(data&&data.ctx)+' uses up the whole discount buffer and cuts into the price without it, so this '+pct+'% request needs a Director or Admin. ';
   return 'Discounts above '+thr+'% need approval from '+(esc.pos==='Director'?'a Director':'top management')+', so this '+pct+'% request skips the usual approver. ';
 }
 function findEscalatedDiscountApprover(){
@@ -6466,7 +6469,7 @@ function _canonCompany(co){
 // since any user can request a pause on an order that may belong to a different company than
 // theirs, and routing must go to that COMPANY's approver, not whoever happens to be signed in.
 function findApproverForAction(type, data, coOverride) {
-  if(type==='discount'&&data&&(parseFloat(data.discPct)||0)>(CF.discountEscalationThreshold||10)){
+  if(type==='discount'&&data&&((parseFloat(data.discPct)||0)>(CF.discountEscalationThreshold||10)||_discNeedsTopAuth(data.discPct,data.ctx))){
     var esc=findEscalatedDiscountApprover();
     if(esc) return esc;
     // No Director/Admin at all — fall through to normal routing below rather than block the request
@@ -13025,9 +13028,53 @@ function _syncDiscInputUI(){
 // this decision belongs to a Director, so a Manager is routed like anyone else instead of
 // self-approving. Director/Admin are exempt — they ARE the escalation target, so forcing them
 // to route a request to themselves would be circular.
-function _discNeedsEscalation(d){
-  return currentRole==='Manager'&&(parseFloat(d)||0)>(CF.discountEscalationThreshold||10);
+function _discNeedsEscalation(d,ctx){
+  if(_isTopAuthRole()) return false;
+  return (parseFloat(d)||0)>(CF.discountEscalationThreshold||10)||_discNeedsTopAuth(d,ctx);
 }
+// ── Discount vs discount buffer (Rommel, 2026-12-13) ───────────────────────────────────────
+// The buffer is added on the price BEFORE it; a discount comes off the price AFTER it. So a 30%
+// buffer covers a discount of 30/130 = 23.1%, not 30%. Past that the discount cuts into the price
+// without the buffer, which only a Director or Admin (Head of Plant Operations) may approve.
+// The limit is the same whatever the discount applies to (everything, or services only): what
+// changes with the scope is how much money it moves, which the override note works out.
+function _isTopAuthRole(){ return currentRole==='Admin'||currentRole==='Director'; }
+function _discCushionPct(buf){ buf=Number(buf)||0; return buf>0?buf/(100+buf)*100:0; }
+// serial: the quotation the discount is for. A buffer lowered by an override on THAT quotation
+// covers less, so the limit drops with it -- but only when it is the one open here, since another
+// quotation's override is not loaded.
+function _discTopAuthPct(ctx,serial){
+  var g=Number(CF.discountBuffer)||0;
+  if(g<=0) return Infinity;              // no buffer configured at all -> this rule has nothing to protect
+  var buf=g;
+  var open=!serial||_serialRoot(String(serial))===_serialRoot(String(qBaseSerial||qSerial||''));
+  if(open){
+    var svc=el('cl-service')?el('cl-service').value:'';
+    var ov=(ctx==='fq')?(fqCustomCFApproved&&fqCustomCF):(qCustomCFApproved&&qCustomCF);
+    if(svc.indexOf('Installation')>=0&&ov&&ov.discountBuffer!=null) buf=Math.min(g,Number(ov.discountBuffer)||0);
+  }
+  return _discCushionPct(buf);
+}
+function _discNeedsTopAuth(d,ctx,serial){ return (parseFloat(d)||0)>_discTopAuthPct(ctx,serial)+1e-9; }
+function _fmtPct1(v){ return (Math.floor(v*10+1e-9)/10).toFixed(1)+'%'; }
+function _discTopAuthText(ctx,serial){
+  var t=_discTopAuthPct(ctx,serial);
+  return isFinite(t)?_fmtPct1(t):'';
+}
+// Lowest discount buffer that still covers the discount already approved. k is the discount as a
+// share of the price before commissions; the buffer added on the amount before it must at least
+// equal it: b >= k/(1-k). Whole-quotation 10% -> 11.1%; services-only discounts give a smaller k.
+function _discBufMinPct(k){ if(!(k>0)) return 0; if(k>=1) return Infinity; return k/(1-k)*100; }
+function _discShareOfPCalc(p){
+  p=p||{};
+  var sub=(p.preDisc||0)-(p.mssiCommAmt||0)-(p.designerCommAmt||0);
+  return (sub>0&&p.discAmt>0)?p.discAmt/sub:0;
+}
+function _discTopAuthWarn(d,ctx){
+  if(!_discNeedsTopAuth(d,ctx)) return '';
+  return ' This is above the '+_discTopAuthText(ctx)+' the discount buffer covers, so it cuts into the price without the buffer. Only a Director or Admin may approve it, and a reason is required.';
+}
+function _fmtPctUp(v){ return (Math.ceil(v*10-1e-9)/10).toFixed(1)+'%'; }
 // A discount/override REQUEST (routed to someone else for approval, via submitApprovalRequest) is
 // filed under whatever serial exists at that moment. Before the quotation's first save there is no
 // real serial — only a temporary draft key — and a request filed then can never be traced back to
@@ -13092,17 +13139,21 @@ function onDiscRequest() {
   modalCtx='s1';
   var d=parseFloat(el("disc-inp").value);
   if(!d||d<=0){alert("Enter a valid discount %."); return;}
-  el("disc-desc").textContent="A discount of "+d+"% has been requested. Approval required.";
-  if(isApprover()&&!_discNeedsEscalation(d)){ _pinModalApprover=findApproverForSelf(); _openPinModal("ov-disc","disc-pin","disc-err"); }
+  el("disc-desc").textContent="A discount of "+d+"% has been requested. Approval required."+_discTopAuthWarn(d,'s1');
+  if(isApprover()&&!_discNeedsEscalation(d,'s1')){ _pinModalApprover=findApproverForSelf(); _openPinModal("ov-disc","disc-pin","disc-err"); }
   else { if(!_requireSavedForRequest()) return; openSendRequest('discount',{discPct:d,ctx:'s1'}); }
 }
 function confirmDisc() {
   _verifyApproverPin((el("disc-pin")||{}).value||'').then(function(ok){
-    if(!ok){el("disc-err").style.display="block";return;}
+    if(!ok){el("disc-err").textContent="Incorrect PIN.";el("disc-err").style.display="block";return;}
     // Also silent before 2026-08-16. The percentage is read here rather than inside the branches
     // so the log line is identical whichever stage approved it.
     var _r=_reasonOf('disc-reason'), _ctx=modalCtx;
     var _dp=parseFloat((el(_ctx==='fq'?'fq-disc-inp':'disc-inp')||{}).value)||0;
+    var _top=_discNeedsTopAuth(_dp,_ctx);
+    if(_top&&!_isTopAuthRole()){ showToast('A discount above '+_discTopAuthText(_ctx)+' needs a Director or Admin.'); return; }
+    if(_top&&!_r){ var _re=el('disc-err'); if(_re){ _re.textContent='A reason is required: this discount is above '+_discTopAuthText(_ctx)+' and cuts into the price without the buffer.'; _re.style.display='block'; } return; }
+    if(_top) _r=(_r?_r+' ':'')+'[Above the '+_discTopAuthText(_ctx)+' discount limit — cuts into the price without the buffer.]';
     _evidenceCommit('disc',qBaseSerial||qSerial,function(att){
       logActivity('Discount of '+_dp+'%'+(_discScopeOn()?' on '+_discScopeLabel()+' only':' on the whole quotation')
         +' approved by '+((gUser&&gUser.name)||currentRole)
@@ -14417,6 +14468,7 @@ function _ccfUpdateProfit(){
   _ccfProfitTimer=setTimeout(_ccfUpdateProfitNow,180);
 }
 function _ccfUpdateProfitNow() {
+  _ccfBufCheck=null; var _bn=el('ccf-discBuf-note'); if(_bn) _bn.innerHTML='';
   var isFq=(modalCtx==='fq');
   var cfObj=_readCCFFields();
   var snap=null, fromModel=false;
@@ -14448,7 +14500,8 @@ function _ccfUpdateProfitNow() {
     }
     var _r=_ccfEval(_m,cfObj);
     // Same shape _ccfReadPCalc returns, so the panel below paints from one code path either way.
-    snap={grand:_r.grand, vatAmt:_r.grand-_r.exVat, exVat:_r.exVat, rawCost:_r.cost};
+    snap={grand:_r.grand, vatAmt:_r.grand-_r.exVat, exVat:_r.exVat, rawCost:_r.cost,
+          ni:!!_m.ni, discK:(_m.discPct||0)/100*(1+(_m.mssiRate||0)+(_m.desRate||0)), fromModel:true};
     fromModel=true;
   }
   // Apply → recalc → read → restore. Restoring runs the real recalc a second time, so the page
@@ -14482,6 +14535,40 @@ function _ccfUpdateProfitNow() {
   if(gsEl) gsEl.textContent=(snap.vatAmt>0?('incl. VAT '+fmtMoney(snap.vatAmt)):'no VAT on this quotation')
     +(fromModel?' · from the request':'');
   _ccfPaintMhLines(fromModel?null:snap.mh, estProfit);
+  _ccfPaintBufNote(snap, cfObj);
+}
+// The note under Discount buffer, and the limit confirmCustomCF enforces (Rommel, 2026-12-13):
+// once a discount is given, the buffer must still cover it, or the discount eats into the price
+// without the buffer. Worked out from the discount's actual peso amount, so a discount on
+// services only allows a much lower buffer than the same % on everything.
+var _ccfBufCheck=null;
+function _ccfPaintBufNote(snap,cfObj){
+  var w=el('ccf-discBuf-note'); _ccfBufCheck=null; if(!w||!snap) return;
+  var buf=Number(cfObj&&cfObj.discountBuffer)||0;
+  if(!snap.ni){
+    w.innerHTML='<span style="color:var(--text2)">Fabrication only \u2014 no discount buffer is applied here, so any discount comes straight out of the price.</span>';
+    return;
+  }
+  var k=snap.discK||0;
+  if(!(k>0)){
+    w.innerHTML='<span style="color:var(--text2)">No discount given yet. A '+buf+'% buffer covers a discount of up to '+_fmtPct1(_discCushionPct(buf))+'.</span>';
+    return;
+  }
+  var min=_discBufMinPct(k);
+  if(!isFinite(min)){ w.innerHTML=''; return; }
+  _ccfBufCheck={min:min};
+  var what=snap.fromModel
+    ?'The approved discount ('+(+(k*100).toFixed(1))+'% of the price)'
+    :'A '+(+snap.discPct)+'% discount'+(snap.discScopeLabel?' on '+escHtml(snap.discScopeLabel)+' only':'');
+  var g=Number(CF.discountBuffer)||0;
+  var over=(min>g+1e-9)?' That is more than the global '+g+'%, so the discount itself is already past the limit.':'';
+  if(buf<min-1e-9){
+    w.innerHTML='<span style="color:var(--coral);font-weight:600"><i class="ti ti-alert-triangle"></i> '+what
+      +' is already given. Keep the discount buffer at <b>'+_fmtPctUp(min)+'</b> or higher \u2014 below that the discount cuts into the price without the buffer.'
+      +over+' Only a Director or Admin can save this, with a reason.</span>';
+  } else {
+    w.innerHTML='<span style="color:var(--text2)">'+what+' is already given. Keep the discount buffer at <b>'+_fmtPctUp(min)+'</b> or higher.'+over+'</span>';
+  }
 }
 // Materials and hardware margin on their own lines (Rommel, 2026-12-03: "seeing profit for materials
 // and hardware in the override wouldn't hurt"). Part of the profit above, not added to it — except
@@ -14568,7 +14655,9 @@ function _ccfReadPCalc(){
     vatAmt: p.vatAmt||0,
     exVat:  (p.grand||0)-(p.vatAmt||0),
     rawCost:_directCostFromPCalc(p),
-    mh:_mhLiveSummary()
+    mh:_mhLiveSummary(),
+    ni:!!p.ni, discK:_discShareOfPCalc(p), discPct:p.discPct||0,
+    discScopeLabel:p.discScoped?(p.discScopeLabel||''):''
   };
 }
 // The open quotation's material/hardware margin, for the override panel. Carcass mode's lives inside
@@ -14658,6 +14747,7 @@ function _apprDecisionContext(type,data){
   if(type==='discount'){
     d.requested=data.discPct||0;
     d.counter=_apprCounterTable(ctx);
+    var _tp=_discTopAuthPct(ctx); if(isFinite(_tp)) d.topAuthPct=+_tp.toFixed(4);   // phone enforces the same limit
   }
   if(type==='override'){
     // null when the closed form could not be proved against the engine — the phone then sends
@@ -14855,6 +14945,19 @@ function _readCCFFields() {
   };
 }
 function confirmCustomCF() {
+  // The note is refreshed on a debounce; work it out now so the limit is never a stale one.
+  _ccfUpdateProfitNow();
+  var _bc=_ccfBufCheck, _bv=Number((_readCCFFields()||{}).discountBuffer)||0;
+  var _below=!!(_bc&&_bv<_bc.min-1e-9);
+  if(_below&&!_isTopAuthRole()){
+    showToast('The discount buffer cannot go below '+_fmtPctUp(_bc.min)+' on this quotation \u2014 a discount is already given. Only a Director or Admin can set it lower.');
+    return;
+  }
+  if(_below&&!_reasonOf('ccf-appr-reason')){
+    showToast('A reason is required to set the discount buffer below '+_fmtPctUp(_bc.min)+'.');
+    var _rf=el('ccf-appr-reason'); if(_rf) _rf.focus();
+    return;
+  }
   _verifyApproverPin((el("ccf-pin")||{}).value||'').then(function(ok){
     if(!ok){var e=el("ccf-err");if(e)e.style.display="block";return;}
     var cfObj=_readCCFFields();
@@ -14871,7 +14974,9 @@ function confirmCustomCF() {
     var _tgt=_ccfTargetSerial, _rr=_reasonOf('ccf-appr-reason');
     _evidenceCommit('ccf',_tgt||qBaseSerial||qSerial,function(att){
       logActivity('Cost factor override applied'+(_tgt?' to '+_tgt:'')
-        +' by '+((gUser&&gUser.name)||currentRole)+'.'+_reasonSuffix(_rr), _tgt||undefined, att);
+        +' by '+((gUser&&gUser.name)||currentRole)+'.'
+        +(_below?' Discount buffer set to '+_bv+'%, below the '+_fmtPctUp(_bc.min)+' that covers the discount already given.':'')
+        +_reasonSuffix(_rr), _tgt||undefined, att);
     });
     // If actioning a routed override request, mark it approved, persist it to the TARGET
     // quotation, and notify the requester.
@@ -21146,6 +21251,18 @@ function doApprovalAction(idx, action, src) {
   if(!_may.ok){
     showToast('This one is '+(_may.routedTo||'someone else')+'\u2019s to decide. If they are away, set a delegate or re-route it.');
     return;
+  }
+  // Above the discount the buffer covers, only a Director or Admin decides -- not their delegate --
+  // and always with a reason (Rommel, 2026-12-13). Rejecting is never blocked.
+  var _nq=NOTIFS[idx];
+  if(_nq&&_nq.type==='discount'&&(action==='approved'||action==='countered')){
+    var _dv=action==='countered'?(parseFloat((el('appr-disc')||{}).value)||_nq.reqDisc||0):(_nq.reqDisc||0);
+    if(_discNeedsTopAuth(_dv,_nq.ctx,_nq.serial)){
+      var _lim=_discTopAuthText(_nq.ctx,_nq.serial);
+      if(!_isTopAuthRole()){ showToast('A discount above '+_lim+' cuts into the price without the buffer \u2014 only a Director or Admin may approve or counter at that level.'); return; }
+      var _rq=src.reason!=null?src.reason:_reasonOf('appr-reason');
+      if(!_rq){ showToast('A reason is required: '+_dv+'% is above the '+_lim+' the discount buffer covers.'); return; }
+    }
   }
   var pin=src.pin!=null?src.pin:(el("appr-pin")?el("appr-pin").value:"");
   var apprSelf=findApproverForSelf(); var _prevAppr=_pinModalApprover; _pinModalApprover=apprSelf;
@@ -32418,8 +32535,8 @@ function fqOnDiscRequest() {
   modalCtx='fq';
   var d=parseFloat(el('fq-disc-inp')?el('fq-disc-inp').value:0);
   if(!d||d<=0){alert('Enter a valid discount %.'); return;}
-  var dd=el('disc-desc'); if(dd) dd.textContent='A discount of '+d+'% has been requested. Approval required.';
-  if(isApprover()&&!_discNeedsEscalation(d)){ _pinModalApprover=findApproverForSelf(); _openPinModal('ov-disc','disc-pin','disc-err'); }
+  var dd=el('disc-desc'); if(dd) dd.textContent='A discount of '+d+'% has been requested. Approval required.'+_discTopAuthWarn(d,'fq');
+  if(isApprover()&&!_discNeedsEscalation(d,'fq')){ _pinModalApprover=findApproverForSelf(); _openPinModal('ov-disc','disc-pin','disc-err'); }
   else { if(!_requireSavedForRequest()) return; openSendRequest('discount',{discPct:d,ctx:'fq'}); }
 }
 function fqResetCustomCF() {
@@ -55659,6 +55776,7 @@ var LAMI_APP_MANUAL=
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
   +'- USERS & ROLES (Settings → Users, Admin/Director only): Admin > Manager > Supervisor > Approver > Encoder > Staff > Viewer. Manager/Supervisor PIN required for non-VAT, discounts, unlock, revision, holiday-premium override. Approval Routing assigns a named approver per action type per company.\n'
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
+  +'- DISCOUNT LIMIT: the discount buffer (30%) is added before a discount and the discount comes off after, so it covers a discount of only 23.1%. A discount above 23.1% (on everything or on selected parts) needs a Director or Admin, with a reason. Once a discount is given, the cost factor override shows under Discount buffer how low the buffer may go (e.g. 10% on everything -> keep it at 11.2% or more); lower needs a Director or Admin and a reason. Fabrication-only quotations have no discount buffer at all.\n'
   +'- WHO DECIDES A REQUEST: only the person it is routed to, or the person they delegated to (during the delegation dates). Another Manager who can see it cannot decide it. Admin or Director can press **Re-assign** on a pending request to give it to someone else (e.g. the approver is on leave and did not delegate), or act on it themselves when it is urgent; every such step is logged. A signature is never delegated: it names the person who signed.\n'
   +'- PHONE ALERTS: anyone who can receive a request is shown a QR code once a day until their phone alerts are on: scan it, sign in to the approval app, press Turn on notifications (iPhone: Share \u2192 Add to Home Screen first). Admins/Directors see who is still off in Settings \u2192 Approval Routing.\n'
   +'- MY DELEGATION: a Manager, Director or Admin sets their own from the account menu (initials, top right) → **My delegation**: who covers for them, From and Until dates (both optional). It stops by itself after the Until date. Admins can also set it in Settings → Users.\n'
@@ -56830,6 +56948,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-13-disc-limit', date:'13 Dec 2026', items:[
+    {id:'disc-limit', icon:'ti-shield-check', title:'Discounts above 23.1% need a Director or Admin',
+     text:'The 30% discount buffer covers a discount of up to 23.1%, not 30%. Above that, the discount cuts into the price without the buffer, so only a Director or Admin may approve it, with a reason. This applies whether the discount is on the whole quotation or on selected parts. In the cost factor override, the note under Discount buffer now shows how low the buffer can go once a discount is given; going lower needs a Director or Admin and a reason.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-12-option-service', date:'12 Dec 2026', items:[
     {id:'option-service', icon:'ti-tools', title:'Each option has its own service requirement',
      text:'Fabrication only or Fabrication with Installation is now chosen on the Quotation step, above Scope of work, and applies only to the option on screen. Each option button shows Fab only or With install. Project location stays under Client details.',
