@@ -15044,4 +15044,4 @@ and call the attention of whoever made the mistake.
   uses m.discPct). `confirmCustomCF` refuses lower unless Director/Admin + reason; logged. Phone: `ovrBufMin`, note in
   `onOverride`, limits in `act()`. Fab-only: note says no buffer. Gap: an override for a quotation that is not open
   AND whose model failed its proof has no note/limit (no figures to compute from).
-- What's new `2026-12-13-disc-limit`, Lami guide line. No training scenario yet.
+- What's new `2026-12-13-disc-limit`, Lami guide line. Training scenario **17** (`disclimit`): 25% refused by the Training Approver (scenario `decide`), 10% approved, then (approvers, Practise as requester off) the override note below/at the minimum. `tools/sim_trn17.mjs` runs it headless: 6/6, no writes outside training. Note: the sim must set CF rates itself (settings never load there).
