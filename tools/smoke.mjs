@@ -8708,6 +8708,23 @@ const PROFILES = {
           },
           { b3: 3, a1: 1, same: true, none: 'none', triplestar: 'none', jobNone: 'none', wood: 'length' });
       }
+      /* 2026-12-14: a sent quotation, unlocked and locked again, asks before a new cutting LAYOUT
+         replaces its Job Order. The layout-free signature ignores layouts and board counts only. */
+      if (typeof window._joSigNoLayout === 'function') {
+        check('Re-lock of a sent quotation: layout-only change is detected, a part change is not, unlock marks it sent',
+          () => {
+            const w = window, d = { bander: 'trimmer', optionLabel: '', parts: [{ p: 'P1', L: 700, W: 400, boardOf: ['a · board 1/4'] }],
+              boards: [{ material: 'PB', color: 'White', thickness: 18, boardsNeeded: 4, layout: [[1]] }], hardware: [], holes: [] };
+            const lay = JSON.parse(JSON.stringify(d)); lay.boards[0].boardsNeeded = 3; lay.boards[0].layout = [[2]]; lay.parts[0].boardOf = ['a · board 1/3'];
+            const part = JSON.parse(JSON.stringify(d)); part.parts[0].L = 705;
+            const st = { sentStatus: 'Shared via Viber', locked: true };
+            const keep = w.qSentBeforeUnlock;
+            w.qSentBeforeUnlock = true; const saved = w.getFullQuotationState().sentBeforeUnlock; w.qSentBeforeUnlock = keep;
+            return { layoutOnly: w._joSigNoLayout(d) === w._joSigNoLayout(lay), fullDiffers: w._joSig(d) !== w._joSig(lay),
+              partDiffers: w._joSigNoLayout(d) !== w._joSigNoLayout(part), wasSent: w._wasSent(st.sentStatus), notSent: w._wasSent('Not sent'), saved };
+          },
+          { layoutOnly: true, fullDiffers: true, partDiffers: true, wasSent: true, notSent: false, saved: true });
+      }
       /* 2026-12-13: new quotations put the fabrication contingency in the QUANTITY (rounded up per
          item), keep the buffers in the RATE, and print a minimum charge on its own service line. Old
          quotations (qQtyMk false) price exactly as before. Real quantities stay in the quotation. */

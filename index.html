@@ -2986,8 +2986,8 @@ Everything not in the file is removed. To add a few items instead, use the save 
     <div class="modal-head"><h3 id="ov-confirm-title"><i class="ti ti-alert-triangle" style="color:var(--amber)"></i> Confirm</h3></div>
     <div class="modal-body"><p id="ov-confirm-msg" style="font-size:14px;white-space:pre-wrap;color:var(--text);margin:0"></p></div>
     <div class="modal-foot" style="display:flex;gap:10px;justify-content:flex-end;padding:14px 18px">
-      <button class="btn" onclick="_confirmCancel()">Cancel</button>
-      <button class="btn btn-primary" onclick="_confirmOk()">OK</button>
+      <button class="btn" id="ov-confirm-no" onclick="_confirmCancel()">Cancel</button>
+      <button class="btn btn-primary" id="ov-confirm-yes" onclick="_confirmOk()">OK</button>
     </div>
   </div>
 </div>
@@ -3730,6 +3730,9 @@ var qSignatures = {};   // { prepared:{name,email,role,img,at}, checked:{...}, n
 // The .Rn suffix is only STAMPED when it is locked again, so a draft in progress
 // never displays a revision number for a version no client has seen.
 var qRevisionPending = false;
+// True once a quotation already SENT to the client is unlocked; at the next lock the app asks
+// before a new cutting layout replaces the Job Order (Rommel, 2026-12-14). Cleared after that lock.
+var qSentBeforeUnlock = false;
 // Set once an order-pause request against this quotation's linked order is APPROVED (never on a
 // merely-pending request) — {active:true, orderId, reason, approvedBy, approvedAt}, or null. Read
 // by updateLockUI/updateFQLockUI/_lockGateOk to block editing until Resume is pressed on the order.
@@ -7914,7 +7917,7 @@ function initQuotation() {
   // Neither was cleared before, so a new quotation started right after revising one
   // inherited the old "Revised from:" line on its printout, and an owed revision
   // would have stamped .R1 onto a brand-new serial.
-  qRevisedFrom=''; qRevisionPending=false; qSignatures={}; qSigBaseTotal=null; qAdditionalFrom='';
+  qRevisedFrom=''; qRevisionPending=false; qSentBeforeUnlock=false; qSignatures={}; qSigBaseTotal=null; qAdditionalFrom='';
   qOrderPausedInfo=null;
   var _bR=el('banner-revised'); if(_bR){ _bR.style.display='none'; _bR.textContent=''; }
   // Baseline the change log against the empty quotation, so building it up is
@@ -16651,6 +16654,7 @@ function _refreshOpenQuotationLockState(){
       if(_ao) _ao.locked=qLocked;
       qSentStatus=state.sentStatus||'';
       qRevisionPending=!!state.revisionPending;
+  qSentBeforeUnlock=!!state.sentBeforeUnlock;
       qClientApproved=!!state.clientApproved; qClientApprovedAt=state.clientApprovedAt||'';
       qApproved=!!state.approved; qInitApprovedAt=state.initApprovedAt||'';
       changed=true;
@@ -20024,6 +20028,7 @@ function _applyApprovedRequest(notif){
     // this path never did, which is why .R1 has never appeared for anyone but an approver who
     // unlocks via the PIN. Measured 2026-08-15: 53 of 71 unlocks came through this route.
     qRevisionPending=true;
+    if(_wasSent(ctx==='fq'?fqSentStatus:qSentStatus)) qSentBeforeUnlock=true;
     if(ctx==='fq'){
       fqLocked=false; fqSentStatus=''; fqSentAt='';
       _thawRatesVisible('unlock approved',2);
@@ -20162,7 +20167,7 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
   else if(type==='unlock') mutate=ctx==='fq'
     // revisionPending: the same revision the on-screen path now owes, carried on the saved state
     // so it survives to whenever the quotation is next opened and re-locked.
-    ?function(s){ s.fqLocked=false; s.fqSentStatus=''; s.fqSentAt=''; s.fqClientApproved=false; s.fqClientApprovedAt=''; s.revisionPending=true;
+    ?function(s){ if(_wasSent(s.fqSentStatus)) s.sentBeforeUnlock=true; s.fqLocked=false; s.fqSentStatus=''; s.fqSentAt=''; s.fqClientApproved=false; s.fqClientApprovedAt=''; s.revisionPending=true;
       _clearSignaturesInState(s); }
     // _iqApprovedEditBlocked's gate is clientApproved||approved -- this used to clear neither,
     // so an unlock approved from another session (e.g. a phone) never actually reopened Stage 1:
@@ -20170,7 +20175,7 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
     // even though this exact unlock had just been approved. Confirmed on QT-C00000006
     // (2026-08-27): Allan approved unlock from his phone, and Stephanie was still refused three
     // more times until Rommel used the Admin-only "Undo client approval" as a workaround.
-    :function(s){ s.locked=false; s.sentStatus=''; s.sentAt=''; s.revisionPending=true;
+    :function(s){ if(_wasSent(s.sentStatus)) s.sentBeforeUnlock=true; s.locked=false; s.sentStatus=''; s.sentAt=''; s.revisionPending=true;
       s.clientApproved=false; s.clientApprovedAt=''; s.approved=false; s.initApprovedAt='';
       _unlockActiveOptionInState(s); _clearSignaturesInState(s); };
   if(!mutate){ if(callback) callback(false); return; }
@@ -30085,6 +30090,7 @@ function confirmUnlock() {
   // not a new version yet, it is an unfinished edit, and showing .R1 on a draft
   // would put a revision number on something no client has ever seen.
   qRevisionPending=true;
+  if(_wasSent(modalCtx==='fq'?fqSentStatus:qSentStatus)) qSentBeforeUnlock=true;
   if(modalCtx==='fq'){
     fqLocked=false; fqSentStatus="";
     _thawRatesVisible('Final Quotation unlocked',2);
@@ -31986,9 +31992,13 @@ function _infoModal(title,html){
   var b=el('ov-info-body'); if(b) b.innerHTML=html;
   openModal('ov-info');
 }
-function _confirm(msg,onOk,onCancel){
+function _confirm(msg,onOk,onCancel,labels){
   var msgEl=el('ov-confirm-msg');
   if(msgEl) msgEl.textContent=msg;
+  // labels {ok,cancel}: button words for this question only; reset for the next one.
+  var y=el('ov-confirm-yes'), n=el('ov-confirm-no');
+  if(y) y.textContent=(labels&&labels.ok)||'OK';
+  if(n) n.textContent=(labels&&labels.cancel)||'Cancel';
   _confirmQueue={ok:onOk,cancel:onCancel};
   openModal('ov-confirm');
 }
@@ -43936,7 +43946,7 @@ function getFullQuotationState(){
     // line on the printout, so it was silently lost whenever a quotation was
     // reopened; revisionPending is the unlock-owes-a-revision flag, which has to
     // survive a save or a draft reopened tomorrow would lock without its revision.
-    revisedFrom:qRevisedFrom, revisionPending:qRevisionPending, additionalFrom:qAdditionalFrom,
+    revisedFrom:qRevisedFrom, revisionPending:qRevisionPending, sentBeforeUnlock:qSentBeforeUnlock, additionalFrom:qAdditionalFrom,
     signatures:JSON.parse(JSON.stringify(qSignatures||{})), sigBaseTotal:qSigBaseTotal,
     // Round-tripped so an ordinary save (an Admin override, or anything else that can still touch
     // a paused quotation) never drops the pause -- the approval that set it lives in Sheets/Supabase
@@ -44357,6 +44367,7 @@ function restoreFullQuotationState(state){
   qQtyMk=!!state.qtyMk;   // absent on every quotation saved before 2026-12-13 -> the old method
   qDetailPrintOk=!!state.detailPrintOk; _printModeFor='';
   qRevisionPending=!!state.revisionPending;
+  qSentBeforeUnlock=!!state.sentBeforeUnlock;
   qSignatures=state.signatures?JSON.parse(JSON.stringify(state.signatures)):{};
   qSigBaseTotal=(state.sigBaseTotal!=null)?state.sigBaseTotal:null;
   qOrderPausedInfo=(state.orderPaused&&state.orderPaused.active)?JSON.parse(JSON.stringify(state.orderPaused)):null;
@@ -48014,6 +48025,15 @@ function _joPmesPart(name){
 }
 // What a Job Order says about the job — everything except its own number, version, date and
 // barcodes (which embed the number). Two reservations with the same signature are the same job.
+// _joSig without the cutting layout: same parts, holes, hardware and board types — only how the
+// pieces sit on the boards (and so how many boards) may differ.
+function _joSigNoLayout(d){
+  if(!d) return '';
+  return _canonicalJson({b:d.bander,o:d.optionLabel,
+    p:(d.parts||[]).map(function(p){ var q={}; for(var k in p) if(k!=='barcodes'&&k!=='scan'&&k!=='sku'&&k!=='boardOf') q[k]=p[k]; return q; }),
+    bo:(d.boards||[]).map(function(x){ return [x.material,x.color,x.thickness]; }),
+    h:d.hardware,ho:d.holes});
+}
 function _joSig(d){
   if(!d) return '';
   return _canonicalJson({b:d.bander,o:d.optionLabel,
@@ -48445,7 +48465,7 @@ function _reserveJobOrder(stage){
       return null;   // no cutting list on this quotation
     }
     // Each reserve supersedes the one before, so only the newest few rows can still be live.
-    return _joOptionRows(base,optId,'id,version,status,jo_number,option_id,data').then(function(r){
+    return _joOptionRows(base,optId,'id,version,status,jo_number,option_id,board_count,data').then(function(r){
       if(r.error) throw r.error;
       var rows=r.data||[], v=rows.reduce(function(m,x){ return Math.max(m,+x.version||0); },0)+1, jo=_joNumber(base,optId,v);
       var bander=an.result._bander||prodSettings.banderType||'trimmer';
@@ -48474,6 +48494,26 @@ function _reserveJobOrder(stage){
           return top.jo_number;
         });
       }
+      // Sent to the client, unlocked, locked again, and only the cutting LAYOUT differs (the
+      // optimizer improved, nothing on the list changed): ask before replacing the Job Order.
+      if(top&&qSentBeforeUnlock&&!_reserveJobOrder._layoutAsked&&_joSigNoLayout(topData)===_joSigNoLayout(data)){
+        var oldB=+top.board_count||(topData.boardCount||0), newB=data.boardCount||0;
+        return new Promise(function(res){
+          _confirm('This quotation was already sent to the client and has a Job Order ('+top.jo_number+').\n\n'
+            +'Its cutting list is unchanged, but the board layout now comes out differently: '+oldB+' board'+(oldB===1?'':'s')+' now → '+newB+' with the new layout.\n\n'
+            +'Use the new layout (a new Job Order version), or keep the current Job Order? Prices and the quotation lines are not changed either way.',
+            function(){ qSentBeforeUnlock=false; _reserveJobOrder._layoutAsked=true;
+              logActivity('Job Order: new cutting layout chosen after re-lock ('+oldB+' → '+newB+' boards).',base);
+              res(_reserveJobOrder(stage).then(function(x){ _reserveJobOrder._layoutAsked=false; return x; }));
+              try{ gSaveQuotation(); }catch(e){} },
+            function(){ qSentBeforeUnlock=false;
+              logActivity('Job Order '+top.jo_number+' kept after re-lock — new cutting layout ('+newB+' boards) not used.',base);
+              try{ gSaveQuotation(); }catch(e){}
+              res(top.status==='reserved'&&fqClientApproved?_markJobOrderReady().then(function(){ return top.jo_number; }):top.jo_number); },
+            {ok:'Use the new layout',cancel:'Keep the current Job Order'});
+        });
+      }
+      if(qSentBeforeUnlock&&!_reserveJobOrder._layoutAsked){ qSentBeforeUnlock=false; try{ gSaveQuotation(); }catch(e){} }
       var live=liveRows.map(function(x){return x.id;});
       var sup=live.length?_joTable().update({status:'superseded',superseded_at:new Date().toISOString(),
         status_note:'replaced by '+jo}).in('id',live):Promise.resolve({});
@@ -57313,6 +57353,9 @@ var WHATS_NEW=[
   {id:'2026-12-14-no-grain', date:'14 Dec 2026', items:[
     {id:'no-grain', icon:'ti-arrows-exchange', title:'Cutting list: No grain, and fewer boards',
      text:'Job grain on the Cutting List has a new choice, No grain — turn freely, for plain boards whose colour name the app does not recognise; a row can also say N in its own Grain box. The board optimizer now tries many more ways to lay the pieces out, so some jobs need one board less than before.',
+     show:'quotations'},
+    {id:'relock-layout', icon:'ti-replace', title:'Re-locking a sent quotation asks before changing its Job Order',
+     text:'When a quotation already sent to the client is unlocked and locked again, and only the board layout would change, the app asks whether to use the new layout (a new Job Order version) or keep the current Job Order. Prices are not changed either way.',
      show:'quotations'}
   ]},
   {id:'2026-12-13-qty-markup', date:'13 Dec 2026', items:[
