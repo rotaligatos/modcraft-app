@@ -15099,3 +15099,13 @@ additional order follows its original): **contingency in the QUANTITY, buffers i
 - Not done, deliberately: carcass mode keeps contingency in the amount; By area / By cabinet type still print a
   separate minimum-charge row (only the detailed view puts it on the service line).
 - `_preview_2026-12-13/` (sample PNGs) is untracked — delete or keep, never needed in git.
+
+## What was changed on 2026-12-14 (session — No grain option, fewer boards)
+Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). Commits `5a20266` (Modcraft), PMES `6d5b77d`.
+- Job grain: **No grain — turn freely** (`S.grain='none'` → cl.grain 'N' → `_webGrainToModcraft` 'none', grainLock). Row Grain box takes N.
+- `_BOARD_WORDS` gained triplestar, star, uv, hg, world, class, depot, only, wcl, wcli, mssi, cwli, s — brand/coating words no longer lock a plain board.
+- `guillotinePackBoards`: when above the area floor, seeded restarts (`_gpackShuffles`, fixed seed = same list same layout,
+  tries = clamp(15000/n, 20..1500), swap divisors 6 and 3) then `_gpackSequential` (board-by-board best fill, lists ≤120).
+  `_gpack3Once` order may be an array. Client Triplestar parts 4→3, Warm White 2→1. 30 random jobs: never worse, no overlap,
+  ≤0.3 s per board type. ⚠ PMES `optimizer.js` `shuffles()` mirrors it (no sequential step there; its test only requires
+  Modcraft ≤ PMES). A re-lock may give a new Job Order version if the layout changes.
