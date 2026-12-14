@@ -15112,11 +15112,16 @@ Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). 
 - What's new `2026-12-14-no-grain` + Lami guide line "CUTTING LIST GRAIN" added. Smoke check "No grain option + brand words +
   optimizer restarts" (client job 3 boards, Warm White 1, same layout twice, Woodgrain stays locked).
 - Client's own layout PDF: kerf 4mm, stock trim 10mm, grain none. Modcraft still uses no trim (Rommel: the bander trims).
+- **Follow-up check (`93bfdcc`), asked "did this create issues":** two found and fixed.
+  1. Review-table corrections (`_prodComponentFieldCorrected` → `prodComputeBom`) re-packed every board type: ~1 s per
+     correction on a 600-piece, 6-colour job. `guillotinePackBoards` now keeps answers (`_gpackMemo`, last 60, key = board
+     + kerf + rotate + each piece's size/grain/ref in order; returns JSON copies so callers can't alter the kept one; work in
+     `_guillotinePackBoardsCore`). Only the changed board type is re-packed: 0.18 s. First load of a big list still ~1 s.
+  2. Cutting-list Excel upload kept only L/W in the Grain column; N / NONE / NO GRAIN now load as No grain.
+  Checked clean: no overlaps / pieces outside board / lost pieces / worse counts (30 random jobs); same layout every run;
+  woodgrain still locked; verify, scenarios 14/17/18 sims and PMES `optimizer.test.js` pass.
 
 # OPEN — added 2026-12-14 (earlier OPEN lists still stand)
 - Watch the first real cutting list with No grain chosen: board count vs what the plant actually cuts.
 - PMES defect re-plans have the restarts but not the board-by-board step; add it only if a re-plan ever uses more boards than Modcraft's plan.
 - Grain words: any other brand/coating word that wrongly locks a plain board gets added to `_BOARD_WORDS`; staff can use No grain meanwhile.
-- Follow-up check (same day): review-table corrections re-ran every board type (~1 s on a 600-piece 6-colour job).
-  `guillotinePackBoards` now memoises (`_gpackMemo`, 60 entries, JSON copies; core = `_guillotinePackBoardsCore`) → 0.18 s.
-  Excel upload now reads N/NONE/NO GRAIN. Scenario 14, 17, 18 sims and PMES optimizer test pass.
