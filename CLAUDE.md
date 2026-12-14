@@ -15109,3 +15109,11 @@ Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). 
   `_gpack3Once` order may be an array. Client Triplestar parts 4→3, Warm White 2→1. 30 random jobs: never worse, no overlap,
   ≤0.3 s per board type. ⚠ PMES `optimizer.js` `shuffles()` mirrors it (no sequential step there; its test only requires
   Modcraft ≤ PMES). A re-lock may give a new Job Order version if the layout changes.
+- What's new `2026-12-14-no-grain` + Lami guide line "CUTTING LIST GRAIN" added. Smoke check "No grain option + brand words +
+  optimizer restarts" (client job 3 boards, Warm White 1, same layout twice, Woodgrain stays locked).
+- Client's own layout PDF: kerf 4mm, stock trim 10mm, grain none. Modcraft still uses no trim (Rommel: the bander trims).
+
+# OPEN — added 2026-12-14 (earlier OPEN lists still stand)
+- Watch the first real cutting list with No grain chosen: board count vs what the plant actually cuts.
+- PMES defect re-plans have the restarts but not the board-by-board step; add it only if a re-plan ever uses more boards than Modcraft's plan.
+- Grain words: any other brand/coating word that wrongly locks a plain board gets added to `_BOARD_WORDS`; staff can use No grain meanwhile.
