@@ -15125,3 +15125,9 @@ Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). 
 - Watch the first real cutting list with No grain chosen: board count vs what the plant actually cuts.
 - PMES defect re-plans have the restarts but not the board-by-board step; add it only if a re-plan ever uses more boards than Modcraft's plan.
 - Grain words: any other brand/coating word that wrongly locks a plain board gets added to `_BOARD_WORDS`; staff can use No grain meanwhile.
+- **Re-lock question (Rommel, same day):** a quotation already SENT to the client, unlocked, then locked again asks
+  before a new cutting LAYOUT replaces its Job Order. `qSentBeforeUnlock` (state `sentBeforeUnlock`) is set by all three
+  unlock paths when that stage was sent (`_wasSent`), cleared after the next JO reservation. `_reserveJobOrder` asks
+  only when `_joSigNoLayout` (parts minus boardOf, board types without count/layout) matches the live JO; a part change
+  still makes a new version silently. `_confirm(msg,ok,cancel,{ok,cancel})` takes button words. Tested in training
+  mode: not sent → no ask; Keep → V1 kept; Use new → V2; part changed → no ask. What's new item `relock-layout`.
