@@ -15088,3 +15088,14 @@ additional order follows its original): **contingency in the QUANTITY, buffers i
   Total rounded up; quantities only; new quotations only.
 - What's new `2026-12-13-qty-markup`, Lami guide line, training scenario **18** (`detailprint`), `tools/sim_trn18.mjs` 4/4.
 - Price effect: rounding up after contingency costs a little more (test: ₱8,050 vs ₱7,700 fab-only).
+- Commit `db058e9`, live 2026-12-13 (laptop + phone).
+
+# OPEN — added 2026-12-13 session 2 (earlier OPEN lists still stand)
+- **Approval Routing → "Detailed printout" row has no approvers yet** — set one per company (Rommel), else requests
+  go to the default approver.
+- Watch the first real new quotation with installation: Summary printout, a Detailed printout request, the BOM
+  allowances, and the price vs. what the estimator expected (rounding adds a little).
+- Someone to run training scenarios 17 and 18 once in live training mode.
+- Not done, deliberately: carcass mode keeps contingency in the amount; By area / By cabinet type still print a
+  separate minimum-charge row (only the detailed view puts it on the service line).
+- `_preview_2026-12-13/` (sample PNGs) is untracked — delete or keep, never needed in git.
