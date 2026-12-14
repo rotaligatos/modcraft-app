@@ -15117,3 +15117,6 @@ Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). 
 - Watch the first real cutting list with No grain chosen: board count vs what the plant actually cuts.
 - PMES defect re-plans have the restarts but not the board-by-board step; add it only if a re-plan ever uses more boards than Modcraft's plan.
 - Grain words: any other brand/coating word that wrongly locks a plain board gets added to `_BOARD_WORDS`; staff can use No grain meanwhile.
+- Follow-up check (same day): review-table corrections re-ran every board type (~1 s on a 600-piece 6-colour job).
+  `guillotinePackBoards` now memoises (`_gpackMemo`, 60 entries, JSON copies; core = `_guillotinePackBoardsCore`) → 0.18 s.
+  Excel upload now reads N/NONE/NO GRAIN. Scenario 14, 17, 18 sims and PMES optimizer test pass.
