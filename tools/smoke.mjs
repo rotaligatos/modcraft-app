@@ -8685,6 +8685,29 @@ const PROFILES = {
           },
           { limit: 23.08, kOk: true, min: '11.2%', mgr23: false, mgr24: true, dir24: false, mgrBlocked: true, note: true, dirNeedsReason: true, dirAllowed: true, okAbove: true, fabOnly: true });
       }
+      /* 2026-12-14: Job grain "No grain" lets pieces turn; brand words (Triplestar, UV, World Class)
+         no longer lock a plain board; the optimizer's restarts get the client's 24 Triplestar parts
+         onto 3 boards (was 4). */
+      if (typeof window._gpackShuffles === 'function') {
+        check('No grain option + brand words + optimizer restarts: client job 3 boards, Warm White 1 board',
+          () => {
+            const w = window;
+            const exp = (L, g) => { const r = []; L.forEach(([a, b, q]) => { for (let i = 0; i < q; i++) r.push({ length: Math.max(a, b), width: Math.min(a, b), grain: g, ref: r.length }); }); return r; };
+            const B = [[395,1056,2],[328,1048,4],[364,330,4],[672,445,2],[330,498,2],[898,497,1],[497,1816,1],[580,498,2],[578,708,2],[53,864,1],[398,497,1],[580,864,1],[562,864,1]];
+            const A = [[98,364,2],[864,98,2],[364,248,1],[864,248,1],[864,674,1],[364,1014,2],[98,1816,2],[98,464,2]];
+            const rB = w.guillotinePackBoards(exp(B, 'none'), 1220, 2440, 3.2, true);
+            const rA = w.guillotinePackBoards(exp(A, 'none'), 1220, 2440, 3.2, true);
+            const rB2 = w.guillotinePackBoards(exp(B, 'none'), 1220, 2440, 3.2, true);
+            return {
+              b3: rB.boardsNeeded, a1: rA.boardsNeeded, same: JSON.stringify(rB.layout) === JSON.stringify(rB2.layout),
+              none: w._webGrainToModcraft('N'),
+              triplestar: w._prodPieceGrain({ grain: 'length', grainLock: false, material: 'Triplestar UV Real White Plywood 4X8 18mm HIGH GLOSS/MATTE' }),
+              jobNone: w._prodPieceGrain({ grain: 'none', grainLock: true, material: 'Acacia Woodgrain PB' }),
+              wood: w._prodPieceGrain({ grain: 'length', grainLock: false, material: 'Acacia Woodgrain PB 18mm' })
+            };
+          },
+          { b3: 3, a1: 1, same: true, none: 'none', triplestar: 'none', jobNone: 'none', wood: 'length' });
+      }
       /* 2026-12-13: new quotations put the fabrication contingency in the QUANTITY (rounded up per
          item), keep the buffers in the RATE, and print a minimum charge on its own service line. Old
          quotations (qQtyMk false) price exactly as before. Real quantities stay in the quotation. */
