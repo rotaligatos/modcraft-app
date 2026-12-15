@@ -5816,6 +5816,35 @@ const PROFILES = {
             w.loadQuotationJson = saved.loadFn; w.updateLockUI = saved.u1; w.updateFQLockUI = saved.u2; w.updateSentStatus = saved.u3; w._updateQStatusBadge = saved.u4;
           }
         }, { otherOption: true, sameOption: false, optFlag: false });
+      /* 2026-12-15, QT-C00000052: an unlock applied elsewhere cleared Checked by in the saved state,
+         but this tab took only the lock flags, kept Rommel's Checked by, and its next save wrote it back. */
+      if (typeof window._refreshOpenQuotationLockState === 'function')
+        check('_refreshOpenQuotationLockState: an unlock elsewhere also drops this tab\'s Checked/Noted by', () => {
+          const w = window;
+          const saved = { gToken: w.gToken, qSerial: w.qSerial, qLocked: w.qLocked, fqLocked: w.fqLocked, sig: w.qSignatures,
+                          a: w.qActiveOptionId, loadFn: w.loadQuotationJson, u1: w.updateLockUI, u2: w.updateFQLockUI, u3: w.updateSentStatus, u4: w._updateQStatusBadge };
+          try {
+            w.gToken = 'test-token'; w.qSerial = 'QT-C00000903'; w.qActiveOptionId = 0;
+            w.updateLockUI = w.updateFQLockUI = w.updateSentStatus = w._updateQStatusBadge = () => {};
+            const mk = () => ({ prepared: { name: 'P' }, checked: { name: 'C' }, noted: { name: 'N' } });
+            w.qSignatures = mk(); w.qLocked = true; w.fqLocked = false;
+            w.loadQuotationJson = (s, cb) => cb({ locked: false, activeOptionId: 0 });
+            w._refreshOpenQuotationLockState();
+            const s1 = Object.keys(w.qSignatures).sort().join(',');
+            w.qSignatures = mk(); w.qLocked = true; w.fqLocked = true;
+            w.loadQuotationJson = (s, cb) => cb({ locked: true, fqLocked: false, activeOptionId: 0 });
+            w._refreshOpenQuotationLockState();
+            const s2 = Object.keys(w.qSignatures).sort().join(',');
+            w.qSignatures = mk(); w.qLocked = false; w.fqLocked = false;
+            w.loadQuotationJson = (s, cb) => cb({ locked: true, activeOptionId: 0 });
+            w._refreshOpenQuotationLockState();
+            const lockKeeps = Object.keys(w.qSignatures).sort().join(',');
+            return { s1, s2, lockKeeps };
+          } finally {
+            w.gToken = saved.gToken; w.qSerial = saved.qSerial; w.qLocked = saved.qLocked; w.fqLocked = saved.fqLocked; w.qSignatures = saved.sig;
+            w.qActiveOptionId = saved.a; w.loadQuotationJson = saved.loadFn; w.updateLockUI = saved.u1; w.updateFQLockUI = saved.u2; w.updateSentStatus = saved.u3; w._updateQStatusBadge = saved.u4;
+          }
+        }, { s1: 'prepared', s2: 'prepared', lockKeeps: 'checked,noted,prepared' });
       if (typeof window._pollApprovalsNow === 'function')
         check('_pollApprovalsNow: the lock-reconcile pass is wired into the same poll as everything else',
           () => /_refreshOpenQuotationLockState\(\)/.test(window._pollApprovalsNow.toString()), true);
