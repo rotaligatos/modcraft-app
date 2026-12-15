@@ -15308,8 +15308,15 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
 - Cutting rate per board (`_cutServiceForBoard`) tested with the live names: MDF/PB/plywood/HDF, Versaboard, compact, 6x8 and acrylic, high gloss; unknown board = staff picks.
 
 # OPEN — added 2026-12-16
-- Quotations that used "Cutting (minimum charge)" as a per-metre line, not changed: QT-W00000401 (269.17 m = ₱134,585 of its ₱234,373, locked, "Not sent"),
-  QT-C00000048 (open; cutting 17.74, edgebanding minimum 6.69), QT-C00000041 (Grooving minimum × 5). The other Cebu ones are voided.
+- Minimum charge used as a normal service on 3 quotations, none changed. **Rommel is asking the preparers (said 2026-12-16):**
+  - QT-W00000401 (Sonny): 269.17 m × ₱500 = ₱134,585 of its ₱234,373.48. Locked and fully signed 9 Nov; no send in the log, but it may have gone out another way. Need: was it
+    sent, and what board is the 269.17 m (decides the rate)? Offered to work out the corrected total before it is unlocked (unlock = today's rates, signatures cleared).
+  - QT-C00000041.R4 (KJ): Grooving minimum × 5 = ₱2,000, added with 5 lock indicators, maybe on purpose. Copied to clipboard 3 Dec, likely sent.
+  - QT-C00000048 (Rhodalyn): draft, never sent. Cutting 17.74 m and edge banding 6.69 m at ₱500; she only has to pick the regular services.
+  - The other Cebu ones (C43 to C45, C49 to C51, C61 to C69) are voided.
+- Not used for real yet: the ₱400 grooving minimum on a new quotation, the Versaboard edge banding line. Staff must reload once.
+- Transparent tape on Versaboard: staff change the line to the ₱35 transparent rate by hand.
+- Service lines store a POSITION in the price list. When checking one by SQL, number `price_services` by `order by id` starting at 0.
 
 ## What was changed on 2026-12-16 (session 4 — minimum charges not pickable, Versaboard edge banding rate)
 - No service list offers a "(minimum charge)" item any more (quotation, BOM, templates, cutting list, analysis summary); typing one is refused; a remembered
