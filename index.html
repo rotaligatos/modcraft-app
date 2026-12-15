@@ -23608,6 +23608,36 @@ function _hplTwoColors(o,isHpl){
 function _isAutoListService(name){
   return /^\s*(cutting(?!\s+list)|edge\s*banding)\b/i.test(String(name||''));
 }
+// MANUAL EDGE BANDING computes like machine banding: edges x size x quantity (Rommel, 2026-12-16).
+// The box used to take a typed total for the whole row; staff typed one piece's metres, so 48 table
+// tops were billed 9 lm instead of 178 (QT-W00000471). Now they pick WHICH edges are banded by hand:
+// pick '' = every edge of the row's Edges code. A typed lm is only for a curved outline.
+// On a TAPERED piece the machine bands all sides first and the tapered side is banded again by hand
+// after the 45-degree cut (WCLI_shop_standards.md), so the hand edges are ADDED; on any other piece
+// they are taken off the machine's share. Returns counts [width sides, length sides], lm for the row.
+function _mebCalc(o){
+  var L=+o.L||0, W=+o.W||0, q=Math.max(1,+o.qty||1), g=o.grain||'';
+  var cnt=function(code){ var m=_webEbtToModcraft(code,L,W,g).ebt; return {code:m,n:EBT_CODE_MAP[String(m||'').toLowerCase()]||[0,0]}; };
+  var row=cnt(o.ebt), sum=function(a){ return a[0]+a[1]; }, lmOf=function(a){ return Math.round((a[0]*W+a[1]*L)/1000*q*1000)/1000; };
+  var r={all:row.n,ebt:row.code,allLm:lmOf(row.n),hand:[0,0],lm:0,full:false,why:''};
+  if(o.pick){ var p=cnt(o.pick); r.hand=p.n; if(!sum(row.n)){ r.all=p.n; r.ebt=p.code; r.allLm=lmOf(p.n); } }
+  else if(o.tapered){ r.why='pick the tapered edge'; return r; }
+  else r.hand=row.n;
+  if(!sum(r.hand)){ r.why='no edge code on this row \u2014 set Edges first'; return r; }
+  r.lm=lmOf(r.hand);
+  if(!(r.lm>0)) r.why='needs the width and length';
+  else if(r.hand[0]>r.all[0]||r.hand[1]>r.all[1]) r.why='more edges by hand than the Edges code';
+  r.full=!o.tapered&&r.hand[0]===r.all[0]&&r.hand[1]===r.all[1];
+  return r;
+}
+// A typed length that only covers about one piece of a row of several. '' = looks right.
+function _mebTypedLow(lm,o){
+  var q=Math.max(1,+o.qty||1); if(q<2||!(lm>0)) return '';
+  var c=_mebCalc({ebt:o.ebt,L:o.L,W:o.W,qty:q,grain:o.grain}), need=o.tapered?Math.min(+o.L||0,+o.W||0)/1000*q*0.95:c.allLm*0.5;
+  if(!(need>0)||lm>=need) return '';
+  return 'only '+lm+' lm for '+q+' pieces'+(o.tapered?'':', their edges need '+c.allLm+' lm')+' \u2014 pick the edges, or type the total for all pieces';
+}
+var MEB_PICK_RE=/\s*[x\u00d7]\s*(4S|[12][LS](?:\s+[12][LS])?)\s*$/i;
 function _cutListToAnalysis(cl,order){
   var panels=(cl&&cl.panels)||[], hplRows=(cl&&cl.hpl)||[], hw=(cl&&cl.hardware)||[];
   var jobGrain=_webGrainToModcraft(cl&&cl.grain)||'length';
@@ -23785,6 +23815,8 @@ function _cutListToAnalysis(cl,order){
     // no run length given genuinely has no quantity here, so it stays a flag, not a guess.
     var grooving='';
     var svcs=pn.svcs||[];
+    var taperedRow=svcs.some(function(x){ return /taper/i.test(String(x||'')); }), meb=null, mebTyped=0;
+    var mebGrain=pn.grain||(cl&&cl.grain)||'';
     for(var v=0;v<svcs.length;v++){
       var sv=String(svcs[v]||'').trim(); if(!sv) continue;
       if(/bor/i.test(sv)){
@@ -23818,9 +23850,21 @@ function _cutListToAnalysis(cl,order){
         var pcN=(+pcQ[1]||0)*(+pn.qty||1);
         if(pcN>0) extraSvcs.push({service:pcName,qty:pcN,unit:'pc',notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
         else review.push('"'+pcName+'" arrived without a count — it is priced per piece, so add how many');
+      } else if(/manual\s*edge/i.test(sv)&&!/min(imum)?\s*charge/i.test(sv)&&!/[x\u00d7]\s*[\d.]*\s*lm\b/i.test(sv)
+          &&!/\(\s*(?:[LW]|[\d.]+\s*mm)\s*\)\s*$/i.test(sv)){
+        // Edges picked (or every edge of the code): computed, never typed.
+        var mPick=(sv.match(MEB_PICK_RE)||[])[1]||'', mName=sv.replace(MEB_PICK_RE,'').trim();
+        var mc=_mebCalc({ebt:pn.ebt,pick:mPick,L:L,W:W,qty:+pn.qty||1,grain:mebGrain,tapered:taperedRow});
+        if(mc.why) review.push('"'+mName+'": '+mc.why);
+        if(mc.lm>0){
+          if(!eb.ebt) eb={ebt:mc.ebt,unknown:eb.unknown};
+          meb=mc; meb.pick=mPick; meb.id='meb'+i;
+          extraSvcs.push({service:mName,qty:mc.lm,unit:'lm',side:mc.full?'':(mPick||''),mebId:meb.id,
+            notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
+        }
       } else if(/groov|\brout|manual\s*edge|taper/i.test(sv)&&!/min(imum)?\s*charge/i.test(sv)){
         var lmMatch=sv.match(/[x×]\s*([\d.]+)\s*lm\b/i);
-        var svcName=String(sv).replace(/\s*[x×]\s*[\d.]+\s*lm\b.*$/i,'').trim();
+        var svcName=String(sv).replace(/\s*[x×]\s*[\d.]*\s*lm\b.*$/i,'').trim();
         // The MSSI website sends the run as the edge it follows, not a typed length:
         // "... (L)" / "... (W)" = along the panel's length / width, and "... (1200mm)" = a
         // curved manual run in mm. Each is PER PANEL, so it is multiplied by the row qty,
@@ -23849,6 +23893,11 @@ function _cutListToAnalysis(cl,order){
           // name so the catalogue price still matches "Handgrab tapering".
           var sideM=svcName.match(/\s*\(\s*along\s+([^)]+)\)\s*/i), svcSide='';
           if(sideM){ svcSide=sideM[1].trim(); svcName=svcName.replace(sideM[0],' ').trim(); }
+          if(/manual\s*edge/i.test(svcName)){
+            mebTyped+=+lmMatch[1];
+            var lowM=_mebTypedLow(+lmMatch[1],{ebt:pn.ebt,L:L,W:W,qty:+pn.qty||1,grain:mebGrain,tapered:taperedRow});
+            if(lowM) review.push('"'+svcName+'": '+lowM);
+          }
           extraSvcs.push({service:svcName,qty:+lmMatch[1],unit:'lm',side:svcSide,
             notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
         } else {
@@ -23905,14 +23954,18 @@ function _cutListToAnalysis(cl,order){
     // A straight piece with an edge code AND a Manual Edgebanding chip is priced twice — machine
     // banding for the code, hand banding for the chip — and production gets only the hand
     // banding. Ask which (end-to-end test, 2026-10-18).
-    if(!String(pn.specialCut||'').trim()&&String(pn.ebt||'').trim()&&!/^(none|n\/?a|0)$/i.test(String(pn.ebt).trim())
-      &&svcs.some(function(x){ return /manual\s*edge/i.test(String(x||'')); }))
-      review.push('edge code '+pn.ebt+' (machine banding) and a Manual Edgebanding chip are both on this row, so the edges are priced twice — keep the one that is meant');
+    // Only a TYPED length can do that now: picked edges come off the machine's share by themselves,
+    // and on a tapered piece both are real work.
+    if(!String(pn.specialCut||'').trim()&&mebTyped>0&&!taperedRow&&String(pn.ebt||'').trim()&&!/^(none|n\/?a|0)$/i.test(String(pn.ebt).trim()))
+      review.push('edge code '+pn.ebt+' (machine banding) and a typed Manual Edgebanding length are both on this row, so the edges are priced twice — pick which edges are by hand instead of typing the length');
     if(pn.__lamOnly){
       var bdL=_prodBoardFor({material:material,boardText:boardText,catalogName:catalogName});
       if(!((L===bdL.h&&W===bdL.w)||(L===bdL.w&&W===bdL.h))) review.push('lamination only, but '+L+' × '+W+' is not a whole '+bdL.w+' × '+bdL.h+' board — confirm whether it is cut');
     }
-    if(String(pn.specialCut||'').trim()&&eb.ebt&&(EBT_CODE_MAP[String(eb.ebt).toLowerCase()]||[0,0]).some(function(n){ return n>0; })){
+    if(meb&&(meb.full||taperedRow||!String(pn.specialCut||'').trim()||meb.pick)){
+      // Picked edges: all of them by hand, or only some (the machine keeps the rest).
+      manualEb=meb.full; manualEbLm=meb.lm;
+    } else if(String(pn.specialCut||'').trim()&&eb.ebt&&(EBT_CODE_MAP[String(eb.ebt).toLowerCase()]||[0,0]).some(function(n){ return n>0; })){
       manualEb=true;
       extraSvcs.slice(svcStart).forEach(function(x){ if(/manual\s*edge/i.test(x.service)) manualEbLm+=(+x.qty||0); });
       if(!(manualEbLm>0)){
@@ -23934,6 +23987,7 @@ function _cutListToAnalysis(cl,order){
       ebt:eb.ebt, edgeTape:edgeTape, grooving:grooving, catalogName:catalogName, hplSku:hplSku, hplSkuB:hplSkuB, hplName:(b&&b.name)||'', hplOrdered:(b&&!pn.__lamOnly&&b.ordered)||0,
       outsourceName:String(pn.outsource||''), specialCut:String(pn.specialCut||''),
       manualEb:manualEb, manualEbLm:manualEbLm,
+      manualPart:(meb&&!meb.full)?(taperedRow?'add':'swap'):'', manualEdges:(meb&&!meb.full)?meb.hand:undefined, mebPick:meb?(meb.pick||'all'):'', mebId:meb?meb.id:'',
       needsReview:review.length>0, reviewNote:review.join('; '),
       notes:notes.join(' · '),
       // "NO CUTTING" (ARBAU, a backing): the piece IS a whole board — it takes a board, not a cut.
@@ -23951,7 +24005,7 @@ function _cutListToAnalysis(cl,order){
     comps.push(baseComp);
     if(lam){
       for(var lb=2;lb<=lam.boards;lb++) comps.push(Object.assign({},baseComp,{
-        name:String(pn.part||'')+' (board '+lb+' of '+lam.boards+')', ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0,
+        name:String(pn.part||'')+' (board '+lb+' of '+lam.boards+')', ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0, manualPart:'', manualEdges:undefined, mebPick:'', mebId:'',
         services:baseComp.services.filter(function(x){ return /board\s*assembl/i.test(x.service); }),
         notes:'glued to '+String(pn.part||'')+' — laminated build, see the first board',_gluedExtra:true}));
     }
@@ -45840,7 +45894,21 @@ var MCL=(function(){
   // svcOptions(), which lists real SERVICES names, not a generic 4-item fallback), so the only
   // missing piece is the RUN LENGTH, exactly the same gap the holes count closed for Boring.
   var LM_RE=/\s*[x×]\s*[\d.]+\s*lm\s*$/i;
-  function svcBase(s){ return String(s).replace(HOLES_RE,'').replace(LM_RE,'').trim(); }
+  function svcBase(s){ s=String(s).replace(HOLES_RE,'').replace(LM_RE,''); if(/manual\s*edge/i.test(s)) s=s.replace(MEB_PICK_RE,''); return s.trim(); }
+  function isMeb(s){ return /manual\s*edge/i.test(s)&&!/min(imum)?\s*charge/i.test(s); }
+  function mebPick(s){ return ((String(s).match(MEB_PICK_RE)||[])[1]||'').toUpperCase(); }
+  function rowTapered(p){ return (p.svcs||[]).some(function(x){ return /taper/i.test(x); }); }
+  // What the app computes for a Manual Edgebanding service on this row, or what is missing.
+  function mebInfo(p,sv){
+    var o={ebt:p.ebt,pick:mebPick(sv),L:p.L,W:p.W,qty:p.qty||1,grain:p.grain||S.grain,tapered:rowTapered(p)}, warn=function(t){ return '<span style="color:var(--pill-coral,var(--coral));font-weight:600">'+esc(t)+'</span>'; };
+    if(svcLm(sv)||/\u00d7 lm$/.test(sv)){ var low=_mebTypedLow(+svcLm(sv),o); return low?warn(low):'lm total, all pieces'; }
+    var c=_mebCalc(o);
+    return c.why?warn(c.why):'= <b>'+c.lm+' lm</b> for '+(p.qty||1)+' pc'+((p.qty||1)>1?'s':'');
+  }
+  function markMeb(i){
+    var p=S.panels[i]; if(!p) return;
+    for(var s=0;s<p.svcs.length;s++){ var x=document.getElementById('mcl-meb-'+i+'-'+s); if(x) x.innerHTML=mebInfo(p,p.svcs[s]); }
+  }
   function svcHoles(s){ var m=String(s).match(/[x×]\s*(\d+)\s*holes?\s*$/i); return m?m[1]:''; }
   function svcLm(s){ var m=String(s).match(/[x×]\s*([\d.]+)\s*lm\s*$/i); return m?m[1]:''; }
   // Boring is priced per hole (already handled above); a "(minimum charge)"/"(min charge)" entry
@@ -45911,6 +45979,17 @@ var MCL=(function(){
           +' oninput="MCL.setHoles('+i+','+s+',this.value)"> <span style="white-space:nowrap">holes/panel</span>'
           +' <a href="#" style="color:var(--coral);text-decoration:none" title="Remove"'
           +' onclick="MCL.removeSvc('+i+','+s+');return false">×</a></span>';
+      } else if(isMeb(sv)){
+        // Computed from the edges, size and quantity. Typing a length is only for a curved outline.
+        var typed=!!svcLm(sv)||/\u00d7 lm$/.test(sv), pk=mebPick(sv), tp=rowTapered(p);
+        h+='<span style="'+chip+'">'+esc(svcBase(sv).replace(/\s*\u00d7 lm$/,''))
+          +' <a href="#" style="color:var(--coral);text-decoration:none" title="Remove" onclick="MCL.removeSvc('+i+','+s+');return false">\u00d7</a>'
+          +'<select title="Which edges are banded by hand. The app computes the metres from the size and quantity." style="display:block;width:100%;margin-top:2px;font-size:11px;padding:1px 2px;border:.5px solid var(--border);border-radius:4px;font-family:inherit" onchange="MCL.setMeb('+i+','+s+',this.value)">'
+          +'<option value=""'+(!typed&&!pk?' selected':'')+'>'+(tp?'pick the tapered edge\u2026':'All edges in Edges'+(p.ebt?' ('+esc(p.ebt)+')':''))+'</option>'
+          +EBT.filter(function(c){ return c; }).map(function(c){ return '<option value="'+c+'"'+(!typed&&pk===c?' selected':'')+'>'+c+' only</option>'; }).join('')
+          +'<option value="lm"'+(typed?' selected':'')+'>Curved: type the length</option></select>'
+          +(typed?'<input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" placeholder="?" title="Total metres for ALL pieces in this row" style="width:56px;font-size:11px;padding:0 3px;border:.5px solid var(--border);border-radius:4px;font-family:inherit" oninput="MCL.setLm('+i+','+s+',this.value)"> ':'')
+          +'<span id="mcl-meb-'+i+'-'+s+'" style="display:inline">'+mebInfo(p,sv)+'</span></span>';
       } else if(svcNeedsLm(sv)){
         h+='<span style="'+chip+'">'+esc(svcBase(sv))
           +' <input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" placeholder="?"'
@@ -46181,6 +46260,7 @@ var MCL=(function(){
     if(f==='L'||f==='W'||f==='grain'||f==='mat') markFit(i);
     if(f==='L'||f==='W'||f==='grain'||f==='mat'||f==='ebt') markSquare(i);
     if(f==='ebt'||f==='emat') markTape(i);
+    if(f==='L'||f==='W'||f==='qty'||f==='grain'||f==='ebt') markMeb(i);
     _mclFooter();                                 // no full re-render while typing
   }
   // One definition, used by the full render and by the in-place patch. Two copies
@@ -46632,9 +46712,18 @@ var MCL=(function(){
     // uses — see svcNeedsLm above for which services this applies to (grooving/routing/manual
     // edgebanding, all priced per linear metre in the catalog).
     setLm:function(i,s,v){
-      var base=svcBase(S.panels[i].svcs[s]);
+      var was=S.panels[i].svcs[s], base=svcBase(was).replace(/\s*\u00d7 lm$/,'');
       var n=parseFloat(v);
-      S.panels[i].svcs[s]=(n>0)?(base+' × '+n+' lm'):base;
+      // Manual banding with the length cleared stays on "type the length", not back to computed.
+      S.panels[i].svcs[s]=(n>0)?(base+' × '+n+' lm'):(isMeb(base)?base+' \u00d7 lm':base);
+      if(isMeb(base)) markMeb(i);
+    },
+    // Which edges are banded by hand: '' = every edge of the row, a code, or 'lm' = type the length.
+    setMeb:function(i,s,v){
+      var p=S.panels[i], base=svcBase(p.svcs[s]).replace(/\s*\u00d7 lm$/,'');
+      p.svcs[s]=v==='lm'?base+' \u00d7 lm':v?base+' \u00d7 '+v:base;
+      if(v&&v!=='lm'&&!p.ebt) p.ebt=v;
+      rerender();
     },
     // AI reads the drawing for ONE special-cut row. Only on request; the reply is a suggestion
     // shown beside the row's current figures, and only the ticked ones are applied.
@@ -48715,11 +48804,11 @@ function _joExtrasFor(c,extras){
 // "Handgrab tapering — along length (1.4 lm)" — what the station does, on the Job Order.
 function _joSvcLabel(x,withQty){
   if(!x||!x.service) return '';
-  return x.service+(x.side?' — along '+x.side:'')+(withQty&&x.qty?' ('+(Math.round(x.qty*1000)/1000)+' '+(x.unit||'lm')+')':'');
+  return x.service+(x.side?(/manual\s*edge/i.test(x.service)?' — by hand: '+x.side:' — along '+x.side):'')+(withQty&&x.qty?' ('+(Math.round(x.qty*1000)/1000)+' '+(x.unit||'lm')+')':'');
 }
 // Services shown as work on the Job Order / label: tapering, routering, glue-up. Grooving has its own
 // column (and GRV station), so listing it under Special repeated it.
-function _joWorkSvcs(p){ return (p&&p.services||[]).filter(function(x){ var st=_joSvcStage(x.service); return st&&st!=='GRV'; }); }
+function _joWorkSvcs(p){ return (p&&p.services||[]).filter(function(x){ var st=_joSvcStage(x.service); return (st&&st!=='GRV')||(x.side&&/manual\s*edge/i.test(x.service)); }); }
 function _joSvcStage(name){
   var n=String(name||'');
   if(/special\s*cut|irregular/i.test(n)) return 'SCUT';
@@ -48759,9 +48848,11 @@ function _joRoute(o){
   if(o.bander==='manual') r.push('MEB');
   else if(o.bander==='no_trimmer') r.push('EBA');
   else if(o.bander==='trimmer') r.push('EBB');
+  if(o.handEdges&&!o.tapered) r.push('MEB');   // machine bands the other edges first
   // Tapering (45° handgrab) and routering are priced services with their own stations, after edge
   // banding. Before 2026-10-16 a tapered door routed CUT → EBB and production never saw the taper.
   if(o.tapered) r.push('TPR');
+  if(o.handEdges&&o.tapered) r.push('MEB');    // the tapered edge is banded again after the 45-degree cut
   if(o.routed) r.push('RTR');
   // Grooving has its own station (GRV), after edge banding like boring. Before 2026-09-26 a grooved
   // piece's route skipped it, so no station ever saw the groove.
@@ -48796,7 +48887,7 @@ function _joBuild(result,ctx){
     // Which edge bander this PIECE goes on. Plant (2026-09-26): tape 1mm and up always goes on the
     // trimming bander; the old no-trim machine takes only thinner tape, and only when the job is
     // set to use it (overflow). Curved/special edges are banded by hand.
-    var manualEb=_joHasManualEb(c,extras)||!!c.manualEb, pieceBander='';   // a banded special cut is banded by hand
+    var manualEb=!c.manualPart&&(_joHasManualEb(c,extras)||!!c.manualEb), pieceBander='';   // a banded special cut is banded by hand
     if(banded){
       if(manualEb) pieceBander='manual';
       else if(bander==='no_trimmer'&&tapeMm>0&&tapeMm<1) pieceBander='no_trimmer';
@@ -48827,7 +48918,7 @@ function _joBuild(result,ctx){
     var hasHoles=holes.some(function(hh){ return hh&&hh.component&&c.name&&String(hh.component).toLowerCase()===String(c.name).toLowerCase()
       &&(!hh.area||!c.area||String(hh.area).toLowerCase()===String(c.area).toLowerCase()); });
     var route=_joRoute({hplOrder:hplOrder,special:!!special,bander:pieceBander,holes:hasHoles,noCut:!special&&_prodIsWholeBoard(c),
-      grooved:!!String(c.grooving||'').trim()||!!svcSt.GRV,tapered:!!svcSt.TPR||_joMentionsTaper(c),routed:!!svcSt.RTR,glued:!!svcSt.GLU});
+      grooved:!!String(c.grooving||'').trim()||!!svcSt.GRV,handEdges:!!c.manualPart,tapered:!!svcSt.TPR||_joMentionsTaper(c),routed:!!svcSt.RTR,glued:!!svcSt.GLU});
     if(!ec.known) flags.push('edge code "'+c.ebt+'" not understood');
     if(!(L>0&&W>0)) flags.push('no size — cannot be cut from this list');
     if(c.needsReview) flags.push(c.reviewNote||'flagged for review');
@@ -52160,6 +52251,7 @@ function _prodNormalizeComponent(c){
     specialCut:String(c.specialCut||''),catalogName:String(c.catalogName||''),outsourceName:String(c.outsourceName||''),boardText:String(c.boardText||''),hplSku:String(c.hplSku||''),hplSkuB:String(c.hplSkuB||''),hplName:String(c.hplName||''),colorEdited:c.colorEdited?true:undefined,hplOrdered:+c.hplOrdered||0,
     needsReview:!!c.needsReview,reviewNote:String(c.reviewNote||''),notes:String(c.notes||''),
     noCut:!!c.noCut, remark:String(c.remark||''), manualEb:!!c.manualEb, manualEbLm:+c.manualEbLm||0,
+    manualPart:c.manualPart?String(c.manualPart):undefined, manualEdges:Array.isArray(c.manualEdges)?c.manualEdges.slice(0,2):undefined, mebPick:c.mebPick?String(c.mebPick):undefined, mebId:c.mebId?String(c.mebId):undefined,
     drawing:(c.drawing&&c.drawing.source)?{source:String(c.drawing.source),page:+c.drawing.page||0}:undefined,
     services:Array.isArray(c.services)?c.services.map(function(x){ var o={service:String(x&&x.service||''),qty:+(x&&x.qty)||0,unit:String(x&&x.unit||'lm')}; if(x&&x.side) o.side=String(x.side); return o; }):undefined,
     clientHpl:c.clientHpl?true:undefined, clientBoard:c.clientBoard?true:undefined
@@ -52923,6 +53015,14 @@ function _prodConfirmComponentReview(idx){
 //  - faces/EBT/grooving: remembered by component NAME instead (there's no wrong value to swap —
 //    the field was blank because the source didn't say, so the lesson is "a component named like
 //    this is usually N faces / this EBT code / this groove spec")
+function _mebResync(r,c){
+  if(!c||!c.mebPick||!c.mebId) return;
+  var ent=(r.extraServices||[]).filter(function(x){ return x&&x.mebId===c.mebId; })[0]; if(!ent) return;
+  var all=EBT_CODE_MAP[String(c.ebt||'').toLowerCase()]||[0,0];
+  if(c.mebPick!=='all') return;   // chosen edges stay as chosen
+  c.manualEbLm=Math.round((all[0]*(+c.width||0)+all[1]*(+c.length||0))/1000*(+c.qty||1)*1000)/1000;
+  ent.qty=c.manualEbLm; (c.services||[]).forEach(function(x){ if(x.service===ent.service) x.qty=c.manualEbLm; });
+}
 function _prodComponentFieldCorrected(idx,field,newVal){
   var r=prodState.result; if(!r||!r.components||!r.components[idx]) return;
   var c=r.components[idx];
@@ -52932,6 +53032,7 @@ function _prodComponentFieldCorrected(idx,field,newVal){
   if(field==='faces'||field==='ebt'||field==='edgeTape'||field==='grooving'){
     if(c.name&&newVal) _prodSaveJargonRule(c.name,field,String(newVal));
     c[field]=newVal;
+    if(field==='ebt') _mebResync(r,c);
     c.needsReview=false;
     r._services=prodComputeServices(r.components,r.holeSchedule||[],r.extraServices||[]);
     // prodComputeBom's grouping key is material+color+texture+thickness+faces (see its own
@@ -53139,6 +53240,8 @@ function prodComputeServices(comps,holes,extraServices){
       if(ebtUp.indexOf('L')>=0) lc++;
       if(ebtUp.indexOf('R')>=0) lc++;
     }
+    // Some edges banded by hand: the machine's share loses them (not on a tapered piece, see _mebCalc).
+    if(c.manualPart==='swap'&&!c.manualEb&&c.manualEdges){ sc=Math.max(0,sc-(+c.manualEdges[0]||0)); lc=Math.max(0,lc-(+c.manualEdges[1]||0)); }
     var pieceLM=(sc*w+lc*l)*qty*waste;
     // Banded by hand (a special cut): priced as Manual Edgebanding, along its real outline — not on
     // the edge-bander line. The tape is still bought, for that length.
@@ -53147,6 +53250,7 @@ function prodComputeServices(comps,holes,extraServices){
       ebtLM+=pieceLM;
       var es2=pieceLM>0?_edgeServiceForBoard(boardTxt):'';
       if(es2){ if(ebBy[es2]===undefined){ ebBy[es2]=0; ebOrder.push(es2); } ebBy[es2]+=pieceLM; }
+      if(c.manualPart) pieceLM+=(+c.manualEbLm||0)*waste;   // tape for the hand-banded edges too
     }
     if(pieceLM>0){
       var tapeName=String(c.edgeTape||'').trim()||'Unspecified';
@@ -57127,6 +57231,7 @@ var LAMI_APP_MANUAL=
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- NOTES ON A QUOTATION: the Notes card sits below the Quotation summary on both the Initial and the Final Quotation, in every fabrication mode. Note prints above Payment Terms (untick Show on printout to keep it off the client copy) and locks with the quotation; each option can have its own, and the Final follows the Initial until changed there. Internal note is staff only, NEVER printed, one per quotation, and stays editable after locking (it saves when you click out of the box). Cutting-list service lines also keep their own note under each service.\n'
   +'- SAME DESIGN, SEVERAL UNITS: for big projects with repeated rooms, each area in Scope of work has a tick "Same design, several units" and a box for the number. The quantities entered stay for ONE unit (10 base cabinets); with 30 units the price covers 300. It multiplies cabinets, materials, hardware, services, outsourced items, installation and project size, on the Initial and the Final Quotation separately. Mobilization, trips and site visits are not multiplied: set those for the whole project. Works for Furniture type and BOM only, not cutting lists. The printout shows the area as "Kitchen (30 units)" with the quantity and price per unit.\n'
+  +'- MANUAL EDGEBANDING on the cutting list: never typed in metres. Set Edges on the row, add Manual Edgebanding under Additional services; the app computes edges x size x quantity, and the edge tape follows. Pick specific edges in its box when only some are by hand (the machine keeps the rest). On a tapered piece pick the tapered edge: the machine still bands all sides first, then that edge is banded again by hand. Curved: type the length = total metres for ALL pieces in the row, only for curved outlines.\n'
   +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Additional services column of that row (cutting and edge banding are not in that list: they are computed from the size, edges and tape). Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
   +'- HPL WITH TWO COLOURS: Designers Support > Cutting List > HPL builds: choose 2F, put the first colour in HPL finish and the other colour in the "other side" box below it. Blank means the same colour on both sides. The quotation then has one line per colour, one sheet of each per board; lamination stays the 2 Face rate. If it matters which side faces out, say so in the panel\'s Remarks.\n'
   +'- CUTTING LIST GRAIN: Job grain has Along length, Along width and No grain (turn freely). Choose No grain for plain boards so pieces may be turned to save boards; the Grain box on a row (L, W or N) overrides the job setting. Woodgrain and patterned boards should keep a grain direction. Load into analysis asks about any colour the app does not know: Has grain, Plain colour (pieces may turn) or Not sure (keeps its direction). Answers are shared and remembered; correct one with Check colours beside Job grain.\n'
@@ -58303,6 +58408,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-16-manual-eb', date:'16 Dec 2026', items:[
+    {id:'manual-eb', icon:'ti-ruler-measure', title:'Manual Edgebanding computes itself',
+     text:'In Designers Support, Cutting List, you no longer type the metres for Manual Edgebanding. Set Edges as usual, add Manual Edgebanding under Additional services, and the app computes size x edges x quantity, with the edge tape. If only some edges are by hand, pick them in the box and the machine keeps the rest. On a tapered door, pick the tapered edge. Choose Curved: type the length only for curves, and type the total for all pieces in the row.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-16-quote-notes', date:'16 Dec 2026', items:[
     {id:'quote-notes', icon:'ti-note', title:'Notes on a quotation',
      text:'Below the Quotation summary, on both the Initial and the Final Quotation, there is now a Notes card. Note prints above Payment Terms; untick Show on printout to keep it off the client\'s copy. Internal note is for staff only: it never prints, and you can still edit it after the quotation is locked.',
@@ -59735,7 +59845,24 @@ window.sendChat=function(){
       {t:'Press Preview & Print and look above Payment Terms',t_tl:'Pindutin ang Preview & Print at tingnan ang itaas ng Payment Terms',
        why:'Only your Note is there. Untick Show on printout if the client should not see it.',
        why_tl:'Ang Note mo lang ang naroon. Alisin ang tick sa Show on printout kung hindi dapat makita ng client.',
-       go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&/NOTE:/.test(($('print-body')||{}).innerHTML||''); }}]}
+       go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&/NOTE:/.test(($('print-body')||{}).innerHTML||''); }}]},
+   {id:'manualeb',title:'22. Manual edge banding on the cutting list',title_tl:'22. Manual edge banding sa cutting list',
+    goal:'Say which edges are banded by hand. The app computes the metres from the size and quantity.',
+    goal_tl:'Sabihin kung aling edges ang manual. Ang app ang magkukuwenta ng metro mula sa size at quantity.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'On one row, open + service and pick Manual Edgebanding EVA',t_tl:'Sa isang row, buksan ang + service at piliin ang Manual Edgebanding EVA',
+       why:'Do not type any metres. It starts with every edge in the Edges column.',
+       why_tl:'Huwag mag-type ng metro. Nagsisimula ito sa lahat ng edges na nasa Edges column.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] select[onchange^="MCL.addSvc("]',ok:function(){ return MCL.state().panels.some(function(p){ return (p.svcs||[]).some(function(x){ return /manual\s*edge/i.test(x); }); }); }},
+      {t:'Set Edges to 4S on that row and change Qty to 10',t_tl:'Gawing 4S ang Edges sa row na iyon at gawing 10 ang Qty',
+       why:'Watch the metres change by themselves. If only one side is by hand, pick that side in the box; the machine keeps the rest.',
+       why_tl:'Panoorin na kusang magbabago ang metro. Kung isang side lang ang manual, piliin iyon sa kahon; sa machine ang iba.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] .mcl-f-ebt',ok:function(){ return MCL.state().panels.some(function(p){ return +p.qty===10&&p.ebt==='4S'&&(p.svcs||[]).some(function(x){ return /manual\s*edge/i.test(x); }); }); }},
+      {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
+       why:'Manual Edgebanding is in the services with the full metres, and the edge tape follows the same figure.',
+       why_tl:'Nasa services na ang Manual Edgebanding na kumpleto ang metro, at sumusunod dito ang edge tape.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return x.mebId&&x.qty>0; })); }}]}
   ];
   window._TRN_SCENARIOS=S;
 

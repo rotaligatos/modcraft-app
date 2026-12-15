@@ -9079,6 +9079,37 @@ const PROFILES = {
           { isNew: true, realQtyKept: true, fabNew: 8050, extra: 1480, min: 170, cutLine: true, boardOk: true, cutOk: true, noSeparateMin: true,
             fabInst: 10465, modelProved: true, fabOld: 7700, oldNotQm: true });
       }
+      /* 2026-12-16: manual edge banding is computed (edges x size x qty) instead of typed. QT-W00000471's
+         own pieces, part of the edges by hand, a tapered door, a typed length that covers one piece, an
+         edge code corrected in the review, and the Job Order route. */
+      check('Manual edge banding computes from edges, size and quantity; tape and Job Order follow',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), ew = w.prodSettings.ebtWastage, pr = w.prodState.result, ps = w.prodState.summary, rp = w.renderProductionPage;
+          try {
+            w.prodSettings.ebtWastage = 5; w.renderProductionPage = () => {};
+            w.SERVICES.length = 0; ["Cutting  MDF/PB/Plywood (4' x 8')", 'Edgebanding EVA', 'Manual Edgebanding EVA', 'Handgrab tapering'].forEach(n => w.SERVICES.push({ name: n, unit: 'lm', price: 40 }));
+            const M = 'Manual Edgebanding EVA', P = (o) => Object.assign({ group: 'C1', part: 'TOP', mat: 'Real White MDF 4x8 2F (25mm, Matte)', th: 25, emat: 'Black 1mmx29mm Edgeband', ebt: '4S', svcs: [M] }, o);
+            const run = (panels) => { const a = w._cutListToAnalysis({ panels }, null); a.components = a.components.map(c => w._prodNormalizeComponent(c)); const s = w.prodComputeServices(a.components, [], a.extraServices);
+              return { a, meb: (s.extraServicesByName.find(x => x.service === M) || {}).qty || 0, eb: s.edgebandingLM, tape: s.edgebandingByTape.reduce((t, x) => t + x.lm, 0), flags: a.components.map(c => c.reviewNote).join(' | ') }; };
+            const route = (a) => w._joBuild({ components: a.components, holeSchedule: [], extraServices: a.extraServices }, { joNumber: 'JO-1' }).parts[0];
+            const tops = run([P({ L: 950, W: 1854.2, qty: 16 }), P({ L: 950, W: 431.8, qty: 32 })]);
+            const part = run([P({ L: 1000, W: 500, qty: 2, svcs: [M + ' × 1S'] })]);
+            const taper = run([P({ L: 1000, W: 500, qty: 2, svcs: ['Handgrab tapering × 1 lm', M + ' × 1S'] })]);
+            const taperBlank = run([P({ L: 1000, W: 500, qty: 2, svcs: ['Handgrab tapering × 1 lm', M] })]);
+            const typed = run([P({ L: 950, W: 1854.2, qty: 16, specialCut: 'SPECIAL CUT', svcs: [M + ' × 6 lm'] })]);
+            const typedOk = run([P({ L: 950, W: 1854.2, qty: 16, specialCut: 'SPECIAL CUT', svcs: [M + ' × 89 lm'] })]);
+            const noCode = run([P({ L: 1000, W: 500, qty: 2, ebt: '' })]);
+            const ed = run([P({ L: 1000, W: 500, qty: 2 })]); w.prodState.result = { components: ed.a.components, extraServices: ed.a.extraServices, holeSchedule: [] };
+            w._prodComponentFieldCorrected(0, 'ebt', '2l'); const fixed = w.prodState.result._services.extraServicesByName[0].qty;
+            const rp1 = route(part.a), rt = route(taper.a);
+            return { tops: [tops.meb, tops.eb, +tops.tape.toFixed(2), tops.flags.replace(/[ |]/g, '')], topsRoute: route(tops.a).route.includes('MEB') && !route(tops.a).route.includes('EBB'),
+              part: [part.meb, part.eb, +part.tape.toFixed(2)], partRoute: rp1.route.slice(0, 3).join('>'), partLabel: w._joWorkSvcs(rp1).map(x => w._joSvcLabel(x)).join(),
+              taper: [taper.meb, taper.eb, +taper.tape.toFixed(2)], taperRoute: rt.route.slice(0, 4).join('>'), taperBlank: [taperBlank.meb, /pick the tapered edge/.test(taperBlank.flags)],
+              typed: [typed.meb, /only 6 lm for 16 pieces/.test(typed.flags)], typedOk: [typedOk.meb, /pieces/.test(typedOk.flags)], noCode: [noCode.meb, /set Edges first/.test(noCode.flags)], fixed };
+          } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.prodSettings.ebtWastage = ew; w.prodState.result = pr; w.prodState.summary = ps; w.renderProductionPage = rp; }
+        },
+        { tops: [178.17, 0, 187.08, ''], topsRoute: true, part: [1, 5.25, 6.3], partRoute: 'CUT>EBB>MEB', partLabel: 'Manual Edgebanding EVA — by hand: 1S',
+          taper: [1, 6.3, 7.35], taperRoute: 'CUT>EBB>TPR>MEB', taperBlank: [0, true], typed: [6, true], typedOk: [89, false], noCode: [0, true], fixed: 4 });
       /* 2026-12-16: a minimum charge can't be picked as a service in any list, and Versaboard takes its
          own edge banding rate while other boards keep the ordinary one. */
       check('Minimum charges are not pickable; Versaboard edge banding has its own rate',

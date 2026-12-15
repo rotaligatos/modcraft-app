@@ -15324,3 +15324,20 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
   ⚠ The catalogue rows stay: the automatic minimums are read from them. Never delete them from the price list.
 - Versaboard edge banding uses "Edgebanding (versaboard) EVA" (`_edgeServiceForBoard`, `edgebandingByService` in `prodComputeServices`); other boards keep the
   ordinary rate. Applies when a list is analysed and reflected; quotations already made are not touched.
+
+## What was changed on 2026-12-16 (session 5 — manual edge banding computes itself)
+QT-W00000471: 48 table tops all banded by hand were billed 10.08 lm. The box took the total for the whole row; staff typed one piece's metres (6 and 3), and the
+tape copied it. Nothing lost: QT-W00000508 billed the difference (71.29 cutting, 231.82 manual banding, 235 tape).
+- Cutting list: Manual Edgebanding now has a box for WHICH edges are by hand (default = every edge in Edges). Metres = edges × size × quantity, live on the row; tape follows
+  (+ wastage). One calculation, `_mebCalc`, for the screen and `_cutListToAnalysis`. Chip text: `Manual Edgebanding EVA` (all), `… × 1S` (those edges), `… × 89 lm` (typed, curves only).
+- Some edges by hand: taken off the machine's share (`manualPart:'swap'`, `manualEdges`). On a row with a taper service they are ADDED (`'add'`): the plant bands all sides by machine,
+  cuts 45°, then bands that side by hand (WCLI_shop_standards.md); no default there, staff must pick the edge. Route: EBB>MEB, or EBB>TPR>MEB.
+- A typed length that covers about one piece of several warns on the row and is flagged (`_mebTypedLow`). Lists already typed keep their figure.
+- PMES (`process-jo.js`): the manual banding sheet has a "By hand" column. What's new, Lami guide, training scenario 22, `tools/sim_trn22.mjs`, smoke check (QT-W471's tops = 178.17 lm).
+- The MSSI website still asks mm for ONE panel and multiplies by quantity; that was already right.
+
+# OPEN — added 2026-12-16 (session 5)
+- **QT-W00000471 and QT-W00000508 each have a Job Order marked ready for the same 48 tops.** Only 508's is right (471 has the 32 tops as 950 long, not 1854.2). Told Rommel; not changed.
+- Special cut on that job: 0.54 lm for rounded corners on 48 pieces; if 0.24 was one piece it should be ~11.5 lm.
+- Grooving, tapering and special cut still take a typed total for the row, and many rows look typed for one piece (W474, W462, M262, W463, W411…). Not changed, Rommel not asked yet.
+- Rows typed too low on manual banding: W462, W451, W500, M262, W494, W476, C41, W464, M217, W440, W423, W416, W418. Some may be on purpose.
