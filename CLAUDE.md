@@ -15243,9 +15243,13 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   (saved drafts, filed orders). Two boards giving the same short name: the later row keeps its full name.
 - Commits: Modcraft `8cc68dc` (two colours) and the three after it; PMES and MSSI website published the same day. All live.
 
+- **Grain on HPL pieces (`_isPlainHpl`):** the HPL colour decides. 2F = HPL colours only (even on plywood); 1F = the board's own face must be plain too. Unknown
+  colours stay locked; a solid colour that should turn goes in `_HPL_EXTRA`. The cutting list's "does not fit" check uses the same rule.
+- **Optimizer "turned first":** tries all free pieces turned, then one size at a time, only when above the area floor (three 1200 × 800 took 2 boards, now 1).
+  150 random jobs: 600 → 581 boards, 17 fewer, 0 more, no layout faults. Same step in PMES `optimizer.js` `packBest`; change both. A re-lock may get a new
+  Job Order version where the layout changes.
+
 # OPEN — added 2026-12-15 (session 6; earlier OPEN lists still stand)
 - First real HPL job with two colours or a coloured board: check the quotation lines, the labels and the PMES process sheet. Sample data only so far.
 - Not in the price list when checked: an Acacia HPL sheet, and Bronze Brushed Metal plywood 1F 18mm Stipple (2F [CWLI ONLY] and Bronze/Real White exist).
-- Seen in the code, not raised or changed: "HPL" is not in `_BOARD_WORDS`, so a plain HPL colour (White HPL on raw MDF) keeps its grain direction and may use
-  more boards than needed. "No grain" on the job or row works around it.
 - `tools/sim_cutlist.mjs` needs its expected column order updated (Width before Length).

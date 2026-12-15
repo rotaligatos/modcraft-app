@@ -397,6 +397,23 @@ const PROFILES = {
             return [run(true, false), run(true, true), run(false, false)];
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.qClientSupplyMatList = keep.L; window.qClientSupplyMat = keep.T; window.qAreas = keep.A; }
         }, [['Raw Boards 4x8 18mm MDF', 'HPL:4', true, 2, true, 1], ['', 'Raw Board MDF:2|HPL:4', true, 2, true, 1], ['Raw Boards 4x8 18mm MDF|Green 4x8 0.7mm HPL', '', false, 2, true, 1]]);
+      // 2026-12-15 (Rommel): a plain-colour HPL has no grain, so its pieces may turn to save boards.
+      if (typeof window._isPlainHpl === 'function')
+        check('plain HPL pieces may turn; woodgrain, patterned or unknown HPL, or a grained board face, stay locked', () => {
+          const raw = 'Raw Boards 4x8 18mm MDF', ply = 'Raw Boards 4x8 18mm Plywood', run = (sub, fin, fin2, faces, grain) => {
+            const h = { sub, fin, fin2, faces, cut: true, qty: 1 };
+            const c = window._cutListToAnalysis({ grain: 'L', hardware: [], hpl: [h], panels: [{ group: 'C', part: 'D', mat: window._hplBuildNames([h])[0], th: 18, qty: 1, L: 700, W: 400, ebt: '', grain: grain || '', svcs: [] }] }).components[0];
+            return window._prodPieceGrain(window._prodNormalizeComponent(c));
+          };
+          // 3 pieces of 1200 x 800: 2 boards held to one direction, 1 board when they may turn
+          const boards = fin => { const h = { sub: raw, fin, faces: '2F', cut: true, qty: 1 };
+            const a = window._cutListToAnalysis({ grain: 'L', hardware: [], hpl: [h], panels: [{ group: 'C', part: 'D', mat: window._hplBuildNames([h])[0], th: 18, qty: 3, L: 1200, W: 800, ebt: '', svcs: [] }] });
+            return window.prodComputeBom(a.components.map(window._prodNormalizeComponent))[0].boardsNeeded; };
+          return [run(raw, 'Pure white 4x8 0.7mm HPL', '', '2F'), run(raw, 'REAL WHITE SUPERMATTE 4x8 .7mm HPL', '[WCLI Exclusive] British Green 4x8 0.7mm HPL', '2F'), run(ply, 'Pure white 4x8 0.7mm HPL', '', '2F'),
+            run(ply, 'Pure white 4x8 0.7mm HPL', '', '1F'), run('Cement Laminated Plywood 4x8 2F (18mm, Hardwood)', 'Pure white 4x8 0.7mm HPL', '', '1F'), run(raw, 'Pure white 4x8 0.7mm HPL', 'Walnut 4x8 0.7mm HPL', '2F'),
+            run(raw, 'GREY NURSE SUPERMATTE 4x8 .7mm HPL', '', '2F'), run(raw, 'ENVY PEARL 4x8 .7mm HPL', '', '2F'), run(raw, 'Off White Fabric 4x8 0.7mm HPL', '', '2F'), run(raw, 'Pure white 4x8 0.7mm HPL', '', '2F', 'W'),
+            boards('Pure white 4x8 0.7mm HPL'), boards('Walnut 4x8 0.7mm HPL')];
+        }, ['none', 'none', 'none', 'length', 'length', 'length', 'length', 'length', 'length', 'width', 1, 2]);
       // 2026-12-15 (Rommel): one short name per HPL build instead of both SKUs joined. Panels saved or filed
       // with the long name still find their build; two boards with the same short name never mix.
       if (typeof window.hplShortName === 'function')

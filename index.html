@@ -23266,13 +23266,32 @@ function _isPlainBoard(t){
   if(!words.length) return /\b(raw|mdf|pb|particle)\b/.test(t);
   return words.every(function(w){ return _PLAIN_WORDS.test(w); });
 }
+// An HPL piece: what shows is the HPL, so its colour decides (Rommel, 2026-12-15 — White HPL on raw MDF
+// was held to one direction and could take extra boards). 2F: the HPL covers both sides, so only the HPL
+// colours count, even on plywood. 1F: the board's own face shows too, so it must also be plain. As for
+// boards, a colour not known to be plain stays locked. Returns null when the piece is not HPL.
+var _HPL_EXTRA=/\b(hpl|rehau|anti|fingerprint|pearl|pure|dull|silver|british|cerulean|electric|yellowish|khaki|classic)\b/ig;
+function _isPlainHpl(c){
+  if(!/\bhpl\b/i.test((c.material||'')+' '+(c.color||'')+' '+(c.notes||''))) return null;
+  var plain=function(t){
+    t=String(t||'').replace(/\[[^\]]*\]/g,' ');
+    var rest=t.replace(_HPL_EXTRA,' ');
+    return rest!==t&&!/[a-z]{3}/i.test(rest.replace(/\b(raw|board|boards|mm)\b/ig,' '))?/\b(pure|dull|silver|british|cerulean|electric|yellowish|khaki)\b/i.test(t):_isPlainBoard(rest);
+  };
+  var cols=[c.color,c.colorB].filter(function(x){ return String(x||'').trim(); });
+  if(!cols.length||!cols.every(plain)) return false;
+  if(!c.hplName&&_isGrainedMaterial([c.texture,c.textureB].join(' '))) return false;
+  if(+c.faces===2) return true;
+  return _isPlainBoard([c.boardText||c.catalogName,c.outsourceName].filter(Boolean).join(' ')||c.material);
+}
 // The grain the packer uses for a piece: a grain set on its row always wins (grainLock); otherwise a
 // plain board is free to turn and anything else runs along the length (or the width when asked).
 function _prodPieceGrain(c){
   c=c||{};
   var g=(c.grain==='length'||c.grain==='width')?c.grain:'none';
   if(c.grainLock) return g;
-  if(_isPlainBoard([c.catalogName,c.material,c.color,c.colorB,c.texture,c.textureB].filter(Boolean).join(' '))) return 'none';
+  var ph=_isPlainHpl(c);
+  if(ph!==null?ph:_isPlainBoard([c.catalogName,c.material,c.color,c.colorB,c.texture,c.textureB].filter(Boolean).join(' '))) return 'none';
   return g==='none'?'length':g;
 }
 // True when the banding is uneven (1L, 2S, 1L 1S …) — the only codes a square piece makes ambiguous.
@@ -45484,7 +45503,11 @@ var MCL=(function(){
   // of only after the layout leaves the piece off every board.
   function fitIssue(p){
     if(!p||!(num(p.L)>0&&num(p.W)>0)) return '';
-    var gr=_prodPieceGrain({grain:p.grain?_webGrainToModcraft(p.grain):(S.grain||'length'),grainLock:!!p.grain||S.grain==='none',material:p.mat||''});
+    var gp={grain:p.grain?_webGrainToModcraft(p.grain):(S.grain||'length'),grainLock:!!p.grain||S.grain==='none',material:p.mat||''}, pm=String(p.mat||'').trim();
+    // A row on an HPL build is judged by the build's own colours and board, as the layout does.
+    var hb=S.hpl.filter(function(h){ return pm&&(hplLabel(h)===pm||_hplBuildLabel(h,'1F')===pm); })[0];
+    if(hb){ gp.material='HPL'; gp.color=_hplShort(hb.fin); gp.colorB=_hplFin2(hb); gp.faces=hb.faces==='2F'?2:1; gp.boardText=hb.sub; gp.hplName=pm; }
+    var gr=_prodPieceGrain(gp);
     var sub=(_prodParseMaterialDescriptor(p.mat||'').substrate)||p.mat||'';
     return _prodPieceFitIssue(num(p.L),num(p.W),gr,{material:sub,boardText:p.mat||''});
   }
@@ -53134,6 +53157,25 @@ function _guillotinePackBoardsCore(pieces,boardW,boardH,kerf,allowRotate){
   // boards the pieces' area allows is kept exactly as it was.
   var area=0; pieces.forEach(function(p){ area+=(p.length||0)*(p.width||0); });
   var floor=Math.ceil(area/boardArea-1e-9);
+  // Turned first (2026-12-15): each pass above picks a piece's direction on its own, so three 1200 × 800
+  // pieces that fit one board lying across it took two. Try all free pieces turned, then one size at a
+  // time. Only when the result is above the area floor, and only a better result replaces it.
+  if(allowRotate&&best.boardsNeeded>floor){
+    var free=function(p){ return p.grain!=='length'&&p.grain!=='width'&&p.length!==p.width; };
+    var sizes=[]; pieces.forEach(function(p){ var k=p.length+'x'+p.width; if(free(p)&&sizes.indexOf(k)<0) sizes.push(k); });
+    (sizes.length?[null]:[]).concat(sizes.length>1?sizes.slice(0,12):[]).forEach(function(sz){
+      if(best.boardsNeeded<=floor) return;
+      var tp=pieces.map(function(p){ return free(p)&&(!sz||p.length+'x'+p.width===sz)?Object.assign({},p,{length:p.width,width:p.length,_turned:true}):p; });
+      Object.keys(_GPACK_ORDERS).forEach(function(ord){ ['L','W'].forEach(function(dir){
+        var r=_gpack3Once(tp,boardW,boardH,kerf,false,ord,dir);
+        if(!better(r,best)) return;
+        // "rotated" is against the size as listed, so a turned piece reads as rotated.
+        var tr={}; tp.forEach(function(p){ if(p._turned) tr[(p.ref==null?'':p.ref)+'|'+p.length+'x'+p.width]=1; });
+        (r.layout||[]).forEach(function(bd){ bd.forEach(function(q){ if(tr[(q.ref==null?'':q.ref)+'|'+q.h+'x'+q.w]) q.rotated=true; }); });
+        r.strategy='3-stage '+(dir==='W'?'across':'along')+' · '+ord+' · turned first'; best=r;
+      }); });
+    });
+  }
   if(best.boardsNeeded>floor){
     [6,3].forEach(function(div){
       var sh=_gpackShuffles(pieces,div);
@@ -57947,6 +57989,9 @@ var WHATS_NEW=[
   {id:'2026-12-15-hpl-two-colours', date:'15 Dec 2026', items:[
     {id:'hpl-two-colours', icon:'ti-layers-difference', title:'HPL builds: a different colour on each side',
      text:'HPL boards now have one short name, for example Laminated Cement (Hardwood)/Envy Pearl HPL Plywood 4x8 1F 18mm, on the cutting list, part labels and Job Order; 1F or 2F is how many sides get HPL. In Designers Support, Cutting List, HPL builds, a 2F build now has a second box under HPL finish for the other side. Leave it blank when both sides are the same. With two colours, the quotation lists each HPL sheet on its own line, and the Job Order and part labels name both colours.',
+     show:'quotations'},
+    {id:'hpl-plain-turn', icon:'ti-rotate-2', title:'Cutting layouts: fewer boards on plain colours',
+     text:'Pieces on a plain-colour HPL, such as Pure White, can now be turned to save boards. Woodgrain, patterned and unfamiliar colours still keep their grain direction. The layout also tries more ways to turn pieces, on any plain board, so some lists will need fewer boards when loaded into analysis again. To hold a direction, set Grain to L or W on the row.',
      show:'quotations'}
   ]},
   {id:'2026-12-15-svc-anywhere', date:'15 Dec 2026', items:[
