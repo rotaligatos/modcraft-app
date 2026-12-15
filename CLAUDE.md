@@ -15195,3 +15195,18 @@ Rommel rejected the override on QT-W00000506; the app rejected Stiffany's Noted-
   ⚠ Never keep a NOTIFS index across a click or a wait; use `_notifRef`.
 - `Signed by` / `DECLINED` log lines now file on the request's own quotation (they went to whatever was open).
 - Earlier mis-hits, all redone at the time, nothing left to repair: 23 Nov W440/W437/W435/W430/W443, 28 Nov W320, 10 Nov W390, 2 Dec W460.
+
+
+## What was changed on 2026-12-15 (session 5 — cutting-list services from either place, QT-W00000462)
+Boring on W462 missed the quotation until the 15 Dec revision. The 27 Nov Job Order had 0 holes; the team says boring was typed into the analysis.
+A service added in the analysis summary (+ Add) was wiped by any redraw (before 12 Dec) or correction/reload (until now), and never reached the Job Order.
+- `result.manualServices` = services added in the summary; `_manualSvcSync` writes chosen parts into holeSchedule / extraServices / the piece's
+  services (marked `_manualId`), so price, route (DRL, TPR...) and PMES work as if entered on the row. No part chosen = priced, listed on the
+  Job Order as "<service> — no part stated" (`noPart`, in `_joSig`), and asked once at Reflect.
+- `_svcFromList` = the list's own figures without those lines; the summary signature uses it. ⚠ Never sum `_services` AND the manual rows.
+- Kept through corrections, saved drafts and a reload of the same list (half the parts match, `_manualSvcCarry`). Hand-added material/hardware rows too.
+- **No double counting (Rommel):** `_manualSvcClash` flags a line already on the list for that part, on the list at all when no part is chosen,
+  repeated in another added line, or manual banding on a part with an edge code. Reflect is blocked until removed or "It is extra, keep it".
+  Parts that already have the service cannot be picked in Choose parts.
+- What's new, Lami guide, training scenario 20, `tools/sim_trn20.mjs` (also reflects again: Replace keeps 8 holes, Add gives 16), two smoke checks.
+- W462 itself not changed: 18 hinge + 88 minifix holes match in the quotation and JO V3.

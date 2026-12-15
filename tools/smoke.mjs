@@ -7590,6 +7590,72 @@ const PROFILES = {
           return w.qMobAccom === null && w.qMobCalc.accomMobTotal === 0 && w._mobCalcAccomMob(w.qMobCalc) === 0;
         } finally { w._confirm = k.c; w.recalc = k.r; w.logActivity = k.l; w.qMobCalc = k.mc; w.qMobAccom = k.ma; w.qStage = k.st; }
       }, true);
+      /* 2026-12-15 (QT-W00000462): a service typed into the analysis summary was wiped when another part
+         was corrected or the list was loaded again, and never reached the Job Order. */
+      check('Summary services: survive a correction and a reload, reach the quotation lines and the Job Order', () => {
+        const w = window, keep = { S: w.SERVICES, p: w.prodState, t: w.showToast, r: w.renderProductionPage };
+        const el0 = document.getElementById('prod-wrap'), html0 = el0 && el0.innerHTML;
+        try {
+          w.showToast = () => {};
+          w.prodState = Object.assign({}, keep.p, { result: null, summary: null, fileName: '' });
+          w.SERVICES = [{ name: 'Cutting MDF/PB/Plywood', unit: 'lm', price: 15 }, { name: 'Edgebanding EVA', unit: 'lm', price: 20 }, { name: 'Boring 35mm (Hinges)', unit: 'hole', price: 10 }, { name: 'Handgrab tapering', unit: '/lm', price: 30 }];
+          const comp = (name, qty, holes) => ({ name, area: 'M1', material: 'Plywood', color: 'white', thickness: 18, faces: 2, length: 800, width: 400, qty, ebt: '4s', grain: 'none', services: [] });
+          const load = holes => { w.prodLoadStructuredList({ summary: 's', components: [comp('Door', 2), comp('Side', 1)], holeSchedule: holes || [], extraServices: [] }, 'list'); w.prodBuildSummary(w.prodState.result); };
+          const svc = () => w.prodState.summary.services.filter(s => /Boring|taper/.test(s.name)).map(s => s.name.slice(0, 6) + s.qty).join();
+          const last = () => w.prodState.summary.services.length - 1;
+          const jo = () => { const j = w._joBuild(w.prodState.result, { joNumber: 'JO-1' }); return { door: j.parts[0].route.join('>'), side: j.parts[1].route.join('>'), holes: j.holes.reduce((n, h) => n + h.qty, 0), np: (j.noPart || []).length, listed: j.services.extraServicesByName.filter(x => /no part stated/.test(x.service)).length }; };
+          const out = {};
+          load();
+          w.prodAddSummaryRow('services'); w._prodServiceRowCorrected(last(), 2); w._prodSvcQty(last(), 18);
+          w._prodComponentFieldCorrected(1, 'ebt', '1l'); w.prodBuildSummary(w.prodState.result);
+          out.afterCorrection = svc();
+          load(); out.afterReload = svc(); out.joNoPart = jo();
+          const m = w.prodState.result.manualServices[0];
+          m.parts = [{ key: w._svcPartKeys(w.prodState.result.components)[0], each: 4 }];
+          w._manualSvcSync(w.prodState.result); w._manualSvcSync(w.prodState.result);
+          w._prodComponentFieldCorrected(0, 'qty', 3); w.prodBuildSummary(w.prodState.result);
+          out.withParts = svc(); out.joParts = jo();
+          w.prodAddSummaryRow('services'); w._prodServiceRowCorrected(last(), 3);
+          w.prodState.result.manualServices[1].parts = [{ key: w._svcPartKeys(w.prodState.result.components)[1], each: 0.5 }];
+          w._manualSvcSync(w.prodState.result); out.taper = jo().side;
+          w._prodSvcInclude(last(), false); out.unticked = jo().side;
+          w.prodRemoveSummaryRow('services', last()); out.removed = w.prodState.result.manualServices.length;
+          load([{ component: 'Door', area: 'M1', service: 'Boring 35mm (Hinges)', holeType: 'Hinges', qty: 8 }]); out.nowOnList = svc();
+          return out;
+        } finally { w.SERVICES = keep.S; w.prodState = keep.p; w.showToast = keep.t; if (el0) el0.innerHTML = html0; }
+      }, { afterCorrection: 'Boring18', afterReload: 'Boring18', joNoPart: { door: 'CUT>EBB>ASM>QC>PACK', side: 'CUT>EBB>ASM>QC>PACK', holes: 0, np: 1, listed: 1 },
+        withParts: 'Boring12', joParts: { door: 'CUT>EBB>DRL>ASM>QC>PACK', side: 'CUT>EBB>ASM>QC>PACK', holes: 12, np: 0, listed: 0 },
+        taper: 'CUT>EBB>TPR>ASM>QC>PACK', unticked: 'CUT>EBB>ASM>QC>PACK', removed: 1, nowOnList: 'Boring8' });
+      check('Summary services: the same work is never counted twice (list row + summary line, two lines, merged lists)', () => {
+        const w = window, keep = { S: w.SERVICES, p: w.prodState, t: w.showToast, r: w.renderProductionPage };
+        try {
+          w.showToast = () => {};
+          w.renderProductionPage = () => {};
+          w.prodState = Object.assign({}, keep.p, { result: null, summary: null, fileName: '' });
+          w.SERVICES = [{ name: 'Cutting MDF/PB/Plywood', unit: 'lm', price: 15 }, { name: 'Boring 35mm (Hinges)', unit: 'hole', price: 10 }, { name: 'Handgrab tapering', unit: '/lm', price: 30 }, { name: 'Manual Edgebanding EVA', unit: 'lm', price: 40 }];
+          const comp = (name, s) => ({ name, area: 'M1', material: 'Plywood', color: 'white', thickness: 18, length: 800, width: 400, qty: 2, ebt: '4s', grain: 'none', services: s || [] });
+          const tap = { service: 'Handgrab tapering', qty: 0.8, unit: 'lm' };
+          w.prodLoadStructuredList({ summary: 's', components: [comp('Door', [tap]), comp('Side')], holeSchedule: [{ component: 'Door', area: 'M1', service: 'Boring 35mm (Hinges)', holeType: 'Hinges', qty: 4 }],
+            extraServices: [Object.assign({ notes: 'Door - M1' }, tap)] }, 'list');
+          const r = () => w.prodState.result, k = w._svcPartKeys(r().components);
+          const flag = () => { w.prodBuildSummary(r()); w._manualSvcCheck(); return w.prodState.summary.services.filter(s => s.manualId).map(s => s.needsReview ? 'ASK' : 'ok').join(); };
+          const set = list => { r().manualServices = list.map((x, i) => ({ id: 'm' + i, service: x[0], unit: 'lm', qty: x[1], include: true, parts: x[2] == null ? [] : [{ key: k[x[2]], each: 1 }] })); w.prodState.summary = null; w._manualSvcSync(r()); return flag(); };
+          const out = {
+            boringNoPart: set([['Boring 35mm (Hinges)', 4]]), boringSamePart: set([['Boring 35mm (Hinges)', 0, 0]]), boringOtherPart: set([['Boring 35mm (Hinges)', 0, 1]]),
+            taperSame: set([['Handgrab tapering', 0, 0]]), taperOther: set([['Handgrab tapering', 0, 1]]),
+            manualEdgeBanded: set([['Manual Edgebanding EVA', 0, 1]]), twoLines: set([['Boring 35mm (Hinges)', 0, 1], ['Boring 35mm (Hinges)', 0, 1]]) };
+          set([['Boring 35mm (Hinges)', 4]]); w._manualSvcKeep('m0'); out.keptAsExtra = flag();
+          // the other part: list 4 + added 2 = 6 in the quotation lines, in the totals and on the Job Order
+          set([['Boring 35mm (Hinges)', 0, 1]]);
+          const lines = w.prodState.summary.services.filter(s => /Boring/.test(s.name)).reduce((n, s) => n + s.qty, 0);
+          const holes = x => w._joBuild(x, { joNumber: 'J' }).holes.reduce((n, h) => n + h.qty, 0);
+          out.lines = lines; out.total = r()._services.holeCount; out.jo = holes(r());
+          // two lists joined: each keeps its own, once, even when the joined list is opened again
+          const two = w._daMergeResults(r(), r(), 'second'); out.joined = holes(two); w._manualSvcSync(two); out.joinedReopened = holes(two);
+          return out;
+        } finally { w.SERVICES = keep.S; w.prodState = keep.p; w.showToast = keep.t; w.renderProductionPage = keep.r; }
+      }, { boringNoPart: 'ASK', boringSamePart: 'ASK', boringOtherPart: 'ok', taperSame: 'ASK', taperOther: 'ok', manualEdgeBanded: 'ASK', twoLines: 'ASK,ASK',
+        keptAsExtra: 'ok', lines: 6, total: 6, jo: 6, joined: 12, joinedReopened: 12 });
       /* 2026-12-15 (QT-W00000506): for an Admin the Approvals page sorted the live list, and the open
          window remembered a position — Reject landed on another quotation's request. */
       if (typeof window.openApprovalAction === 'function') {

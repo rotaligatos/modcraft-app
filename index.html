@@ -9236,7 +9236,7 @@ function removeArea(a) {
 // (QT-W00000389: 3 lists, 195 parts, 186 boards on the layout for about 62 billed).
 // Each list is tagged when reflected. Lists reflected before this have no tag: with no other
 // cutting-list area left they go too; otherwise the app cannot tell which pieces were whose, and says so.
-var DA_TAGGED_LISTS=['components','holeSchedule','extraServices','hardware','drawings'];
+var DA_TAGGED_LISTS=['components','holeSchedule','extraServices','hardware','drawings','manualServices'];
 function _daTagList(res,id){
   if(!res) return res;
   DA_TAGGED_LISTS.forEach(function(k){ (res[k]||[]).forEach(function(x){ if(x&&typeof x==='object') x._listId=id; }); });
@@ -48255,14 +48255,14 @@ function _joSigNoLayout(d){
   return _canonicalJson({b:d.bander,o:d.optionLabel,
     p:(d.parts||[]).map(function(p){ var q={}; for(var k in p) if(k!=='barcodes'&&k!=='scan'&&k!=='sku'&&k!=='boardOf') q[k]=p[k]; return q; }),
     bo:(d.boards||[]).map(function(x){ return [x.material,x.color,x.thickness]; }),
-    h:d.hardware,ho:d.holes});
+    h:d.hardware,ho:d.holes,np:d.noPart||undefined});
 }
 function _joSig(d){
   if(!d) return '';
   return _canonicalJson({b:d.bander,o:d.optionLabel,
     p:(d.parts||[]).map(function(p){ var q={}; for(var k in p) if(k!=='barcodes'&&k!=='scan'&&k!=='sku') q[k]=p[k]; return q; }),
     bo:(d.boards||[]).map(function(x){ return [x.material,x.color,x.thickness,x.boardsNeeded,x.layout]; }),
-    h:d.hardware,ho:d.holes});
+    h:d.hardware,ho:d.holes,np:d.noPart||undefined});
 }
 // Modcraft's own Job Order number. KEYSTONE currently mints a separate random JO-YYMMDD-XXXX when
 // it releases; to scan these labels in PMES, the gate must adopt this number (Admin App change).
@@ -48449,7 +48449,7 @@ function _joBuild(result,ctx){
     // turned. PMES re-plans with it, so a woodgrain piece is never turned there either.
     parts.push({p:pn,ref:i,area:area,pmesArea:pa,pmesPart:pp,component:comp,name:c.name||'',material:c.material||'',color:c.color||'',
       texture:c.texture||'',thickness:+c.thickness||0,faces:+c.faces||0,L:L,W:W,qty:qty,cutL:cutL,cutW:cutW,
-      ebt:c.ebt||'',sc:ec.sc,lc:ec.lc,tape:c.edgeTape||'',tapeMm:tapeMm,grain:(_prodPieceGrain(c)==='none'?'':_prodPieceGrain(c)),grooving:c.grooving||'',
+      ebt:c.ebt||'',sc:ec.sc,lc:ec.lc,tape:c.edgeTape||'',tapeMm:tapeMm,grain:(_prodPieceGrain(c)==='none'?'':_prodPieceGrain(c)),grooving:c.grooving||((mySvcs.find(function(x){ return x._manualId&&_joSvcStage(x.service)==='GRV'; })||{}).service)||'',
       bander:pieceBander,special:special,hpl:isHpl,hplOrder:hplOrder,holes:hasHoles,route:route,
       boardOf:boardOf[i]||[],
       notes:c.notes||'',flags:flags,barcodes:codes,scan:scan});
@@ -48467,6 +48467,9 @@ function _joBuild(result,ctx){
     layout:b.layout||[],shelves:b.shelves||[],plans:b.plans||undefined,kerf:b.kerf,machineLabel:b.machineLabel,allowRotate:b.allowRotate,
     hpl:!!b.hpl||undefined,hplOrdered:b.hpl?(b.hplOrdered||0):undefined}; });
   var sv=(result&&result._services)||prodComputeServices(comps,(result&&result.holeSchedule)||[],(result&&result.extraServices)||[]);
+  // Services added in the summary with no part chosen: listed with the services, so production sees them.
+  var noPart=((result&&result.manualServices)||[]).filter(function(m){ return m.include!==false&&+m.qty>0&&!_manualSvcHasParts(result,m); })
+    .map(function(m){ return {service:m.service,qty:+m.qty,unit:String(m.unit||'').replace(/^\//,'')}; });
   return {
     joNumber:ctx.joNumber||'', serial:ctx.serial||'', optionId:ctx.optionId||0, optionLabel:ctx.optionLabel||'',
     version:ctx.version||0, client:ctx.client||'', project:ctx.project||'', company:ctx.company||'', orderRef:ctx.orderRef||'',
@@ -48480,8 +48483,9 @@ function _joBuild(result,ctx){
     drawings:((result&&result.drawings)||[]).map(function(d){ return {source:d.source,page:d.page,file:_daDrawingFileName(_serialRoot(ctx.serial||''),d)}; }),
     hardware:((result&&result.hardware)||[]).map(function(h){ return {name:h.name||h.item||'',qty:h.qty||0,unit:h.unit||'',cabinet:h.cabinet||'',notes:h.notes||''}; }),
     holes:(result&&result.holeSchedule)||[],
+    noPart:noPart.length?noPart:undefined,
     services:{cuttingLM:sv.cuttingLM||0,edgebandingLM:sv.edgebandingLM||0,holeCount:sv.holeCount||0,
-      edgebandingByTape:sv.edgebandingByTape||[],extraServicesByName:sv.extraServicesByName||[]}
+      edgebandingByTape:sv.edgebandingByTape||[],extraServicesByName:(sv.extraServicesByName||[]).concat(noPart.map(function(m){ return {service:m.service+' \u2014 no part stated',qty:m.qty,unit:m.unit}; }))}
   };
 }
 
@@ -51709,6 +51713,12 @@ function prodLoadStructuredList(payload,fileName){
   prodState.analyzing=false;
   var _was=prodState.result;
   if(_was&&_was._skuChoices&&_sameList) r._skuChoices=_was._skuChoices;
+  prodState._carrySum=null;
+  if(_was&&(_was.components||[]).length){
+    _manualSvcCarry(_was,r);
+    var _wk=_svcPartKeys(_was.components), _rk=_svcPartKeys(r.components);
+    if(prodState.summary&&_rk.filter(function(k){ return _wk.indexOf(k)>=0; }).length*2>=_rk.length) prodState._carrySum=prodState.summary;
+  }
   prodState.result=r;
   prodState.elevationResult=null;
   prodState.phase='cutting-list';
@@ -53121,7 +53131,8 @@ function prodComputeBom(comps){
 // recompute after a correction, a saved draft and a re-opened analysis.
 function _prodSummarySig(result){
   var skip={layout:1,plans:1,shelves:1};   // the board drawing changes nothing in the lines
-  return _strHash(JSON.stringify([result._bom,result._services,result.hardware,result.holeSchedule,result.carcassCount],
+  var own=_svcFromList(result);   // without the lines added in the summary: those never force a rebuild
+  return _strHash(JSON.stringify([result._bom,own.svc,result.hardware,own.holes,result.carcassCount],
     function(k,v){ return skip[k]?undefined:v; })+'|'+((dbMaterials||[]).length)+'|'+((dbHardware||[]).length)+'|'+((SERVICES||[]).length));
 }
 function _prodRememberPick(cat,row){
@@ -53159,8 +53170,10 @@ function _prodApplyPicks(result,summary){
 }
 function prodBuildSummary(result) {
   if (!result||result.error) { prodState.summary=null; return; }
+  _manualSvcSync(result);
   var sig=_prodSummarySig(result);
   if(prodState.summary&&prodState.summary._sig===sig) return;   // same list: keep every edit
+  var _prevSum=prodState.summary||prodState._carrySum, _own=_svcFromList(result); prodState._carrySum=null;
   var applyJargon=_prodApplyJargon;
   // Real cutting lists almost never use your exact Price DB SKU names — search the actual catalog
   // by word overlap instead of just carrying the AI's free-text description through as a custom
@@ -53406,7 +53419,7 @@ function prodBuildSummary(result) {
   // real catalog names differed even slightly. Anything computed but NOT confidently matched still
   // gets a row (flagged) instead of silently vanishing, so you can pick the right one from the
   // existing dropdown rather than never knowing it was missing.
-  var svcs=[];var svc=result._services||{};
+  var svcs=[];var svc=_own.svc;
   // Cutting is priced per board type: one line per rate, exact catalogue names. Only cutting on a
   // board that does not say what it is falls back to the keyword concept below, flagged to pick.
   var cutUnknown=svc.cuttingLM||0;
@@ -53422,7 +53435,7 @@ function prodBuildSummary(result) {
   // used to land on whichever boring service came first in the catalogue (Glider), so a hinge
   // was quoted at half its price (end-to-end test, 2026-10-18). Holes whose type is unknown go
   // to the keyword row below, flagged to pick.
-  var holeUnknown=svc.holeCount||0, hsList=result.holeSchedule||[];
+  var holeUnknown=svc.holeCount||0, hsList=_own.holes;
   if(hsList.length){
     var hBy={}, hOrd=[], hKnown=0;
     hsList.forEach(function(h){
@@ -53481,7 +53494,7 @@ function prodBuildSummary(result) {
   // lookups, not fuzzy keyword matches — the picked chip string already IS the catalog SKU (see
   // svcOptions()/svcNeedsLm in the MCL cutting-list tab), so a match is either exact or the SKU
   // has since been renamed/removed, in which case it's flagged rather than guessed at.
-  var extraSvcRows=((result._services||{}).extraServicesByName)||[];
+  var extraSvcRows=(svc.extraServicesByName)||[];
   for(var es2=0;es2<extraSvcRows.length;es2++){
     var esr=extraSvcRows[es2]; if(!(esr.qty>0)) continue;
     var esIdx=-1;
@@ -53529,7 +53542,14 @@ function prodBuildSummary(result) {
         reviewNote:'No matching service found in your catalog for "'+hp.label+'" — pick the right one from the dropdown.'});
     }
   }
+  // Lines a person added in this summary stay through a recompute.
+  (result.manualServices||[]).forEach(function(m){ svcs.push(_manualSvcRow(m)); });
+  if(_prevSum){
+    mats=mats.concat((_prevSum.materials||[]).filter(function(x){ return x.manual; }));
+    hws=hws.concat((_prevSum.hardware||[]).filter(function(x){ return x.manual; }));
+  }
   prodState.summary={materials:mats,hardware:hws,services:svcs,_sig:sig};
+  _manualSvcCheck();
   _prodApplyPicks(result,prodState.summary);
 }
 // Renders one materials/hardware row, including the ambiguous-match dropdown or no-match/Outsource
@@ -53596,6 +53616,7 @@ function _prodCatalogRowReopenPicker(cat,idx){
 }
 function prodBuildSummaryHtml(){
   var sum=prodState.summary;if(!sum)return'';
+  _manualSvcCheck();
   function uopts(sel){ return _unitOptsHtml(sel); }   // same fallback trap — a catalogue unit like '/lm' must not display as 'lm'
   function colHdr(){return '<div style="display:grid;grid-template-columns:22px 1fr 92px 78px 26px;gap:4px;margin-bottom:4px"><span></span><span style="font-size:10px;color:var(--text2);text-transform:uppercase">Description</span><span style="font-size:10px;color:var(--text2);text-transform:uppercase">Qty</span><span style="font-size:10px;color:var(--text2);text-transform:uppercase">Unit</span><span></span></div>';}
   var h='<div class="card" style="margin-bottom:14px;border:1.5px solid var(--teal)"><div class="card-head" style="background:linear-gradient(135deg,#e8f8f5,#f0faf8)"><h3 style="color:var(--teal)"><i class="ti ti-transfer"></i>Reflect to Quotation &mdash; Editable Summary</h3><button class="btn btn-success" onclick="prodReflectToQuotation()"><i class="ti ti-transfer"></i>Reflect now</button></div><div class="card-body" style="padding:12px 16px"><p style="font-size:11px;color:var(--text2);margin-bottom:10px">Edit below before reflecting. Uncheck rows to exclude.</p>';
@@ -53613,17 +53634,235 @@ function prodBuildSummaryHtml(){
     var sopts='';for(var sx=0;sx<SERVICES.length;sx++)sopts+='<option value="'+sx+'"'+(sv.svcIdx===sx?' selected':'')+'>'+SERVICES[sx].name+'</option>';
     var rowStyle=sv.needsReview?'background:var(--wash-amber);border:1px solid var(--amber);border-radius:6px;padding:3px 4px;margin:-3px -4px 1px -4px;':'';
     h+='<div style="display:grid;grid-template-columns:22px 1fr 68px 58px 26px;gap:4px;margin-bottom:4px;align-items:center;'+rowStyle+'">'
-      +'<input type="checkbox"'+(sv.include?' checked':'')+' onchange="prodState.summary.services['+si+'].include=this.checked" style="width:15px;height:15px;cursor:pointer">'
+      +'<input type="checkbox"'+(sv.include?' checked':'')+' onchange="_prodSvcInclude('+si+',this.checked)" style="width:15px;height:15px;cursor:pointer">'
       +'<select onchange="_prodServiceRowCorrected('+si+',this.value)" style="height:27px;font-size:12px;'+sd+'">'+sopts+'</select>'
-      +'<input type="number" value="'+sv.qty+'" min="0" step="0.1" onchange="prodState.summary.services['+si+'].qty=parseFloat(this.value)||0" style="height:27px;font-size:12px;text-align:center;'+sd+'">'
+      +'<input type="number" value="'+sv.qty+'" min="0" step="0.1"'+(sv.manualId&&_manualSvcHasParts(prodState.result,_manualSvcById(sv.manualId)||{})?' readonly title="Worked out from the parts you chose"':'')+' onchange="_prodSvcQty('+si+',this.value)" style="height:27px;font-size:12px;text-align:center;'+sd+'">'
       +'<div style="height:27px;display:flex;align-items:center;font-size:11px;color:var(--text2);'+sd+'">'+escHtml(sv.unit)+'</div>'
       +'<button class="btn" onclick="prodRemoveSummaryRow(\'services\','+si+')" style="height:27px;width:26px;padding:0;justify-content:center;color:var(--coral)"><i class="ti ti-trash"></i></button>'
       +'</div>';
     if(sv.needsReview) h+='<div style="font-size:10px;color:var(--amber);margin:-1px 0 5px 26px"><i class="ti ti-alert-triangle" style="font-size:10px"></i> '+escHtml(sv.reviewNote||'Please confirm the right service.')+'</div>';
+    h+=_prodSvcPartsHtml(sv);
   }}
   h+='</div></div>';return h;
 }
-function prodAddSummaryRow(cat){if(!prodState.summary)return;if(cat==='materials')prodState.summary.materials.push({aiName:'',name:'',qty:1,unit:'pc',include:true,needsReview:true,matchCandidates:[],reviewNote:'New line — search the catalogue and pick the item.'});else if(cat==='hardware')prodState.summary.hardware.push({aiName:'',name:'',qty:1,unit:'pcs',include:true,needsReview:true,matchCandidates:[],reviewNote:'New line — search the catalogue and pick the item.'});else if(cat==='services')prodState.summary.services.push({aiName:'',name:SERVICES[0].name,svcIdx:0,qty:1,unit:SERVICES[0].unit,include:true});var slot=el('prod-summary-wrap');if(slot)slot.innerHTML=prodBuildSummaryHtml();}
+// ── Services added in the analysis summary (2026-12-15) ──────────────────────────────────────
+// A service can be entered on the part (cutting list row) or here in the summary; either way it must
+// reach the quotation AND the Job Order (Rommel, QT-W00000462: boring typed here was wiped by the next
+// redraw). Each one is kept on the analysis itself, so no recompute, saved draft or reload loses it:
+//   result.manualServices = [{id, service, unit, qty, include, parts:[{key,name,area,each}]}]
+// With parts chosen it becomes the same data a row carries (holeSchedule / extraServices / the piece's
+// own services, marked _manualId), so pricing, the route and PMES treat it as entered on the row.
+// Without parts it is priced, and listed on the Job Order as "no part stated".
+function _svcIsBoring(n){ return /^\s*(boring|drill)/i.test(String(n||'')); }
+function _svcNeedsStation(n){ return _svcIsBoring(n)||!!_joSvcStage(n)||/manual\s*edge/i.test(String(n||'')); }
+// Machine cutting and edge banding come from the piece's size and edge code, so they take no parts here.
+function _svcTakesParts(n){ n=String(n||''); return !/^\s*(panel\s+)?cutting\b/i.test(n)&&!/^\s*edge\s*band/i.test(n); }
+// One key per part; the second "Side panel" of the same cabinet gets its own.
+function _svcPartKeys(comps){
+  var seen={};
+  return (comps||[]).map(function(c){
+    var k=(String(c&&c.name||'')+'|'+String(c&&c.area||'')).toLowerCase(); seen[k]=(seen[k]||0)+1;
+    return k+'|'+seen[k];
+  });
+}
+// Writes the chosen parts into the analysis. Safe to run any number of times.
+function _manualSvcSync(r){
+  var list=r&&r.manualServices; if(!Array.isArray(list)) return;
+  var mine=function(x){ return !(x&&x._manualId); };
+  r.holeSchedule=(r.holeSchedule||[]).filter(mine);
+  r.extraServices=(r.extraServices||[]).filter(mine);
+  var comps=r.components||[], keys=_svcPartKeys(comps);
+  comps.forEach(function(c){ if(Array.isArray(c.services)) c.services=c.services.filter(mine); });
+  list.forEach(function(m){
+    var live=(m.parts||[]).filter(function(p){ return keys.indexOf(p.key)>=0&&+p.each>0; });
+    if(!live.length) return;
+    m.unit=m.unit||'';
+    var total=0;
+    live.forEach(function(p){
+      var c=comps[keys.indexOf(p.key)], q=Math.round(+p.each*(+c.qty||1)*1000)/1000, where=String(c.name||'')+(c.area?' - '+c.area:'');
+      total+=q;
+      if(m.include===false) return;
+      if(_svcIsBoring(m.service)){
+        var kind=m.service.match(/\(([^)]+)\)/), dia=m.service.match(/(\d+(?:\.\d+)?)\s*mm/);
+        r.holeSchedule.push({component:String(c.name||''),area:String(c.area||''),holeType:kind?kind[1].trim():'boring',service:m.service,
+          qty:q,diameter:dia?+dia[1]:0,position:'',notes:m.service+(c.area?' - '+c.area:''),_manualId:m.id});
+      } else {
+        var u=/lm|metre|meter/i.test(m.unit)?'lm':(m.unit||'pc').replace(/^\//,'');
+        r.extraServices.push({service:m.service,qty:q,unit:u,notes:where,_manualId:m.id});
+        if(Array.isArray(c.services)) c.services.push({service:m.service,qty:q,unit:u,_manualId:m.id});
+      }
+    });
+    m.qty=Math.round(total*100)/100;
+  });
+  r._services=prodComputeServices(comps,r.holeSchedule,r.extraServices);
+}
+// True when at least one chosen part is still on the list.
+function _manualSvcHasParts(r,m){
+  var keys=_svcPartKeys((r&&r.components)||[]);
+  return (m.parts||[]).some(function(p){ return keys.indexOf(p.key)>=0&&+p.each>0; });
+}
+// The figures that came from the list itself, without what was added here: those lines are drawn
+// separately, so the person still sees and can change what they added.
+function _svcFromList(r){
+  if(!r||!(r.manualServices||[]).length) return {svc:(r&&r._services)||{},holes:(r&&r.holeSchedule)||[]};
+  var mine=function(x){ return !(x&&x._manualId); }, h=(r.holeSchedule||[]).filter(mine);
+  return {svc:prodComputeServices(r.components||[],h,(r.extraServices||[]).filter(mine)),holes:h};
+}
+function _manualSvcById(id){ var r=prodState.result; return ((r&&r.manualServices)||[]).find(function(m){ return m.id===id; })||null; }
+function _manualSvcRow(m){
+  var ix=-1; for(var i=0;i<SERVICES.length;i++) if(SERVICES[i].name===m.service){ ix=i; break; }
+  return {aiName:'',name:m.service,svcIdx:ix>=0?ix:(SERVICES.length?0:-1),qty:m.qty,unit:ix>=0?SERVICES[ix].unit:m.unit,include:m.include!==false,
+    needsReview:ix<0,reviewNote:ix<0?'"'+m.service+'" is no longer in the price list — pick the right one.':'',manualId:m.id};
+}
+// The same work must never be counted twice: on the cutting list row AND in a line added here, or in two
+// added lines (Rommel, 2026-12-15). Returns what it clashes with, or ''.
+function _svcOnPart(r,service,i){
+  var c=(r.components||[])[i]; if(!c) return 0;
+  var s=String(service).toLowerCase(), mine=function(x){ return !(x&&x._manualId); }, n=0;
+  if(_svcIsBoring(service)){
+    (r.holeSchedule||[]).filter(mine).forEach(function(h){
+      if(String(h.component||'').toLowerCase()===String(c.name||'').toLowerCase()&&(!h.area||!c.area||String(h.area).toLowerCase()===String(c.area).toLowerCase())
+        &&String(h.service||_holeServiceFor(h)||'').toLowerCase()===s) n+=+h.qty||0; });
+  } else _joExtrasFor(c,(r.extraServices||[]).filter(mine)).filter(mine).forEach(function(x){ if(String(x.service).toLowerCase()===s) n+=+x.qty||0; });
+  return Math.round(n*100)/100;
+}
+function _manualSvcClash(r,m){
+  if(!m||m.include===false) return '';
+  var keys=_svcPartKeys(r.components), idx=(m.parts||[]).filter(function(p){ return +p.each>0; }).map(function(p){ return keys.indexOf(p.key); }).filter(function(i){ return i>=0; });
+  var nm=function(i){ var c=r.components[i]; return (c.name||'part')+(c.area?' ('+c.area+')':''); };
+  if(idx.length){
+    var on=idx.filter(function(i){ return _svcOnPart(r,m.service,i)>0; });
+    if(on.length) return 'already on the cutting list for '+on.slice(0,3).map(nm).join(', ')+(on.length>3?' and '+(on.length-3)+' more':'');
+    if(/manual\s*edge/i.test(m.service)){
+      var eb=idx.filter(function(i){ return String(r.components[i].ebt||'').trim()&&!r.components[i].manualEb; });
+      if(eb.length) return nm(eb[0])+' also has an edge code, so its edges would be priced twice';
+    }
+  } else {
+    var row=((prodState.summary||{}).services||[]).find(function(x){ return !x.manualId&&x.name===m.service; });
+    if(row) return 'already on the cutting list ('+row.qty+' '+String(row.unit||'').replace(/^\//,'')+')';
+  }
+  var twin=(r.manualServices||[]).find(function(o){
+    if(o===m||o.include===false||o.service!==m.service) return false;
+    var ok=(o.parts||[]).filter(function(p){ return +p.each>0&&keys.indexOf(p.key)>=0; }).map(function(p){ return keys.indexOf(p.key); });
+    return !ok.length||!idx.length||ok.some(function(i){ return idx.indexOf(i)>=0; });
+  });
+  return twin?'another line added here has the same service':'';
+}
+// Flags those lines. A flagged line cannot be reflected until it is removed, unticked or kept as extra.
+function _manualSvcCheck(){
+  var r=prodState.result, sum=prodState.summary; if(!r||!sum) return;
+  (sum.services||[]).forEach(function(row){
+    var m=row.manualId&&_manualSvcById(row.manualId); if(!m) return;
+    var clash=m.extraOk?'':_manualSvcClash(r,m);
+    row.clash=!!clash;
+    if(clash){ row.needsReview=true; row.reviewNote='Counted twice? '+m.service+' \u2014 '+clash+'. Remove this line, or keep it only if it is extra work.'; }
+    else if(/^Counted twice/.test(row.reviewNote||'')){ row.needsReview=false; row.reviewNote=''; }
+  });
+}
+function _manualSvcKeep(id){ var m=_manualSvcById(id); if(!m) return; m.extraOk=true; _redrawSummary(); }
+function _redrawSummary(){ var s=el('prod-summary-wrap'); if(s) s.innerHTML=prodBuildSummaryHtml(); }
+// A change made on one of those lines.
+function _manualSvcSet(row,field,val){
+  var m=row&&row.manualId&&_manualSvcById(row.manualId); if(!m) return;
+  if(field==='service'){
+    m.service=row.name; m.unit=row.unit;
+    if(!_svcTakesParts(m.service)) m.parts=[];
+  } else m[field]=val;
+  if(field!=='include') m.extraOk=false;
+  _manualSvcSync(prodState.result);
+  row.qty=m.qty;
+}
+function _prodSvcInclude(idx,on){ var r=prodState.summary&&prodState.summary.services[idx]; if(!r) return; r.include=!!on; _manualSvcSet(r,'include',!!on); _redrawSummary(); }
+function _prodSvcQty(idx,v){ var r=prodState.summary&&prodState.summary.services[idx]; if(!r) return; r.qty=parseFloat(v)||0; _manualSvcSet(r,'qty',r.qty); }
+// Loading the cutting list again: what was added here comes along when it is still the same job (at
+// least half the parts match). A line the list now carries itself is not added a second time.
+function _manualSvcCarry(was,now){
+  var old=((was&&was.manualServices)||[]); if(!old.length||!now) return;
+  var nk=_svcPartKeys(now.components), ok=_svcPartKeys(was.components);
+  if(!nk.length||nk.filter(function(k){ return ok.indexOf(k)>=0; }).length*2<nk.length) return;
+  var onList=function(service,key){
+    var i=nk.indexOf(key), c=now.components[i], s=String(service).toLowerCase();
+    return (now.holeSchedule||[]).some(function(h){ return String(h.service||'').toLowerCase()===s&&(!c||(h.component===c.name&&(!h.area||h.area===c.area))); })
+      ||(c?(c.services||[]).some(function(x){ return String(x.service||'').toLowerCase()===s; })
+          :(now.extraServices||[]).some(function(x){ return String(x.service||'').toLowerCase()===s; }));
+  };
+  var kept=[], dropped=[];
+  old.forEach(function(m){
+    var c=JSON.parse(JSON.stringify(m));
+    if((c.parts||[]).length){
+      c.parts=c.parts.filter(function(p){ return !onList(c.service,p.key); });
+      if(!c.parts.length){ dropped.push(c.service); return; }
+    } else if(onList(c.service,'')){ dropped.push(c.service); return; }
+    kept.push(c);
+  });
+  now.manualServices=kept; _manualSvcSync(now);
+  var msg=[];
+  if(kept.length) msg.push('Kept the service'+(kept.length>1?'s':'')+' you added in the summary: '+kept.map(function(m){ return m.service; }).join(', ')+'.');
+  if(dropped.length) msg.push(dropped.join(', ')+' is now on the cutting list itself, so the line added in the summary was taken out.');
+  if(msg.length) showToast(msg.join(' '));
+}
+// Under a service added here: which parts it is for.
+function _prodSvcPartsHtml(row){
+  var m=row.manualId&&_manualSvcById(row.manualId); if(!m) return '';
+  var keep=row.clash?'<button class="btn" style="font-size:11px;padding:2px 9px" onclick="_manualSvcKeep(\''+m.id+'\')">It is extra, keep it</button>':'';
+  if(!_svcTakesParts(m.service)) return keep?'<div style="margin:-1px 0 6px 26px">'+keep+'</div>':'';
+  var has=_manualSvcHasParts(prodState.result,m), keys=_svcPartKeys((prodState.result||{}).components);
+  var n=(m.parts||[]).filter(function(p){ return keys.indexOf(p.key)>=0&&+p.each>0; }).length;
+  return '<div style="margin:-1px 0 6px 26px;font-size:11px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    +'<button class="btn" style="font-size:11px;padding:2px 9px" onclick="_svcPartsOpen(\''+m.id+'\')"><i class="ti ti-list-check"></i> '+(has?'Parts: '+n:'Choose parts')+'</button>'
+    +'<span style="color:var(--text2)">'+(has?'On the Job Order for '+(n===1?'this part':'these parts')+'.'
+      :'In the quotation and on the Job Order, but with no part stated.')+'</span>'+keep+'</div>';
+}
+var _svcPartsId='';
+function _svcPartsOpen(id){
+  var m=_manualSvcById(id), r=prodState.result; if(!m||!r) return;
+  _svcPartsId=id;
+  var d=el('ov-svc-parts');
+  if(!d){
+    d=document.createElement('div'); d.className='overlay'; d.id='ov-svc-parts';
+    d.innerHTML='<div class="modal" style="max-width:640px"><div class="modal-head"><h3 id="svcp-title"></h3><button class="modal-close" onclick="closeModal(\'ov-svc-parts\')">×</button></div>'
+      +'<div class="modal-body" id="svcp-body"></div><div class="modal-foot"><button class="btn" onclick="closeModal(\'ov-svc-parts\')">Cancel</button>'
+      +'<button class="btn btn-primary" onclick="_svcPartsSave()"><i class="ti ti-check"></i> Save parts</button></div></div>';
+    document.body.appendChild(d);
+  }
+  el('svcp-title').textContent=m.service+' — which parts?';
+  var keys=_svcPartKeys(r.components), each={}; (m.parts||[]).forEach(function(p){ each[p.key]=p.each; });
+  var unit=_svcIsBoring(m.service)?'holes':String(m.unit||'').replace(/^\//,'')||'qty';
+  var h='<p style="margin:0 0 8px;font-size:13px">Type how many <b>'+escHtml(unit)+' on ONE piece</b>. Leave the others blank. The total is worked out for you.</p>'
+    +'<input type="search" placeholder="Find a part or cabinet" oninput="_svcPartsFind(this.value)" style="width:100%;margin-bottom:8px">'
+    +'<div style="max-height:46vh;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr style="text-align:left;color:var(--text2)"><th style="padding:4px">Part</th><th style="padding:4px">Cabinet</th><th style="padding:4px">Size</th><th style="padding:4px">Pieces</th><th style="padding:4px">'+escHtml(unit)+' / piece</th></tr>';
+  var on=r.components.map(function(c,i){ return _svcOnPart(r,m.service,i); });
+  r.components.forEach(function(c,i){
+    h+='<tr class="svcp-row" data-t="'+escHtml((String(c.name||'')+' '+String(c.area||'')).toLowerCase())+'" style="border-top:.5px solid var(--border)"><td style="padding:4px">'+escHtml(c.name||'—')+'</td><td style="padding:4px">'+escHtml(c.area||'')+'</td><td style="padding:4px">'+(c.length||0)+' × '+(c.width||0)+'</td><td style="padding:4px">'+(c.qty||1)+'</td>'
+      +'<td style="padding:4px">'+(on[i]?'<span style="color:var(--text2)">'+on[i]+' already on the list</span>':'<input type="number" min="0" step="any" class="svcp-n" data-i="'+i+'" value="'+(each[keys[i]]||'')+'" oninput="_svcPartsTotal()" style="width:74px;height:28px">')+'</td></tr>';
+  });
+  el('svcp-body').innerHTML=h+'</table></div><div id="svcp-total" style="margin-top:10px;font-weight:600"></div>';
+  _svcPartsTotal(); openModal('ov-svc-parts');
+}
+function _svcPartsFind(t){
+  var w=String(t||'').toLowerCase().split(/\s+/).filter(Boolean);
+  document.querySelectorAll('#svcp-body .svcp-row').forEach(function(x){ var s=x.getAttribute('data-t'); x.style.display=w.every(function(k){ return s.indexOf(k)>=0; })?'':'none'; });
+}
+function _svcPartsRead(){
+  var r=prodState.result, keys=_svcPartKeys((r&&r.components)||[]), out=[];
+  document.querySelectorAll('#svcp-body .svcp-n').forEach(function(x){ var n=parseFloat(x.value), i=+x.getAttribute('data-i'), c=r.components[i];
+    if(n>0) out.push({key:keys[i],name:c.name||'',area:c.area||'',each:n,_q:+c.qty||1}); });
+  return out;
+}
+function _svcPartsTotal(){
+  var p=_svcPartsRead(), n=p.reduce(function(s,x){ return s+x.each*x._q; },0), t=el('svcp-total');
+  if(t) t.textContent=p.length?(p.length+' part'+(p.length===1?'':'s')+' · total '+Math.round(n*100)/100):'No part chosen yet';
+}
+function _svcPartsSave(){
+  var m=_manualSvcById(_svcPartsId); if(!m) return;
+  m.parts=_svcPartsRead().map(function(p){ return {key:p.key,name:p.name,area:p.area,each:p.each}; });
+  m.extraOk=false;
+  _manualSvcSync(prodState.result);
+  var row=prodState.summary&&prodState.summary.services.find(function(x){ return x.manualId===m.id; });
+  if(row) row.qty=m.qty;
+  closeModal('ov-svc-parts'); renderProductionPage();
+}
+function prodAddSummaryRow(cat){if(!prodState.summary)return;if(cat==='materials')prodState.summary.materials.push({manual:true,aiName:'',name:'',qty:1,unit:'pc',include:true,needsReview:true,matchCandidates:[],reviewNote:'New line — search the catalogue and pick the item.'});else if(cat==='hardware')prodState.summary.hardware.push({manual:true,aiName:'',name:'',qty:1,unit:'pcs',include:true,needsReview:true,matchCandidates:[],reviewNote:'New line — search the catalogue and pick the item.'});else if(cat==='services'&&SERVICES.length&&prodState.result){var _mr=prodState.result,_mm={id:'S'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),service:SERVICES[0].name,unit:SERVICES[0].unit,qty:1,include:true,parts:[]};(_mr.manualServices=_mr.manualServices||[]).push(_mm);prodState.summary.services.push(_manualSvcRow(_mm));}var slot=el('prod-summary-wrap');if(slot)slot.innerHTML=prodBuildSummaryHtml();}
 // One always-on searchable list for a flagged materials/hardware row -- replaces the earlier
 // two-step design (a narrow auto-matched dropdown, PLUS a separately-hidden "search manually"
 // link as a fallback). User feedback: capping the auto-match to a small scored shortlist isn't
@@ -53746,7 +53985,7 @@ function _prodCatalogRowKeepCustom(cat,idx){
   _prodRememberPick(cat,row);
   var slot=el('prod-summary-wrap'); if(slot) slot.innerHTML=prodBuildSummaryHtml();
 }
-function prodRemoveSummaryRow(cat,idx){if(!prodState.summary)return;prodState.summary[cat].splice(idx,1);var slot=el('prod-summary-wrap');if(slot)slot.innerHTML=prodBuildSummaryHtml();}
+function prodRemoveSummaryRow(cat,idx){if(!prodState.summary)return;var _gone=prodState.summary[cat].splice(idx,1)[0],_r=prodState.result;if(_gone&&_gone.manualId&&_r&&_r.manualServices){_r.manualServices=_r.manualServices.filter(function(m){return m.id!==_gone.manualId;});_manualSvcSync(_r);}var slot=el('prod-summary-wrap');if(slot)slot.innerHTML=prodBuildSummaryHtml();}
 // Explicit "Save mapping" link — only ever shown on a row that already auto-resolved to a single
 // confident catalog match (see _prodCatalogRowHtml), so this is reinforcing an already-good match,
 // not resolving an ambiguous one — audited as wasFlagged:false (lower priority to review than the
@@ -53760,6 +53999,7 @@ function _prodServiceRowCorrected(idx,newVal){
   var s=prodState.summary.services[idx]; if(!s) return;
   var newIdx=parseInt(newVal);
   s.svcIdx=newIdx; s.name=SERVICES[newIdx].name; s.unit=SERVICES[newIdx].unit;
+  if(s.manualId){ s.needsReview=false; s.reviewNote=''; _manualSvcSet(s,'service'); _redrawSummary(); return; }
   _prodRememberPick('services',s);
   if(s.needsReview){
     s.needsReview=false;
@@ -54377,6 +54617,7 @@ function prodExportExcel(){
 function prodReflectToQuotation(){
   var sum=prodState.summary;
   if(!sum) return;
+  _manualSvcCheck();
   // Block export while any component OR summary row (materials/hardware/services) is still flagged
   // for review — the whole point of flagging instead of guessing is that a flagged value hasn't
   // been confirmed correct yet, so it shouldn't silently flow into a real quotation. Shows every
@@ -54423,6 +54664,14 @@ function prodReflectToQuotation(){
       +'Please review each flagged item below: correct it, confirm it\'s already right, or (for materials/'
       +'hardware with no catalog match) mark it Outsource.\n\nFlagged: '
       +names.slice(0,8).join(', ')+(names.length>8?', …':''));
+    return;
+  }
+  // Work for a station with no part chosen: production would not know which pieces. Ask once.
+  var _np=((prodState.result&&prodState.result.manualServices)||[]).filter(function(m){ return m.include!==false&&+m.qty>0&&_svcNeedsStation(m.service)&&!_manualSvcHasParts(prodState.result,m); });
+  if(_np.length&&!prodState._noPartOk){
+    _confirm(_np.map(function(m){ return m.service; }).join(', ')+(_np.length>1?' have':' has')+' no part chosen.\n\nThe price is included and the Job Order will list it, but production will not know which pieces need it.',
+      function(){ prodState._noPartOk=true; try{ prodReflectToQuotation(); } finally{ prodState._noPartOk=false; } },
+      function(){ _svcPartsOpen(_np[0].id); },{ok:'Reflect without parts',cancel:'Choose the parts'});
     return;
   }
   // Ask where it should land instead of always starting a new quotation. Reflecting into the
@@ -54534,9 +54783,13 @@ function _daMergeResults(base,add,addLabel){
   var tag=' · '+(String(addLabel||'list 2').replace(/\.[^.]+$/,'').substring(0,30)||'list 2');
   function ren(x){ if(x&&x.area&&have[String(x.area).toLowerCase()]) x.area=x.area+tag; }
   (a.components||[]).forEach(ren); (a.holeSchedule||[]).forEach(ren); (a.extraServices||[]).forEach(ren);
-  ['components','holeSchedule','extraServices','hardware','drawings'].forEach(function(k){
+  ['components','holeSchedule','extraServices','hardware','drawings','manualServices'].forEach(function(k){
+    if(k==='manualServices'&&!b[k]&&!a[k]) return;
     b[k]=(b[k]||[]).concat(a[k]||[]);
   });
+  // The chosen parts follow the cabinets renamed above.
+  var _nk=_svcPartKeys(a.components), _ok=_svcPartKeys((add&&add.components)||[]);
+  (a.manualServices||[]).forEach(function(m){ (m.parts||[]).forEach(function(p){ var i=_ok.indexOf(p.key); if(i>=0){ p.key=_nk[i]; p.area=a.components[i].area; } }); });
   try{ b._bom=prodComputeBom(b.components); }catch(e){ delete b._bom; }
   try{ b._services=prodComputeServices(b.components,b.holeSchedule||[],b.extraServices||[]); }catch(e){ delete b._services; }
   b._structured=!!(b._structured&&a._structured);
@@ -56404,6 +56657,7 @@ var LAMI_APP_MANUAL=
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- SAME DESIGN, SEVERAL UNITS: for big projects with repeated rooms, each area in Scope of work has a tick "Same design, several units" and a box for the number. The quantities entered stay for ONE unit (10 base cabinets); with 30 units the price covers 300. It multiplies cabinets, materials, hardware, services, outsourced items, installation and project size, on the Initial and the Final Quotation separately. Mobilization, trips and site visits are not multiplied: set those for the whole project. Works for Furniture type and BOM only, not cutting lists. The printout shows the area as "Kitchen (30 units)" with the quantity and price per unit.\n'
+  +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Services column of that row. Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
   +'- CUTTING LIST GRAIN: Job grain has Along length, Along width and No grain (turn freely). Choose No grain for plain boards so pieces may be turned to save boards; the Grain box on a row (L, W or N) overrides the job setting. Woodgrain and patterned boards should keep a grain direction.\n'
   +'- NEW-QUOTATION PRICING (from 13 Dec 2026): on new quotations (Cutting list and BOM modes) the fabrication contingency is in the QUANTITY, rounded up to whole units per item for the whole quotation; the buffers are in the RATE (Fabrication only = price-list rate; with installation = rate x fab buffer x discount buffer). Real quantities stay in the quotation, so the warehouse request, Order Form, PMES, cutting list and Job Order use the real amounts. A minimum charge shows on its service line, e.g. "Cutting (min. charge P500)". Older, revised and unlocked quotations keep the old method. With installation the printout opens on Summary; the Services, Materials & Hardware view needs a manager to allow it (Detailed printout request, or a Manager/Director/Admin PIN) and stays allowed for that quotation; every print/share of it is logged. Generate BOM has Show allowances (contingency and buffer as quantities, total rounded up).\n'
   +'- DISCOUNT LIMIT: the discount buffer (30%) is added before a discount and the discount comes off after, so it covers a discount of only 23.1%. A discount above 23.1% (on everything or on selected parts) needs a Director or Admin, with a reason. Once a discount is given, the cost factor override shows under Discount buffer how low the buffer may go (e.g. 10% on everything -> keep it at 11.2% or more); lower needs a Director or Admin and a reason. Fabrication-only quotations have no discount buffer at all.\n'
@@ -57578,6 +57832,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-15-svc-anywhere', date:'15 Dec 2026', items:[
+    {id:'svc-anywhere', icon:'ti-list-check', title:'Cutting list services: enter them in either place',
+     text:'Boring, grooving and other services can be entered on the part in the Cutting List, or added in the analysis summary (Services, + Add). Both now reach the quotation and the Job Order. In the summary, press Choose parts and type how many on one piece, so production knows which pieces need it. Lines you add in the summary are no longer lost when something else is corrected or the list is loaded again. If the same service is already on the list for that part, the app asks before counting it twice.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-15-area-units', date:'15 Dec 2026', items:[
     {id:'area-units', icon:'ti-building-community', title:'Same design, several units',
      text:'For big projects: enter one kitchen, tick "Same design, several units" on that area and type how many, for example 30. Cabinets, materials, hardware, services and installation are multiplied; mobilization is not. Change the design once and every unit follows. Works on Furniture type and BOM quotations, not cutting lists yet.',
@@ -58948,7 +59207,28 @@ window.sendChat=function(){
       {t:'Press Preview & Print and choose By area',t_tl:'Pindutin ang Preview & Print at piliin ang By area',
        why:'The client sees Kitchen (30 units), the quantity per unit, the price per unit and the total.',
        why_tl:'Makikita ng client ang Kitchen (30 units), quantity bawat unit, presyo bawat unit at total.',
-       go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&_printBreakdown==='area'&&/units\)/.test(($('print-body')||{}).innerHTML||''); }}]}
+       go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&_printBreakdown==='area'&&/units\)/.test(($('print-body')||{}).innerHTML||''); }}]},
+   {id:'svcparts',title:'20. Add boring in the analysis summary',title_tl:'20. Magdagdag ng boring sa analysis summary',
+    goal:'The cutting list is already loaded and the boring was forgotten. Add it in the summary, choose the parts, and reflect it.',
+    goal_tl:'Naka-load na ang cutting list pero nakalimutan ang boring. Idagdag ito sa summary, piliin ang parts, at i-reflect.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
+       why:'Boring can also be entered here, on the row itself (Services column). Both ways work.',
+       why_tl:'Puwede ring ilagay ang boring dito, sa mismong row (Services column). Parehong gumagana.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ return !!(window.prodState&&prodState.result); }},
+      {t:'In the summary, under Services, press Add and pick a Boring service',t_tl:'Sa summary, sa ilalim ng Services, pindutin ang Add at pumili ng Boring service',
+       why:'It stays even if you correct another part or load the list again.',
+       why_tl:'Hindi ito mawawala kahit may itama kang ibang part o i-load ulit ang list.',
+       go:{page:'production',prodTab:'drawing'},sel:'button[onclick="prodAddSummaryRow(\'services\')"]',ok:function(){ return ((prodState.result||{}).manualServices||[]).some(function(m){ return _svcIsBoring(m.service); }); }},
+      {t:'Press Choose parts and type the holes on ONE piece',t_tl:'Pindutin ang Choose parts at i-type ang butas sa ISANG piraso',
+       why:'The total is worked out for you, and the Job Order sends those pieces to drilling.',
+       why_tl:'Kusang kinukuwenta ang total, at ipapadala ng Job Order sa drilling ang mga pirasong iyon.',
+       go:{page:'production',prodTab:'drawing'},sel:'button[onclick^="_svcPartsOpen("]',ok:function(){ return ((prodState.result||{}).manualServices||[]).some(function(m){ return _svcIsBoring(m.service)&&_manualSvcHasParts(prodState.result,m); }); }},
+      {t:'Press Reflect now',t_tl:'Pindutin ang Reflect now',
+       why:'The boring is in the quotation price and on the Job Order.',
+       why_tl:'Kasama na ang boring sa presyo ng quotation at sa Job Order.',
+       go:{page:'production',prodTab:'drawing'},sel:'button[onclick="prodReflectToQuotation()"]',ok:function(){ return !!(window.qDrawingAnalysis&&qDrawingAnalysis.result&&(qDrawingAnalysis.result.holeSchedule||[]).length)&&areas().some(function(a){ return (a.svcItems||[]).some(function(s){ return _svcIsBoring((SERVICES[s.svcIdx]||{}).name); }); }); }}]}
   ];
   window._TRN_SCENARIOS=S;
 
