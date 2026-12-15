@@ -15271,3 +15271,7 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
 - Colours the app does not know (Coastal Green, Kings White, Toast, Elmo…) are now asked about at Load into analysis; nothing to collect from Rommel.
   Watch the first answers: `select value from settings where key='GRAIN_COLOURS'`. A woodgrain answered as plain would be cut across the grain.
 - Grain rule and optimizer are live: Modcraft and PMES, published 2026-12-15. Existing quotations keep their layout until the list is loaded again.
+- Website cutting list live 2026-12-15 (Modcraft `955c386`, mssi-website `85ed31b`). Tested with a sample list from the website form to the board count only;
+  no real website order yet. On the first one: staff see the grain question with the client's answer picked, and the board count looks right.
+- The website checks the board size with a fixed 3 mm saw cut; change it in portal.html `rowFitIssue` if the panel saw's kerf changes in Settings.
+- Publishing the website: commit in `MSSI Webpage`, then `tools/publish.sh <clone of rotaligatos/mssi>`, commit and push that clone, check the live page.
