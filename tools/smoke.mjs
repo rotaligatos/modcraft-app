@@ -8733,6 +8733,18 @@ const PROFILES = {
           },
           { limit: 23.08, kOk: true, min: '11.2%', mgr23: false, mgr24: true, dir24: false, mgrBlocked: true, note: true, dirNeedsReason: true, dirAllowed: true, okAbove: true, fabOnly: true });
       }
+      /* 2026-12-15: identical units. One kitchen x 30 prices as 300 typed by hand, the form keeps 10,
+         and an area with no tick is the very same array (nothing else can move). Full run: tools/sim_area_units.mjs */
+      if (typeof window._withUnits === 'function') {
+        const w = window;
+        check('same design, several units: 10 x 30 prices as 300, the form and the save keep 10', () => {
+          const set = (q, on) => { w.initQuotation(); w.qFabMode = 'carcass'; document.getElementById('cl-service').value = 'Fabrication with Installation';
+            w.qAreas = [{ name: 'Kitchen', items: [{ type: 'Kitchen Base Cabinet', qty: q }], svcItems: [], matItems: [], hwItems: [], bomItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+            if (on) { w.qAreas[0].unitsOn = true; w.qAreas[0].units = 30; } w.recalc(); return w._pCalc.grand; };
+          const hand = set(300), t = set(10, true), tot = w.getTotU(), kept = w.getFullQuotationState().areas[0], plain = (w.initQuotation(), w._unitsExpand(w.qAreas, 'bom') === w.qAreas);
+          return [hand > 0 && Math.abs(hand - t) < 0.01, tot, kept.items[0].qty, kept.units, kept.name, plain];
+        }, [true, 300, 10, 30, 'Kitchen', true]);
+      }
       /* 2026-12-15 (QT-W00000462): a sent quotation held at its issued price must not move on unlock;
          without the hold it takes today's rates and installation rules. */
       {

@@ -15164,3 +15164,23 @@ per job, site fees only when ticked), or ₱233,501.87 when the frozen rates wer
 - W462: the Final Quotation carries its own saved discount of 3% (`fqDiscPct`), not the approved 10%; it would come out about ₱357,300.
   Told Rommel, not changed. Correct it when the Final is opened.
 - W462: first save and re-lock with the hold on not seen yet. Anyone with it open from before must reload first.
+
+## What was changed on 2026-12-15 (session 3 — same design, several units)
+Team request: enter one kitchen (10 base cabinets), type 30, price 300. Each area has a tick **Same design, several units** + number.
+- Saved on the area: `unitsOn`, `units` (and `note`, which Lami on the phone reads). Furniture type and BOM only; cutting lists are the
+  agreed second step (their Job Order is built from the actual pieces). The form always shows and edits ONE unit.
+- **How:** `_withUnits(fn)` swaps `qAreas` for a multiplied copy (`_unitsExpand`) while anything prices, prints or reports. With nothing
+  ticked it is the very same array, so other quotations cannot move. Entry points: recalc, recalcFQ, _buildPrintBody, _collectBomData;
+  self-wrapping (`_unitsPending`): getTotU, getInstallCarcassUnits, _projectSizeDetect, _computeShipmentWeight, margins, _instTeamDays;
+  cost report via `_crApplyMatHw`. ⚠ New code reading cabinet quantities OUTSIDE those must use `_withUnits`, or it counts one unit.
+  Code that edits or saves must use the raw areas (`_withRawAreas`, `qAreas.__unitsRaw`).
+- Same result as typing 300 by hand: rounding and minimum charges see the project total. Copies carry `__uq` (per unit) and `__un`; partition
+  rows use `__uq`, so 5 rooms of 4 cubicles = 5 rows. Not multiplied: mobilization, site visit, the per-area part of the cutting list charge.
+- Each stage has its own count; the Final's change list and the change log name it.
+- Printout: "Kitchen (30 units)", quantity per unit, price per unit; Summary view says "Includes Kitchen (30 units)".
+- KEYSTONE: `adm_extract_materials` multiplies too (`supabase_area_units.sql`) and now reads `fqFabMode` for a Final.
+- Tests: `tools/sim_area_units.mjs` (41 checks), `tools/sim_trn19.mjs`, one smoke check. What's new, Lami guide, training scenario 19.
+
+# OPEN — added 2026-12-15 (session 3; earlier OPEN lists still stand)
+- Second step: units for cutting-list quotations (pieces multiplied and laid out again for the Job Order). Not started.
+- First real quotation with units; first KEYSTONE material request from one.
