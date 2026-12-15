@@ -8733,6 +8733,25 @@ const PROFILES = {
           },
           { limit: 23.08, kOk: true, min: '11.2%', mgr23: false, mgr24: true, dir24: false, mgrBlocked: true, note: true, dirNeedsReason: true, dirAllowed: true, okAbove: true, fabOnly: true });
       }
+      /* 2026-12-15 (QT-W00000462): a sent quotation held at its issued price must not move on unlock;
+         without the hold it takes today's rates and installation rules. */
+      {
+        const w = window;
+        check('price kept as sent: unlock keeps frozen rates and issued installation rules', () => {
+          const run = hold => {
+            w.initQuotation();
+            w.qAreas = [{ name: 'A', items: [{ type: 'Kitchen Base Cabinet', qty: 5 }], svcItems: [], matItems: [], hwItems: [], bomItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+            document.getElementById('cl-service').value = 'Fabrication with Installation';
+            w.qFabMode = 'carcass'; w.qLocked = true;
+            w.qInstQaqcJob = w.qInstSiteJob = w.qInstQaqcSide = w.qInstStayFix = w.qMatRoundOn = false;
+            w.qLockedRates = w._capturePricingRates(); w.qLockedRates.instCost.contingency = 15; w.qLockedRates.instCost.profitMargin = 30;
+            w.recalc(); const sent = w._pCalc.grand;
+            w.qPriceHold = hold; w.qLocked = false; w._thawRatesVisible('test'); w.recalc();
+            return [sent > 0 && Math.abs(w._pCalc.grand - sent) < 0.005, !!w.qLockedRates, w.getFullQuotationState().priceHold];
+          };
+          const r = [run(true), run(false)]; w.initQuotation(); r.push(w.qPriceHold); return r;
+        }, [[true, true, true], [false, false, false], false]);
+      }
       /* 2026-12-14: Job grain "No grain" lets pieces turn; brand words (Triplestar, UV, World Class)
          no longer lock a plain board; the optimizer's restarts get the client's 24 Triplestar parts
          onto 3 boards (was 4). */

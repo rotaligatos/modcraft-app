@@ -15144,3 +15144,13 @@ Found: every board was laid out as 4x8 whatever its name said (2x8 under-counted
 - NOT changed: reserved Job Orders made before this. QT-W00000457 (8 boards), 465 (2), 462 (1), 445 (1), 444 (1) used 2x8 boards laid out as
   4x8; QT-C00000041 used 6x6 compact laid out as 5x6. They need the list analysed and locked again.
 - Limit: changing a board to another size in the results summary does not re-pack; change it in the cutting list.
+
+## What was changed on 2026-12-15 (session 2 — price kept as sent, QT-W00000462)
+QT-W00000462.R3 was sent at ₱331,239.85 (rates of 27 Nov). Unlocking dropped it to ₱284,406.01 (2 Dec installation rules: QA/QC
+per job, site fees only when ticked), or ₱233,501.87 when the frozen rates were released too (Settings' 15% + 30% now 0).
+- `qPriceHold` (state `priceHold`, whole quotation, both stages, off by default): unlock keeps `qLockedRates` and the five "issued stays
+  issued" switches (`_instQaqcJobOn`, `_instStayFixOn`, `_instQaqcSideOn`, `_instSiteJobOn`, `_materialRoundingTopUps`) behave as locked.
+  Only edits move the total. Pill reads "Price kept as sent". ⚠ A new pricing rule with its own switch must honour qPriceHold too.
+- No button: set in the database per quotation (`priceHold: true`, plus `lockedRates.ppic` = the PPIC settings, which are not frozen at
+  lock), and bump `savedAt` so an open tab gets the save-conflict question. W462 is the only one set.
+- Smoke check added (fails on the old code).
