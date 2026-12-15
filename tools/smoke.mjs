@@ -9079,6 +9079,36 @@ const PROFILES = {
           { isNew: true, realQtyKept: true, fabNew: 8050, extra: 1480, min: 170, cutLine: true, boardOk: true, cutOk: true, noSeparateMin: true,
             fabInst: 10465, modelProved: true, fabOld: 7700, oldNotQm: true });
       }
+      /* 2026-12-16: a minimum charge can't be picked as a service in any list, and Versaboard takes its
+         own edge banding rate while other boards keep the ordinary one. */
+      check('Minimum charges are not pickable; Versaboard edge banding has its own rate',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), kd = w.dbServices, ps = w.prodState.summary, pr = w.prodState.result, jm = w.prodSettings.jargonMap, t0 = w.showToast;
+          const svc = document.getElementById('cl-service');
+          try {
+            w.showToast = () => {};
+            w.SERVICES.length = 0;
+            [["Cutting  MDF/PB/Plywood (4' x 8')", 16.5], ['Cutting Versaboard', 65.5], ['Cutting (minimum charge)', 500], ['Edgebanding (minimum charge) EVA', 500], ['Edgebanding EVA', 25.5],
+             ['Edgebanding (versaboard) EVA Transparent', 35], ['Edgebanding (versaboard) EVA', 30]].forEach(x => w.SERVICES.push({ name: x[0], unit: 'lm', price: x[1] }));
+            w.dbServices = w.SERVICES.map(s => ({ name: s.name, unit: s.unit, price: s.price }));
+            const comp = (mat) => ({ name: 'P', area: 'A', material: mat, color: 'White', thickness: 18, length: 1000, width: 500, qty: 2, ebt: '4s', edgeTape: '', faces: 2 });
+            const sum = (cs) => { const r = { components: cs, holeSchedule: [], extraServices: [], hardware: [] }; r._bom = w.prodComputeBom(cs); r._services = w.prodComputeServices(cs, [], []); w.prodState.result = r;
+              w.prodState.summary = null; w.prodBuildSummary(r); return w.prodState.summary.services.filter(s => /edge/i.test(s.name)).map(s => s.name + ' ' + s.qty).join(' + '); };
+            w.prodSettings.jargonMap = [{ term: 'Edgebanding', correct: 'Edgebanding (minimum charge) EVA' }];
+            const mdf = sum([comp('MDF')]), versa = sum([comp('Versaboard')]), both = sum([comp('MDF'), comp('Versaboard')]);
+            const sumHtml = w.prodBuildSummaryHtml();
+            w.initQuotation(); svc.value = 'Fabrication only'; w.qFabMode = 'services';
+            w.qAreas[0].svcItems = [{ svcIdx: 0, qty: 3 }, { svcIdx: 2, qty: 3 }]; w.renderItems();
+            const form = document.getElementById('items-wrap').innerHTML;
+            w.onSvcSearch({ value: 'Cutting (minimum charge)' }, 0, 0);
+            return { mdf, versa, both, summaryList: /minimum charge/i.test(sumHtml), dl: /<option value="Cutting \(minimum/.test(form), noted: (form.match(/Minimum charges are added automatically/g) || []).length,
+              kept: w.SERVICES[w.qAreas[0].svcItems[1].svcIdx].name, typedRefused: w.qAreas[0].svcItems[0].svcIdx === 0, bomList: /minimum/i.test(w._dlOptions(w.dbServices, 'cutting')) };
+          } finally {
+            w.showToast = t0; w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.dbServices = kd; w.prodState.summary = ps; w.prodState.result = pr; w.prodSettings.jargonMap = jm; w.initQuotation();
+          }
+        },
+        { mdf: 'Edgebanding EVA 6.3', versa: 'Edgebanding (versaboard) EVA 6.3', both: 'Edgebanding (versaboard) EVA 6.3 + Edgebanding EVA 6.3', summaryList: false, dl: false, noted: 1,
+          kept: 'Cutting (minimum charge)', typedRefused: true, bomList: false });
       /* 2026-12-16: cutting and edge banding are computed from the row, so they are not offered as an
          additional service, and one left on an older list never asks to be added by hand. */
       check('Cutting list: Cutting/Edgebanding not offered as additional services, and an old chip is not asked for twice',
