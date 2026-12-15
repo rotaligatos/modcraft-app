@@ -397,6 +397,19 @@ const PROFILES = {
             return [run(true, false), run(true, true), run(false, false)];
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.qClientSupplyMatList = keep.L; window.qClientSupplyMat = keep.T; window.qAreas = keep.A; }
         }, [['Raw Boards 4x8 18mm MDF', 'HPL:4', true, 2, true, 1], ['', 'Raw Board MDF:2|HPL:4', true, 2, true, 1], ['Raw Boards 4x8 18mm MDF|Green 4x8 0.7mm HPL', '', false, 2, true, 1]]);
+      // 2026-12-15 (Rommel): HPL on the bare face of a coloured plywood not in the price list. The board
+      // was replaced by "Marine Plywood 18mm (raw)"; raw plywood itself still is, as decided 2026-09-26.
+      if (typeof window._cutListToAnalysis === 'function')
+        check('HPL on a coloured plywood keeps the board name; raw plywood is still bought in as marine', () => {
+          const keep = window.dbMaterials;
+          try {
+            window.dbMaterials = [{ name: 'Raw Boards 4x8 18mm MDF', unit: 'pc', price: 1200 }];
+            return ['Bronze Brushed Metal Laminated Plywood 4x8 1F (18mm, Stipple)', 'Raw Boards 4x8 18mm Plywood', 'Marine Plywood 18mm'].map(sub => {
+              const c = window._cutListToAnalysis({ grain: 'L', hardware: [], hpl: [{ sub, fin: 'Acacia HPL', faces: '1F', cut: true, qty: 1 }], panels: [{ group: 'C', part: 'D', mat: 'Acacia HPL on ' + sub + ' · 1F', th: 18, qty: 1, L: 700, W: 400, ebt: '', svcs: [] }] }).components[0];
+              return c.outsourceName;
+            });
+          } finally { window.dbMaterials = keep; }
+        }, ['Bronze Brushed Metal Laminated Plywood 4x8 1F (18mm, Stipple)', 'Marine Plywood 18mm (raw)', 'Marine Plywood 18mm (raw)']);
       // 2026-12-15 (Rommel): a 2F HPL build can carry a different colour on each side. One HPL line per
       // colour, one sheet of each per board (the total is unchanged), lamination stays the 2 Face rate,
       // and the Job Order names both sides. Second colour blank or the same = exactly the one-colour job.

@@ -15233,3 +15233,5 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   two, so other jobs keep their signature. Sheets listed per side; labels give each side its own line (`l.hpl` in jo-labels.js, same file in PMES). Which side faces out goes in Remarks.
 - Excel template (both): last column "Other side finish (2F, if a different colour)", found by heading; older files still import.
 - `tools/sim_cutlist.mjs` fails 5 of 23 with or without this change: it still expects Length before Width (stale since 2026-10-26).
+- A coloured plywood used as the HPL substrate but missing from the price list keeps its own name (outsourced, note to price it); before it was silently
+  replaced by "Marine Plywood 18mm (raw)". Raw / marine plywood is still bought in as marine.
