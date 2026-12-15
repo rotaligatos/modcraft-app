@@ -9079,6 +9079,24 @@ const PROFILES = {
           { isNew: true, realQtyKept: true, fabNew: 8050, extra: 1480, min: 170, cutLine: true, boardOk: true, cutOk: true, noSeparateMin: true,
             fabInst: 10465, modelProved: true, fabOld: 7700, oldNotQm: true });
       }
+      /* 2026-12-16: cutting and edge banding are computed from the row, so they are not offered as an
+         additional service, and one left on an older list never asks to be added by hand. */
+      check('Cutting list: Cutting/Edgebanding not offered as additional services, and an old chip is not asked for twice',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), p = document.getElementById('prod-wrap'), html = p ? p.innerHTML : '';
+          try {
+            w.SERVICES.length = 0;
+            ['Cutting  MDF/PB/Plywood (4\' x 8\')', 'Cutting (minimum charge)', 'Edgebanding EVA', 'Edgebanding (minimum charge) EVA',
+             'Manual Edgebanding EVA', 'Cutting List Preparation', 'EBT Cutting', 'Boring 35mm (Hinges)'].forEach(n => w.SERVICES.push({ name: n, unit: 'lm', price: 10 }));
+            const offered = w.SERVICES.map(s => s.name).filter(n => !w._isAutoListService(n));
+            const row = (svcs, ebt) => w._cutListToAnalysis({ panels: [{ group: 'C1', part: 'Side', mat: 'Real White PB 4x8 2F (18mm, Stipple)',
+              th: 18, qty: 2, L: 2300, W: 680, ebt: ebt, emat: 'White 1mm x 22mm Edgeband', svcs }] }, null).components[0];
+            const c1 = row(['Cutting  MDF/PB/Plywood (4\' x 8\')', 'Edgebanding EVA'], '4S'), c2 = row(['Edgebanding EVA'], ''), c3 = row(['Sanding'], '4S');
+            return { offered: offered.join('|'), oldChipFlagged: !!c1.needsReview, noEdgeCodeFlagged: /no edge code/.test(c2.reviewNote || ''),
+              otherStillFlagged: /add it by hand/.test(c3.reviewNote || '') };
+          } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); if (p) p.innerHTML = html; }
+        },
+        { offered: 'Manual Edgebanding EVA|Cutting List Preparation|EBT Cutting|Boring 35mm (Hinges)', oldChipFlagged: false, noEdgeCodeFlagged: true, otherStillFlagged: true });
       /* 2026-12-16: Groove for Insert and Groove (Backing) count toward the Grooving minimum; Handgrab
          Groove and Flush Handle Groove do not. New quotations only: one saved before that keeps its figure. */
       check('Grooving minimum covers Groove for Insert + Groove (Backing), not handgrab/flush; saved earlier = unchanged',

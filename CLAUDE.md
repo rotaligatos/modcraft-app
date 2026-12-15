@@ -15297,3 +15297,9 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
   count toward it; **Handgrab Groove** and **Flush Handle Groove** do not (defaults in `MIN_CHARGE_EXCL`, shown as excluded in Settings → Cost Breakdown).
 - **New quotations only**: `qGrooveMin` (set by `initQuotation`, state `grooveMin`; absent = old matching for good, also after unlock or revision). An additional
   order follows its original, like `qQtyMk`. `_minChargeSvcTokens(name, today)`; today=true for the Settings card. Smoke check added.
+
+## What was changed on 2026-12-16 (session 3 — cutting list column "Additional services")
+- The cutting list's Services column is now **Additional services** (website too; the Excel template still says "Services", both headings are read).
+  The + service list no longer offers Cutting or Edgebanding (`_isAutoListService`): they are computed from the size, edge code and tape. Manual
+  Edgebanding and Cutting List Preparation stay. An older list that still carries one gets a plain note instead of "add it by hand"; Edgebanding on a
+  row with no edge code is flagged.
