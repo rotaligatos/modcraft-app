@@ -7590,6 +7590,39 @@ const PROFILES = {
           return w.qMobAccom === null && w.qMobCalc.accomMobTotal === 0 && w._mobCalcAccomMob(w.qMobCalc) === 0;
         } finally { w._confirm = k.c; w.recalc = k.r; w.logActivity = k.l; w.qMobCalc = k.mc; w.qMobAccom = k.ma; w.qStage = k.st; }
       }, true);
+      /* 2026-12-15 (QT-W00000506): for an Admin the Approvals page sorted the live list, and the open
+         window remembered a position — Reject landed on another quotation's request. */
+      if (typeof window.openApprovalAction === 'function') {
+        const rj = await (async () => {
+          const w = window, names = ['NOTIFS', 'currentRole', 'gUser', '_isNotifUnread', '_verifyApproverPin', 'sheetsGet', 'sheetsUpdate', 'sheetsAppend', 'supaUpsertApprovalRequest', 'gSendMessage', 'logActivity', 'renderApprovals', '_persistApprovedFieldToQuotation', '_applyApprovedRequest', 'openModal', '_openPinModal', '_pendingOverrideNotifIdx'];
+          const keep = {}; names.forEach(k => { keep[k] = w[k]; });
+          const wait = () => new Promise(r => setTimeout(r, 60));
+          try {
+            let seen = false;
+            w.currentRole = 'Admin'; w.gUser = { email: 'me@x', name: 'Me' };
+            const mk = (id, type, st) => ({ reqId: id, type, status: st || 'pending', serial: 'QT-' + id, client: id, from: 'A', fromEmail: 'a@x', approverEmail: 'me@x', date: 'Dec 15, 2026', msg: 'm', by: '' });
+            const ovr = mk('ovr', 'override'), sig = mk('sig', 'signature'), disc = mk('disc', 'discount');
+            w.NOTIFS = [mk('old', 'unlock', 'approved'), sig, disc, ovr];
+            w._isNotifUnread = n => !seen && n.reqId === 'ovr';   // unread first, then read once shown
+            w._verifyApproverPin = () => Promise.resolve(true);
+            w.sheetsGet = () => Promise.resolve({ values: [] }); w.sheetsUpdate = w.sheetsAppend = () => Promise.resolve({});
+            const sent = []; w.supaUpsertApprovalRequest = r => { sent.push(r.id + ':' + r.status); return Promise.resolve(true); };
+            w.gSendMessage = w.logActivity = w._applyApprovedRequest = w._persistApprovedFieldToQuotation = w.openModal = w._openPinModal = () => {};
+            const press = id => { const b = [...document.querySelectorAll('#approvals-wrap button')].find(x => /openApprovalAction/.test(x.getAttribute('onclick')) && x.closest('div[style*="border-radius:12px"]').innerHTML.indexOf('QT-' + id) >= 0); b.click(); };
+            w.renderApprovals(); press('ovr');
+            seen = true; w.renderApprovals(); w.NOTIFS.unshift(mk('new', 'unlock'));   // list refreshes while the window is open
+            w.rejectOverrideFromModal(); await wait();
+            const first = [ovr.status, sig.status, disc.status];
+            w.renderApprovals(); press('disc');
+            w.NOTIFS.unshift(mk('new2', 'unlock'));
+            [...document.querySelectorAll('#appr-body button')].find(x => /Reject/.test(x.textContent)).click(); await wait();
+            w.doApprovalAction('sig', 'rejected', { pin: '', reason: '' }); await wait();
+            return { first, disc: disc.status, sig: sig.status, sent: sent.join() };
+          } finally { names.forEach(k => { w[k] = keep[k]; }); }
+        })().catch(e => ({ err: String(e) }));
+        check('Approvals: a decision lands on the request that was opened, even if the list changes meanwhile', () => rj,
+          { first: ['rejected', 'pending', 'pending'], disc: 'rejected', sig: 'pending', sent: 'ovr:rejected,disc:rejected' });
+      }
       /* 2026-12-01: a routed cost-factor override could only be approved — its window had no Reject. */
       check('Override window: Reject shows for a routed request and rejects it through doApprovalAction', () => {
         const w = window, keepD = w.doApprovalAction, keepI = w._pendingOverrideNotifIdx, keepN = w.NOTIFS;
@@ -8455,7 +8488,7 @@ const PROFILES = {
             w.NOTIFS = [{ type: 'discount', status: 'countered', serial: 'QT-W00000999', fromEmail: 'req@x', by: 'Rommel', counterDisc: 2, reqDisc: 10, reqId: 'r1' }];
             w._renderCounterBanner();
             const b = document.getElementById('counter-banner');
-            const out = { shown: !!b, says: !!b && /offered <b>2%<\/b> instead of the 10%/.test(b.innerHTML), accept: !!b && /acceptCounter\(0\)/.test(b.innerHTML) };
+            const out = { shown: !!b, says: !!b && /offered <b>2%<\/b> instead of the 10%/.test(b.innerHTML), accept: !!b && /acceptCounter\('r1'\)/.test(b.innerHTML) };
             w.NOTIFS[0].status = 'accepted'; w._renderCounterBanner();
             out.clears = !document.getElementById('counter-banner');
             w.NOTIFS[0].status = 'countered'; w.NOTIFS[0].fromEmail = 'someone@x'; w._renderCounterBanner();

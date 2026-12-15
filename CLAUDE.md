@@ -15184,3 +15184,14 @@ Team request: enter one kitchen (10 base cabinets), type 30, price 300. Each are
 # OPEN — added 2026-12-15 (session 3; earlier OPEN lists still stand)
 - Units for cutting-list quotations: **not needed for now (Rommel, 2026-12-15)**; those lists mostly come from Designers Support. Do not re-raise.
 - First real quotation with units; first KEYSTONE material request from one.
+
+
+## What was changed on 2026-12-15 (session 4 — Reject on one request landed on another)
+Rommel rejected the override on QT-W00000506; the app rejected Stiffany's Noted-by request on QT-C00000073 instead (4:37pm, from his phone).
+- **Cause:** `filterApprovalsByRouting` handed Admin/Director/receive-all Managers the live `NOTIFS` array, and the Approvals page and bell
+  sorted it in place. Windows remembered a POSITION, so a refresh (unread -> read, a live change) while a window was open moved the decision.
+- **Fix:** it returns a copy; buttons and windows hold the request's own id (`_notifIdx(ref)`, `_notifRef(n)`, `_notifArg(n)`), and
+  `doApprovalAction` holds the request object before the PIN check. It also refuses an already handled request and any signature.
+  ⚠ Never keep a NOTIFS index across a click or a wait; use `_notifRef`.
+- `Signed by` / `DECLINED` log lines now file on the request's own quotation (they went to whatever was open).
+- Earlier mis-hits, all redone at the time, nothing left to repair: 23 Nov W440/W437/W435/W430/W443, 28 Nov W320, 10 Nov W390, 2 Dec W460.
