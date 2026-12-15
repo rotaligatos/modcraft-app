@@ -9079,6 +9079,41 @@ const PROFILES = {
           { isNew: true, realQtyKept: true, fabNew: 8050, extra: 1480, min: 170, cutLine: true, boardOk: true, cutOk: true, noSeparateMin: true,
             fabInst: 10465, modelProved: true, fabOld: 7700, oldNotQm: true });
       }
+      /* 2026-12-16: Groove for Insert and Groove (Backing) count toward the Grooving minimum; Handgrab
+         Groove and Flush Handle Groove do not. New quotations only: one saved before that keeps its figure. */
+      check('Grooving minimum covers Groove for Insert + Groove (Backing), not handgrab/flush; saved earlier = unchanged',
+        () => {
+          const w = window, svc = document.getElementById('cl-service'), typ = document.getElementById('cl-type');
+          const keep = { svc: svc.value, typ: typ.value, S: w.SERVICES.slice() };
+          try {
+            w.initQuotation(); typ.value = 'Direct'; svc.value = 'Fabrication only';
+            w.SERVICES.length = 0;
+            [['Groove for Insert', 25], ['Groove (Backing)', 25], ['Handgrab Groove', 25], ['Flush Handle Groove', 50],
+             ['Router Grooving', 65], ['Grooving (minimum charge)', 400]].forEach(x => w.SERVICES.push({ name: x[0], unit: 'lm', price: x[1] }));
+            w.qFabMode = 'services';
+            const min = (lines, qm) => {
+              w.qQtyMk = qm;
+              w.qAreas = [{ name: 'A', items: [], bomItems: [], matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [],
+                svcItems: lines.map(l => ({ svcIdx: l[0], qty: l[1] })) }];
+              w.recalc(); return +w._pCalc.minCharge.total.toFixed(2);
+            };
+            const out = { insert: min([[0, 2]], false), backing: min([[1, 2]], false), handgrab: min([[2, 2]], false), flush: min([[3, 2]], false),
+              together: min([[0, 2], [1, 2], [4, 1]], false), withHandgrab: min([[0, 2], [2, 2]], false) };
+            w.CF.fabContingency = 10; out.newMethod = min([[0, 10]], true);
+            min([[0, 2]], false);
+            const st = JSON.parse(JSON.stringify(w.getFullQuotationState())); out.saved = st.grooveMin;
+            w.restoreFullQuotationState(JSON.parse(JSON.stringify(st))); w.recalc(); out.reopened = +w._pCalc.minCharge.total.toFixed(2);
+            delete st.grooveMin; w.restoreFullQuotationState(st); w.recalc(); out.older = +w._pCalc.minCharge.total.toFixed(2);
+            out.olderResaved = w.getFullQuotationState().grooveMin; out.olderRouter = min([[4, 1]], false);
+            w.initQuotation(); svc.value = 'Fabrication only'; w.qFabMode = 'services'; out.nextNew = min([[0, 2]], false);
+            return out;
+          } finally {
+            w.qLockedRates = null; w.SERVICES.length = 0; keep.S.forEach(x => w.SERVICES.push(x));
+            svc.value = keep.svc; typ.value = keep.typ; w.initQuotation();
+          }
+        },
+        { insert: 350, backing: 350, handgrab: 0, flush: 0, together: 235, withHandgrab: 350, newMethod: 125,
+          saved: true, reopened: 350, older: 0, olderResaved: false, olderRouter: 335, nextNew: 350 });
       /* 2026-12-13: a new quotation with installation opens its printout on Summary, the detailed view
          is locked until a manager allows it (a request for staff), and the BOM report carries hidden
          allowance columns. An older quotation keeps By area and a free detailed view. */

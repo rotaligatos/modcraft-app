@@ -15291,3 +15291,9 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
   (that save has only run against a stand-in database).
 - Known limit: if a colleague already has the same locked quotation open and saves it later (e.g. by sharing it), their older copy can overwrite a newer internal note.
 - Someone to run training scenario 21 once in live training mode (17 to 20 are still waiting too).
+
+## What was changed on 2026-12-16 (session 2 — grooving minimum covers two "Groove" services, new quotations only)
+- The ₱400 Grooving minimum matched the exact word "grooving", so the four "Groove" services had none. Rommel: **Groove for Insert** and **Groove (Backing)**
+  count toward it; **Handgrab Groove** and **Flush Handle Groove** do not (defaults in `MIN_CHARGE_EXCL`, shown as excluded in Settings → Cost Breakdown).
+- **New quotations only**: `qGrooveMin` (set by `initQuotation`, state `grooveMin`; absent = old matching for good, also after unlock or revision). An additional
+  order follows its original, like `qQtyMk`. `_minChargeSvcTokens(name, today)`; today=true for the Settings card. Smoke check added.
