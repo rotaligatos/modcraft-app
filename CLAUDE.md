@@ -15230,7 +15230,8 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
 - Component `colorB` + `hplSkuB` → BOM row → summary: one HPL line per colour, one sheet of each per board; lamination stays the 2 Face rate.
   A grained colour on either side locks the piece's grain. "Client supplies HPL" covers both colours.
 - Job Order: both colours ride in `color` (so KEYSTONE and PMES show them without a database change) plus `hplColors` [A, B], set only when there are
-  two, so other jobs keep their signature. Sheets listed per side; labels give each side its own line (`l.hpl` in jo-labels.js, same file in PMES). Which side faces out goes in Remarks.
+  two, so other jobs keep their signature. Sheets listed per side. Labels show the short name below (`l.hpl`
+  lines in jo-labels.js are only for a Job Order reserved before it existed). Which side faces out goes in Remarks.
 - Excel template (both): last column "Other side finish (2F, if a different colour)", found by heading; older files still import.
 - `tools/sim_cutlist.mjs` fails 5 of 23 with or without this change: it still expects Length before Width (stale since 2026-10-26).
 - A coloured plywood used as the HPL substrate but missing from the price list keeps its own name (outsourced, note to price it); before it was silently
@@ -15240,3 +15241,11 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   Carried as `hplName` on component and Job Order part (left out of `_joSig`); used in the cutting list, part labels (wraps to 2 lines), Job Order (the exact
   board SKU follows as "— board: …") and PMES labels / process sheets. Quotation lines keep the exact SKUs. The converter accepts the old long name too
   (saved drafts, filed orders). Two boards giving the same short name: the later row keeps its full name.
+- Commits: Modcraft `8cc68dc` (two colours) and the three after it; PMES and MSSI website published the same day. All live.
+
+# OPEN — added 2026-12-15 (session 6; earlier OPEN lists still stand)
+- First real HPL job with two colours or a coloured board: check the quotation lines, the labels and the PMES process sheet. Sample data only so far.
+- Not in the price list when checked: an Acacia HPL sheet, and Bronze Brushed Metal plywood 1F 18mm Stipple (2F [CWLI ONLY] and Bronze/Real White exist).
+- Seen in the code, not raised or changed: "HPL" is not in `_BOARD_WORDS`, so a plain HPL colour (White HPL on raw MDF) keeps its grain direction and may use
+  more boards than needed. "No grain" on the job or row works around it.
+- `tools/sim_cutlist.mjs` needs its expected column order updated (Width before Length).
