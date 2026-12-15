@@ -15284,3 +15284,10 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
   that field onto a fresh copy (`_persistApprovedFieldToQuotation`, type `internalnote`), so a signature added meanwhile is kept. Closed on voided and view-only.
 - `_renderNoteCards` fills `#s1-note-slot` / `#fq-note-slot`; it must run AFTER the disable sweep in `updateLockUI`. Printout HTML = `_notePrintHtml` (no var()).
 - What's new, Lami guide, training scenario 21 (`tools/sim_trn21.mjs`), smoke check.
+- Live 2026-12-16 (`dfed8ca`). Tested with sample data only: save and reopen, lock, options, Final, all print views, dark mode, voided.
+
+# OPEN — added 2026-12-16 (earlier OPEN lists still stand)
+- First real quotation with a note: check the printout, and that an internal note typed on a LOCKED quotation shows "Saved" and is still there after reopening
+  (that save has only run against a stand-in database).
+- Known limit: if a colleague already has the same locked quotation open and saves it later (e.g. by sharing it), their older copy can overwrite a newer internal note.
+- Someone to run training scenario 21 once in live training mode (17 to 20 are still waiting too).
