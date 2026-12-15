@@ -15154,3 +15154,13 @@ per job, site fees only when ticked), or ₱233,501.87 when the frozen rates wer
 - No button: set in the database per quotation (`priceHold: true`, plus `lockedRates.ppic` = the PPIC settings, which are not frozen at
   lock), and bump `savedAt` so an open tab gets the save-conflict question. W462 is the only one set.
 - Smoke check added (fails on the old code).
+- Hold set on W462 2026-12-15 07:43 UTC, after the deploy; record checked afterwards: total ₱331,239.85, hold on, not yet re-saved by staff.
+- **Decision (Rommel): no "Keep price as sent" button on unlock; handle case by case.** Other quotations sent before 2 Dec will also
+  move when unlocked. To hold one: do it BEFORE anyone saves it unlocked (a save turns the new-rule switches on, and an unlock while open
+  clears `lockedRates`); replay the saved record first and confirm it returns the sent total, then set the fields above.
+- W462 facts: WCLI Subsidiary with materials/hardware not charged, so a board swap does not move its price; services do.
+
+# OPEN — added 2026-12-15 (earlier OPEN lists still stand)
+- W462: the Final Quotation carries its own saved discount of 3% (`fqDiscPct`), not the approved 10%; it would come out about ₱357,300.
+  Told Rommel, not changed. Correct it when the Final is opened.
+- W462: first save and re-lock with the hold on not seen yet. Anyone with it open from before must reload first.
