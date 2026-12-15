@@ -15286,6 +15286,27 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
 - What's new, Lami guide, training scenario 21 (`tools/sim_trn21.mjs`), smoke check.
 - Live 2026-12-16 (`dfed8ca`). Tested with sample data only: save and reopen, lock, options, Final, all print views, dark mode, voided.
 
+# OPEN — added 2026-12-16 (earlier OPEN lists still stand)
+- First real quotation with a note: check the printout, and that an internal note typed on a LOCKED quotation shows "Saved" and is still there after reopening
+  (that save has only run against a stand-in database).
+- Known limit: if a colleague already has the same locked quotation open and saves it later (e.g. by sharing it), their older copy can overwrite a newer internal note.
+- Someone to run training scenario 21 once in live training mode (17 to 20 are still waiting too).
+
+## What was changed on 2026-12-16 (session 2 — grooving minimum covers two "Groove" services, new quotations only)
+- The ₱400 Grooving minimum matched the exact word "grooving", so the four "Groove" services had none. Rommel: **Groove for Insert** and **Groove (Backing)**
+  count toward it; **Handgrab Groove** and **Flush Handle Groove** do not (defaults in `MIN_CHARGE_EXCL`, shown as excluded in Settings → Cost Breakdown).
+- **New quotations only**: `qGrooveMin` (set by `initQuotation`, state `grooveMin`; absent = old matching for good, also after unlock or revision). An additional
+  order follows its original, like `qQtyMk`. `_minChargeSvcTokens(name, today)`; today=true for the Settings card. Smoke check added.
+
+## What was changed on 2026-12-16 (session 3 — cutting list column "Additional services")
+- The cutting list's Services column is now **Additional services** (website too; the Excel template still says "Services", both headings are read).
+  The + service list no longer offers Cutting or Edgebanding (`_isAutoListService`): they are computed from the size, edge code and tape. Manual
+  Edgebanding and Cutting List Preparation stay. An older list that still carries one gets a plain note instead of "add it by hand"; Edgebanding on a
+  row with no edge code is flagged.
+- Hover / click ⓘ note on the column, `LIST_SVC_NOTE` (`MCL.svcNote`); the website has the same text as a hover note.
+- Checked on live data: a Cutting / Edgebanding chip on a row never added cost; W357, W365, W440, C24 bill the same metres as their Job Orders.
+- Cutting rate per board (`_cutServiceForBoard`) tested with the live names: MDF/PB/plywood/HDF, Versaboard, compact, 6x8 and acrylic, high gloss; unknown board = staff picks.
+
 # OPEN — added 2026-12-16
 - Quotations that used "Cutting (minimum charge)" as a per-metre line, not changed: QT-W00000401 (269.17 m = ₱134,585 of its ₱234,373, locked, "Not sent"),
   QT-C00000048 (open; cutting 17.74, edgebanding minimum 6.69), QT-C00000041 (Grooving minimum × 5). The other Cebu ones are voided.

@@ -9094,7 +9094,7 @@ const PROFILES = {
             const comp = (mat) => ({ name: 'P', area: 'A', material: mat, color: 'White', thickness: 18, length: 1000, width: 500, qty: 2, ebt: '4s', edgeTape: '', faces: 2 });
             const sum = (cs) => { const r = { components: cs, holeSchedule: [], extraServices: [], hardware: [] }; r._bom = w.prodComputeBom(cs); r._services = w.prodComputeServices(cs, [], []); w.prodState.result = r;
               w.prodState.summary = null; w.prodBuildSummary(r); return w.prodState.summary.services.filter(s => /edge/i.test(s.name)).map(s => s.name + ' ' + s.qty).join(' + '); };
-            w.prodSettings.jargonMap = [{ term: 'Edgebanding', correct: 'Edgebanding (minimum charge) EVA' }];
+            w.prodSettings.jargonMap = [{ term: 'Edgebanding', dbItem: 'Edgebanding (minimum charge) EVA' }];
             const mdf = sum([comp('MDF')]), versa = sum([comp('Versaboard')]), both = sum([comp('MDF'), comp('Versaboard')]);
             const sumHtml = w.prodBuildSummaryHtml();
             w.initQuotation(); svc.value = 'Fabrication only'; w.qFabMode = 'services';
