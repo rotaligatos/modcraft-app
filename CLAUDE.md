@@ -15254,7 +15254,14 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   to have grain, or for raw plywood. It also opens when a colour with grain is set to turn freely. Answers: `_GRAIN_ANS`, settings key `GRAIN_COLOURS`,
   shared by everyone and copied to localStorage `mc_grain_colours`; not saved in training mode. Key = the colour's own words and numbers, so "Toast 101" and
   "Toast 102" are separate. Not sure is not saved and is asked again. **Check colours** beside Job grain corrects an answer. `_isPlainBoard`,
-  `_isGrainedMaterial` and `_prodPieceGrain` (`_plainByName`) read the answers. Website orders are not asked: their rows always carry a direction.
+  `_isGrainedMaterial` and `_prodPieceGrain` (`_plainByName`) read the answers.
+
+- **Website cutting list brought in step (Rommel, same day).** No grain option, the same grain question before the client's review step, red sizes when a
+  piece does not fit its board, and HPL rows kept on "Order again". Shared rules are COPIED into the website's portal.html by its
+  `tools/sync_from_modcraft.js`: run it after changing HPL naming, the plain/grained words or `_prodSizeFromName` here, then publish the website.
+- The website used to send a direction on every row, so plain boards never turned. Now a row sends `grain` only when the client set it. The client's answers
+  come in `totals.grainSaid`; `openOrderCuttingList` → `MCL.grainGate` shows them for staff to confirm ("Decide later" loads with directions kept).
+  Clients never write `GRAIN_COLOURS`; the website reads staff answers through `catalogue_grain()` (`supabase_catalogue_grain.sql`, colour + answer only).
 
 # OPEN — added 2026-12-15 (session 6; earlier OPEN lists still stand)
 - First real HPL job with two colours or a coloured board: check the quotation lines, the labels and the PMES process sheet. Sample data only so far.

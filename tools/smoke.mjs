@@ -420,6 +420,25 @@ const PROFILES = {
             return out;
           } finally { window._GRAIN_ANS = keep.A; window._TRN = keep.T; window.MCL.setState(st); window.closeModal('ov-mcl-grain'); window.prodClearFile(); window.prodTab = keep.tab; }
         }, [true, true, true, false, true, true, 'none,length', true, 'width', 'plain', 'ask']);
+      // 2026-12-15: a website order's list asks staff the same, with the client's answer already picked.
+      // The portal sends a row's grain only when the client set it; "Decide later" still loads the order.
+      if (window.MCL && typeof window.MCL.grainGate === 'function')
+        check('website order: the client\'s grain answer is shown for staff to confirm; nothing unknown = not asked', () => {
+          const keep = { A: window._GRAIN_ANS, T: window._TRN };
+          try {
+            window._TRN = true; window._GRAIN_ANS = {}; window.closeModal('ov-mcl-grain');
+            const row = (mat) => ({ group: 'C', part: 'D', mat, th: 18, qty: 2, L: 1200, W: 800, ebt: '', grain: '', svcs: [], remarks: '' });
+            const list = (mats, said) => ({ grain: 'L', hpl: [], hardware: [], panels: mats.map(row), totals: { grainSaid: said } });
+            const open = () => { const o = document.getElementById('ov-mcl-grain'); return !!o && getComputedStyle(o).display !== 'none'; };
+            const T = 'Toast PB 4x8 2F (18mm, Matte)', W = 'Real White PB 4x8 2F (18mm, Matte)', out = [];
+            window.MCL.grainGate(list([W]), 'X'); out.push(open());
+            window.MCL.grainGate(list([W, T], { toast: { g: 'plain' } }), 'X'); out.push(open(), /the client says: plain colour/.test(document.getElementById('ov-mcl-grain').innerHTML));
+            window.MCL.grainGo(); out.push(open(), (window._GRAIN_ANS.toast || {}).g);          // confirmed as it stands
+            window._GRAIN_ANS = {}; window.MCL.grainGate(list([T]), 'X'); window.MCL.grainGo(); out.push(open()); // not answered: stays
+            window.MCL.grainSkip(); out.push(open(), !!window._GRAIN_ANS.toast);
+            return out;
+          } finally { window._GRAIN_ANS = keep.A; window._TRN = keep.T; window.closeModal('ov-mcl-grain'); }
+        }, [false, true, true, false, 'plain', true, false, false]);
       // 2026-12-15 (Rommel): a plain-colour HPL has no grain, so its pieces may turn to save boards.
       if (typeof window._isPlainHpl === 'function')
         check('plain HPL pieces may turn; woodgrain, patterned or unknown HPL, or a grained board face, stay locked', () => {
