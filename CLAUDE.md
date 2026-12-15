@@ -15182,5 +15182,5 @@ Team request: enter one kitchen (10 base cabinets), type 30, price 300. Each are
 - Tests: `tools/sim_area_units.mjs` (41 checks), `tools/sim_trn19.mjs`, one smoke check. What's new, Lami guide, training scenario 19.
 
 # OPEN — added 2026-12-15 (session 3; earlier OPEN lists still stand)
-- Second step: units for cutting-list quotations (pieces multiplied and laid out again for the Job Order). Not started.
+- Units for cutting-list quotations: **not needed for now (Rommel, 2026-12-15)**; those lists mostly come from Designers Support. Do not re-raise.
 - First real quotation with units; first KEYSTONE material request from one.
