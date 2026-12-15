@@ -648,11 +648,30 @@ const PROFILES = {
                       try { window.prodSettings.machineType = 'panelsaw';
                         return [window._prodPieceFitIssue(2000, 600, 'length', 'PB') === '',
                                 /swap Length and Width/.test(window._prodPieceFitIssue(600, 2000, 'length', 'PB')),
-                                /bigger board or split/.test(window._prodPieceFitIssue(2600, 500, 'length', 'PB')),
+                                /Length 2600 is 160mm over the 2440 side of the 4x8 board.*Split the length into 2/.test(window._prodPieceFitIssue(2600, 500, 'length', 'PB')),
                                 window._prodPieceFitIssue(2440, 600, 'length', 'PB') === '',    // a full-length piece needs no cut, so no kerf
                                 window._prodPieceFitIssue(2439, 600, 'length', 'PB') !== ''];   // 2439 leaves a 1mm sliver to cut: kerf applies
                       } finally { window.prodSettings.machineType = mt; } },
               [true, true, true, true, true]);
+      /* Rommel, 2026-12-15: every board was laid out as a 4x8 whatever its name said, so 2x8 boards were
+         under-counted and pieces that fit a 6x8 were refused; and the warning did not say what was wrong. */
+      check('Board size is read from the material name: 6x8 fits, 2x8 and 4x8 of one colour are separate boards, HPL build uses the board after "on"',
+            () => { const w = window, mt = w.prodSettings.machineType;
+                    const mk = (m, L, W, qty) => ({ group: 'A', part: 'P', mat: m, th: 18, L, W, qty, ebt: '', svcs: [] });
+                    try { w.prodSettings.machineType = 'panelsaw';
+                      const a = w._cutListToAnalysis({ panels: [mk('Black MDF 6x8 2F (18mm, Matte)', 2300, 1500, 2), mk('Black MDF 4x8 2F (18mm, Matte)', 2300, 500, 4),
+                        mk('Black MDF 2x8 2F (18mm, Matte)', 2300, 500, 4)], hpl: [], hardware: [] }, {});
+                      const z = w._prodBoardFor('HPL WHITE NEBULA 5x10 on Raw Boards 6x8 18mm MDF · 2F');
+                      return w.prodComputeBom(a.components.map(w._prodNormalizeComponent)).map(b => [b.boardW, b.boardH, b.boardsNeeded, b.oversizedCount]).concat([[z.w, z.h]]);
+                    } finally { w.prodSettings.machineType = mt; } },
+            [[1830, 2440, 2, 0], [1220, 2440, 2, 0], [610, 2440, 4, 0], [1830, 2440]]);
+      check('"Does not fit" names the side, the mm over, and a bigger board the price list has',
+            () => { const w = window, keep = w.dbMaterials, mt = w.prodSettings.machineType;
+                    try { w.prodSettings.machineType = 'panelsaw';
+                      w.dbMaterials = [{ name: 'Black MDF 4x8 2F (18mm, Matte)', unit: 'pc', price: 1 }, { name: 'Black MDF 6x8 2F (18mm, Matte)', unit: 'pc', price: 1 }];
+                      return w._prodPieceFitIssue(2300, 1500, 'length', 'Black MDF 4x8 2F (18mm, Matte)');
+                    } finally { w.dbMaterials = keep; w.prodSettings.machineType = mt; } },
+            'Width 1500 is 280mm over the 1220 side of the 4x8 board (1220 × 2440). Use Black MDF 6x8 2F (18mm, Matte), which it fits, or split the width into 2 pieces of about 750.');
       check('Service requirement is per option: changing one leaves the others, old options take the saved value (2026-12-12)',
             () => {
               const w = window, keep = { o: w.qOptionsList, a: w.qActiveOptionId, l: w.logActivity, s: w.el('cl-service').value, st: w.qStage, ar: w.qAreas };

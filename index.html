@@ -5159,38 +5159,118 @@ function prodKerf(){ return prodMachine().kerf; }
 function _prodIsWholeBoard(c){
   if(!c) return false;
   if(c.noCut) return true;
-  var b=_prodBoardFor(c.material), L=+c.length||0, W=+c.width||0;
+  var b=_prodBoardFor(c), L=+c.length||0, W=+c.width||0;
   return (L===b.h&&W===b.w)||(L===b.w&&W===b.h);
 }
-// The board a material is cut from — the ONE rule, used by the packer (prodComputeBom) and by the
-// early "too big for the board" warning, so the warning can never disagree with the layout.
-function _prodBoardFor(material){
-  var w=1220, h=2440, list=(prodSettings&&prodSettings.boardSizes)||[];
-  for(var m=0;m<list.length;m++){
-    var bs=list[m];
-    if(material&&bs.material&&String(material).toLowerCase().indexOf(bs.material.split('/')[0].toLowerCase())>=0){
-      if(bs.sizes&&bs.sizes.length){ w=bs.sizes[0].w; h=bs.sizes[0].h; }
-      break;
-    }
+// The board's own size, read from its name: "Black MDF 6x8 2F (18mm, Matte)" is 1830 × 2440. An HPL
+// build ("… on Raw Boards 4x8 18mm MDF") is cut from what comes after "on". null = the name does not
+// say. Before 2026-12-15 the size was never read and every 2x8 / 6x8 board was laid out as a 4x8.
+function _prodSizeFromName(text){
+  var t=String(text||'').toLowerCase().replace(/×/g,'x').replace(/[’′']/g,'');
+  if(/\son\s/.test(t)) t=t.split(/\son\s/).pop();
+  var mm=t.match(/(?:^|[^\d.x])(\d{3,4})\s*(?:mm)?\s*x\s*(\d{3,4})(?!\d|\s*x)/);
+  if(mm&&Math.min(+mm[1],+mm[2])>=600&&Math.max(+mm[1],+mm[2])>=1200){
+    var a=Math.min(+mm[1],+mm[2]), b=Math.max(+mm[1],+mm[2]); return {w:a,h:b,label:a+'×'+b};
   }
-  return {w:w,h:h};
+  var ft=t.match(/(?:^|[^\d.x])(2\.67|[2-9]|1[0-2])\s*(?:ft)?\s*x\s*(2\.67|[2-9]|1[0-2])(?![\d.]|\s*(?:mm|x|-))/);
+  if(!ft) return null;
+  var lo=Math.min(+ft[1],+ft[2]), hi=Math.max(+ft[1],+ft[2]);
+  if(lo>6||hi<4) return null;
+  var toMm=function(f){ return f===2.67?813:Math.round(f*305); };
+  return {w:toMm(lo),h:toMm(hi),label:lo+'x'+hi};
 }
-// Why a piece will not go on its board ('' = it fits). Same test as guillotinePackBoards: length
-// runs along the board's long side, width across, plus the saw kerf; a piece is turned only on a
-// machine that rotates AND when its grain does not fix the direction. Rommel, 2026-10-14: a piece
-// that cannot be placed was only reported after the layout, and its boards were left out of the
-// count — so it is warned on the cutting list row and blocks Reflect to quotation.
-function _prodPieceFitIssue(L,W,grain,material){
+// The texts that can name a piece's board, best first. src = a component, or a material name.
+// On an HPL piece the colour is the laminate's, so its size is not the board's.
+function _prodBoardTexts(src){
+  if(!src) return [];
+  if(typeof src!=='object') return [src];
+  var hpl=/\bhpl\b/i.test((src.color||'')+' '+(src.notes||''));
+  return [src.boardText,src.catalogName,src.outsourceName].concat(hpl?[]:[src.color]).concat([src.material]).filter(Boolean);
+}
+// The board a piece is cut from — the ONE rule, used by the packer (prodComputeBom) and by the
+// early "does not fit" warning, so the warning can never disagree with the layout. The size in the
+// name wins; a name with no size takes the first size set for that material in Settings.
+function _prodBoardFor(src){
+  var texts=_prodBoardTexts(src);
+  for(var i=0;i<texts.length;i++){ var z=_prodSizeFromName(texts[i]); if(z) return {w:z.w,h:z.h,label:z.label,named:true}; }
+  var w=1220, h=2440, list=(prodSettings&&prodSettings.boardSizes)||[];
+  var all=(typeof src==='object'&&src)?[src.material]:[src];
+  var t=String(all[0]||'').toLowerCase();
+  for(var m=0;t&&m<list.length;m++){
+    var bs=list[m];
+    var hit=String(bs.material||'').toLowerCase().split('/').some(function(k){ k=k.trim(); return k&&t.indexOf(k)>=0; });
+    if(hit){ if(bs.sizes&&bs.sizes.length){ w=bs.sizes[0].w; h=bs.sizes[0].h; } break; }
+  }
+  return {w:w,h:h,label:_prodBoardLabel(w,h),named:false};
+}
+function _prodBoardLabel(w,h){
+  var f=function(x){ return x===813?2.67:(x%305===0?x/305:0); };
+  return f(w)&&f(h)?f(w)+'x'+f(h):w+'×'+h;
+}
+// The same board in a bigger size, when the price list has one this piece fits.
+function _prodBiggerBoard(src,fitsOn){
+  if(typeof lookupInSource!=='function'||typeof getMatSource!=='function') return '';
+  var names=_prodBoardTexts(src), sizes=[[4,10],[5,10],[6,6],[6,8]];
+  for(var i=0;i<names.length;i++){
+    if(!_prodSizeFromName(names[i])) continue;
+    for(var j=0;j<sizes.length;j++){
+      if(!fitsOn(sizes[j][0]*305,sizes[j][1]*305)) continue;
+      var nm=String(names[i]).replace(/(^|[^\d.x])(2\.67|[2-9])\s*[x×]\s*(1[0-2]|[2-9])(?![\d.]|\s*mm)/i,'$1'+sizes[j][0]+'x'+sizes[j][1]);
+      var hit=nm!==names[i]&&lookupInSource(getMatSource(),nm);
+      if(hit) return hit.name;
+    }
+    return '';
+  }
+  return '';
+}
+// Why a piece will not go on its board ('' = it fits): which side, by how many mm, and what to do.
+// Same test as guillotinePackBoards: length runs along the board's long side, width across, plus the
+// saw kerf; a piece is turned only when its grain does not fix the direction. Rommel, 2026-10-14: a
+// piece that cannot be placed was only reported after the layout, and its boards were left out of the
+// count — so it is warned on the cutting list row and blocks Reflect to quotation. The first sentence
+// is the short form (_prodFitShort).
+function _prodPieceFitIssue(L,W,grain,src){
   L=+L||0; W=+W||0; if(!(L>0&&W>0)) return '';
-  var m=prodMachine(), k=m.kerf||0, b=_prodBoardFor(material);
+  var m=prodMachine(), k=m.kerf||0, b=_prodBoardFor(src);
   var dim=function(x,avail){ return x===avail||x+k<=avail; };   // exact = no cut needed, no kerf
-  var fits=function(l,w){ return dim(l,b.h)&&dim(w,b.w); };
-  if(fits(L,W)) return '';
+  var fitsOn=function(bw,bh,l,w){ return dim(l,bh)&&dim(w,bw); };
+  if(fitsOn(b.w,b.h,L,W)) return '';
   var locked=(grain==='length'||grain==='width');
-  if(!locked&&fits(W,L)) return '';
-  var maxL=b.h-k, maxW=b.w-k;
-  if(fits(W,L)) return 'Width '+W+' does not fit across the board ('+b.w+' exactly, or up to '+maxW+' with the saw cut). It fits turned — swap Length and Width, or set its grain to none if the board has no grain.';
-  return W+' × '+L+' does not fit a '+b.w+'×'+b.h+' board (a full '+b.h+' length or up to '+maxL+', and a full '+b.w+' width or up to '+maxW+', with the '+k+'mm saw cut). Use a bigger board or split it into two pieces.';
+  if(!locked&&fitsOn(b.w,b.h,W,L)) return '';
+  var bd=b.label+' board ('+b.w+' × '+b.h+')';
+  // What is wrong with one side, against the side of the board it lies on.
+  var side=function(name,x,avail,bside){
+    if(dim(x,avail)) return '';
+    if(x>avail) return name+' '+x+' is '+(x-avail)+'mm over the '+avail+' '+bside;
+    return name+' '+x+' leaves only '+(avail-x)+'mm for the '+k+'mm saw cut on the '+avail+' '+bside;
+  };
+  var tail=b.named?'':' The material name has no board size, so '+b.label+' is assumed.';
+  var str=[side('Length',L,b.h,'side'),side('Width',W,b.w,'side')].filter(Boolean);
+  var both=function(a){ return a.join(', and ').replace(', and Width',', and width'); };
+  if(fitsOn(b.w,b.h,W,L))
+    return both(str)+' of the '+bd+'. It fits if turned, but the grain is set '
+      +(grain==='width'?'along the width':'along the length')+': swap Length and Width if they were typed sideways, or set the grain to No grain if this board has none.'+tail;
+  // A piece that may turn is explained the way round it comes closest to fitting.
+  if(!locked){
+    var trn=[side('Length',L,b.w,'side'),side('Width',W,b.h,'side')].filter(Boolean);
+    var over=function(l,w){ return Math.max(0,l-b.h)+Math.max(0,w-b.w); };
+    if(trn.length<str.length||(trn.length===str.length&&over(W,L)<over(L,W))) str=trn;
+  }
+  var one=str.length===1?/^(Length|Width) (\S+) (is|leaves).* the (\d+) side/.exec(str[0]):null, fix='';
+  var big=_prodBiggerBoard(src,function(bw,bh){ return fitsOn(bw,bh,L,W)||(!locked&&fitsOn(bw,bh,W,L)); });
+  if(one&&+one[2]<+one[4]) fix=' Use '+one[4]+' (the full side, no cut) or '+(+one[4]-k)+' or less.';
+  else{
+    var opts=[]; if(big) opts.push('use '+big+', which it fits');
+    if(one){ var n=Math.ceil(+one[2]/(+one[4]-k)); opts.push('split the '+one[1].toLowerCase()+' into '+n+' pieces of about '+Math.round(+one[2]/n)); }
+    else if(!big) opts.push('use a bigger board, or split it both ways');
+    var txt=opts.join(', or '); fix=' '+txt.charAt(0).toUpperCase()+txt.slice(1)+'.';
+  }
+  return both(str)+' of the '+bd+'.'+fix+tail;
+}
+function _prodFitShort(why){ return String(why||'').split('). ')[0].replace(/ \(\d+ × \d+\)?\.?$/,''); }
+// "P3 Door — Width 1500 is …" for every piece a board type could not place.
+function _prodOverHtml(bm){
+  return (bm.oversizedWhy||[]).map(function(o){ return '<div style="margin-top:2px;font-weight:400"><b>P'+(o.ref+1)+(o.name?' '+escHtml(o.name):'')+'</b> — '+escHtml(o.why)+'</div>'; }).join('');
 }
 // "Panel Saw · 3mm kerf" — used wherever a report has to say what it simulated.
 function prodMachineLabel(key){ var m=prodMachine(key); return m.label+' · '+m.kerf+'mm kerf'; }
@@ -23213,6 +23293,7 @@ function _cutListToAnalysis(cl,order){
     var label=String(pn.mat||'').trim();
     var b=builds[label];
     var material='', color='', faces=0, catalogName='', hplSku='';
+    var boardText=b?String(b.sub||''):label;   // the board's own name: its size (4x8, 6x8 …) is read from it
     if(b){
       var subName=String(b.sub).split(' — ')[0].trim();
       material=_webMatFamily(b.sub)||subName;
@@ -23453,7 +23534,7 @@ function _cutListToAnalysis(cl,order){
       &&svcs.some(function(x){ return /manual\s*edge/i.test(String(x||'')); }))
       review.push('edge code '+pn.ebt+' (machine banding) and a Manual Edgebanding chip are both on this row, so the edges are priced twice — keep the one that is meant');
     if(pn.__lamOnly){
-      var bdL=_prodBoardFor(material);
+      var bdL=_prodBoardFor({material:material,boardText:boardText,catalogName:catalogName});
       if(!((L===bdL.h&&W===bdL.w)||(L===bdL.w&&W===bdL.h))) review.push('lamination only, but '+L+' × '+W+' is not a whole '+bdL.w+' × '+bdL.h+' board — confirm whether it is cut');
     }
     if(String(pn.specialCut||'').trim()&&eb.ebt&&(EBT_CODE_MAP[String(eb.ebt).toLowerCase()]||[0,0]).some(function(n){ return n>0; })){
@@ -23471,7 +23552,7 @@ function _cutListToAnalysis(cl,order){
     }
     var baseComp={
       area:String(pn.group||'General'), name:String(pn.part||''),
-      material:material, color:color, texture:_webTextureOf(label),
+      material:material, boardText:boardText, color:color, texture:_webTextureOf(label),
       colorB:'', textureB:'',
       thickness:lam?lam.bt:th, length:L, width:W, qty:rowQty,
       faces:lam?1:faces, grain:gr||jobGrain, grainLock:!!gr||jobGrain==='none',
@@ -44707,6 +44788,7 @@ function renderProductionSettings() {
         +'<span style="font-size:12px;color:var(--text2)">×</span>'
         +'<input type="number" value="'+sz.h+'" id="prod-bs-'+m+'-'+s+'-h" style="width:80px;height:28px;font-size:12px;text-align:center" min="100" max="4800">'
         +'<span style="font-size:12px;color:var(--text2)">mm</span>'
+        +(s===0?'<span style="font-size:11px;color:var(--text2)">used when the material name has no size</span>':'')
         +(mat.sizes.length>1?'<button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="prodRemoveBoardSize('+m+','+s+')"><i class="ti ti-trash"></i></button>':'')
         +'</div>';
     }
@@ -45195,7 +45277,7 @@ var MCL=(function(){
     if(!p||!(num(p.L)>0&&num(p.W)>0)) return '';
     var gr=_prodPieceGrain({grain:p.grain?_webGrainToModcraft(p.grain):(S.grain||'length'),grainLock:!!p.grain||S.grain==='none',material:p.mat||''});
     var sub=(_prodParseMaterialDescriptor(p.mat||'').substrate)||p.mat||'';
-    return _prodPieceFitIssue(num(p.L),num(p.W),gr,sub);
+    return _prodPieceFitIssue(num(p.L),num(p.W),gr,{material:sub,boardText:p.mat||''});
   }
   function markFit(i){
     var w=el('prod-wrap'), tr=w&&w.querySelector('tr[data-i="'+i+'"]'); if(!tr) return;
@@ -45624,8 +45706,8 @@ var MCL=(function(){
       +' · <b style="color:var(--text)">'+t.area.toFixed(3)+'</b> m²'
       +(hplN?(' · '+hplN+' HPL build'+(hplN===1?'':'s')):'')
       +(hwN?(' · '+hwN+' hardware line'+(hwN===1?'':'s')):'')
-      +(function(){ var bad=[]; S.panels.forEach(function(p,i){ if(fitIssue(p)) bad.push(i+1); });
-        return bad.length?' · <b style="color:var(--bad,#dc2626)">⚠ '+bad.length+' row'+(bad.length===1?'':'s')+' too big for the board (row '+bad.join(', ')+') — hover the red size for why</b>':''; })()
+      +(function(){ var bad=[]; S.panels.forEach(function(p,i){ var why=fitIssue(p); if(why) bad.push('Row '+(i+1)+': '+_prodFitShort(why)); });
+        return bad.length?' · <b style="color:var(--bad,#dc2626)">⚠ '+bad.length+' row'+(bad.length===1?' does':'s do')+' not fit the board. '+esc(bad.slice(0,3).join('. '))+(bad.length>3?'. And '+(bad.length-3)+' more':'')+'. Hover the red size for the fix.</b>':''; })()
       +(function(){ var n=S.panels.filter(tapeMissing).length;
         return n?' · <b style="color:var(--pill-amber)">⚠ '+n+' row'+(n===1?'':'s')+' with edge banding but no edge tape</b>':''; })();
   }
@@ -51527,7 +51609,7 @@ function _prodNormalizeComponent(c){
     width:+c.width||0,qty:+c.qty||1,faces:+c.faces||0,
     grain:(c.grain==='length'||c.grain==='width')?c.grain:'none', grainLock:!!c.grainLock,
     ebt:String(c.ebt||''),edgeTape:String(c.edgeTape||''),grooving:String(c.grooving||''),
-    specialCut:String(c.specialCut||''),catalogName:String(c.catalogName||''),outsourceName:String(c.outsourceName||''),hplSku:String(c.hplSku||''),hplOrdered:+c.hplOrdered||0,
+    specialCut:String(c.specialCut||''),catalogName:String(c.catalogName||''),outsourceName:String(c.outsourceName||''),boardText:String(c.boardText||''),hplSku:String(c.hplSku||''),hplOrdered:+c.hplOrdered||0,
     needsReview:!!c.needsReview,reviewNote:String(c.reviewNote||''),notes:String(c.notes||''),
     noCut:!!c.noCut, remark:String(c.remark||''), manualEb:!!c.manualEb, manualEbLm:+c.manualEbLm||0,
     drawing:(c.drawing&&c.drawing.source)?{source:String(c.drawing.source),page:+c.drawing.page||0}:undefined,
@@ -52851,7 +52933,8 @@ function prodComputeBom(comps){
     var isHpl=/\bhpl\b/i.test((c.material||'')+' '+(c.color||'')+' '+(c.notes||''));
     var key=[c.material||'Unknown',c.color||'',c.texture||'',c.thickness||0,c.faces||0,c.colorB||'',c.textureB||'',isHpl].join('|')
       +(c.clientHpl||c.clientBoard?'|cs'+(c.clientHpl?'H':'')+(c.clientBoard?'B':''):'');
-    if(!groups[key]) groups[key]={material:c.material||'Unknown',color:c.color||'',texture:c.texture||'',thickness:c.thickness||0,faces:c.faces||0,colorB:c.colorB||'',textureB:c.textureB||'',hpl:isHpl,totalAreaMm2:0,areas:{},pieces:[],catalogName:undefined};
+    var _cb=_prodBoardFor(c); key+='|'+_cb.w+'x'+_cb.h;   // a 2x8 and a 4x8 of one colour are different boards
+    if(!groups[key]) groups[key]={board:_cb,material:c.material||'Unknown',color:c.color||'',texture:c.texture||'',thickness:c.thickness||0,faces:c.faces||0,colorB:c.colorB||'',textureB:c.textureB||'',hpl:isHpl,totalAreaMm2:0,areas:{},pieces:[],catalogName:undefined};
     // The exact SKU chosen for these pieces. Every piece in the group must name the same one;
     // if they disagree, or some have none, the group falls back to catalogue matching.
     var cn=c.catalogName||'';
@@ -52879,7 +52962,7 @@ function prodComputeBom(comps){
   var allowRotate=true;
   for(var j=0;j<keys.length;j++){
     var g=groups[keys[j]];
-    var _bd=_prodBoardFor(g.material), boardW=_bd.w, boardH=_bd.h;
+    var _bd=g.board, boardW=_bd.w, boardH=_bd.h;
     var sim=guillotinePackBoards(g.pieces,boardW,boardH,kerf,allowRotate);
     var areaList=Object.keys(g.areas||{}).sort().join(', ');
     bom.push({
@@ -52890,6 +52973,7 @@ function prodComputeBom(comps){
       boardSize:boardW+'×'+boardH+'mm',boardsNeeded:sim.boardsNeeded,areas:areaList,
       utilizationPct:Math.round(sim.utilization*1000)/10,
       oversizedCount:sim.oversizedCount,oversizedRefs:sim.oversizedRefs,
+      oversizedWhy:sim.oversizedCount?(sim.oversizedRefs||[]).filter(function(x,n,a){ return a.indexOf(x)===n; }).map(function(x){ var oc=comps[x]; return {ref:x,name:oc.name||'',why:_prodPieceFitIssue(oc.length,oc.width,_prodPieceGrain(oc),oc)}; }):undefined,
       boardW:boardW,boardH:boardH,layout:sim.layout,   // per-board placed-piece rectangles — see _prodCutLayoutSvg
       shelves:sim.shelves,plans:sim.plans,strategy:sim.strategy,kerf:kerf,  // cut plan per board — see _prodCutSequence
       // Stamp the machine that actually produced this pack. Reports read THIS, never the live
@@ -53887,7 +53971,7 @@ function prodPrintCutSheets(){
     var t=[bm.material,bm.color,(bm.thickness?bm.thickness+'mm':'')].filter(Boolean).join(' · ');
     sheets+='<div class="pb"><h2>'+escHtml(t)+' — '+bm.boardsNeeded+' board'+(bm.boardsNeeded===1?'':'s')+' ('+bm.boardSize+', '+(bm.utilizationPct||0)+'% used)</h2>'
       +(bm.oversizedCount?'<div style="color:#b91c1c;font-size:11px;font-weight:700;margin-bottom:6px">⚠ '+bm.oversizedCount+' piece(s) too big for this board and NOT on any layout'
-        +(bm.oversizedRefs&&bm.oversizedRefs.length?': '+bm.oversizedRefs.map(function(x){return 'P'+(x+1);}).join(', '):'')+'</div>':'')
+        +(bm.oversizedRefs&&bm.oversizedRefs.length?': '+bm.oversizedRefs.map(function(x){return 'P'+(x+1);}).join(', '):'')+_prodOverHtml(bm)+'</div>':'')
       +_prodCutSheetHtml(bm,true)+'</div>';
   }
   _prodPrintWindow('Cut sheets','<h1>Cut sheets</h1>'+_prodPrintHeader()+'<h2>Parts list</h2><div style="font-size:11px;margin:0 0 6px">'+EBT_LS_NOTE+'</div>'+parts+sheets);
@@ -54022,8 +54106,8 @@ function prodBuildResultHtml(result){
       +'<span style="font-weight:600;font-size:12px">'+escHtml(lTitle)+'</span>'
       +'<span style="font-size:11px;color:var(--text2)">'+lm.layout.length+' board'+(lm.layout.length===1?'':'s')
         +' · '+lm.boardSize+' · '+(lm.utilizationPct||0)+'% used</span>'
-      +(lm.oversizedCount?'<span style="font-size:11px;color:var(--bad,#dc2626);font-weight:600">⚠ '+lm.oversizedCount+' piece(s) too big for this board'
-        +(lm.oversizedRefs&&lm.oversizedRefs.length?' ('+lm.oversizedRefs.filter(function(x,i,a){return a.indexOf(x)===i;}).map(function(x){return 'P'+(x+1);}).join(', ')+')':'')+'</span>':'')
+      +(lm.oversizedCount?'<span style="font-size:11px;color:var(--bad,#dc2626);font-weight:600">⚠ '+lm.oversizedCount+' piece(s) not placed'
+        +(lm.oversizedRefs&&lm.oversizedRefs.length?' ('+lm.oversizedRefs.filter(function(x,i,a){return a.indexOf(x)===i;}).map(function(x){return 'P'+(x+1);}).join(', ')+')':'')+', see Boards needed below</span>':'')
       +'</div>'
       +(lOpen?'<div style="padding:10px">'+_prodLayoutBlockHtml(lm,lb)+'</div>':'')
       +'</div>';
@@ -54049,7 +54133,7 @@ function prodBuildResultHtml(result){
       +'<td style="font-size:11px;color:var(--text2)">'+bm.boardSize+'</td>'
       +'<td style="text-align:right;font-weight:600">'+bm.boardsNeeded+'</td>'
       +'<td style="text-align:right;color:'+utilColor+'">'+(bm.utilizationPct||0)+'%</td>'
-      +'<td style="font-size:10px;color:var(--text2)">'+escHtml(bm.areas||'')+(bm.oversizedCount?' <span style="color:var(--bad,#dc2626);font-weight:600">⚠ '+bm.oversizedCount+' piece(s) too big for this board</span>':'')
+      +'<td style="font-size:10px;color:var(--text2)">'+escHtml(bm.areas||'')+(bm.oversizedCount?' <span style="color:var(--bad,#dc2626);font-weight:600">⚠ '+bm.oversizedCount+' piece(s) not placed'+_prodOverHtml(bm)+'</span>':'')
       +'</td>'
       +'</tr>';
   }
@@ -54184,9 +54268,9 @@ function prodReflectToQuotation(){
       +(_over.length>1?'they are':'it is')+' on no cutting layout and '+(_over.length>1?'their':'its')+' boards are not counted.\n\n'
       +_over.slice(0,8).map(function(ref){ var c=_comps[ref]||{};
         return 'P'+(ref+1)+' '+(c.name||'piece')+(c.area?' ('+c.area+')':'')+' — '+(c.length||0)+' × '+(c.width||0)
-          +'\n   '+(_prodPieceFitIssue(c.length,c.width,_prodPieceGrain(c),c.material)||'does not fit the board'); }).join('\n')
+          +'\n   '+(_prodPieceFitIssue(c.length,c.width,_prodPieceGrain(c),c)||'does not fit the board'); }).join('\n')
       +(_over.length>8?'\n…':'')
-      +'\n\nFix the size in the cutting list (swap Length and Width if it is entered sideways), then load it again.');
+      +'\n\nFix them in the cutting list, then load it again.');
     return;
   }
   // Last chance for the tape to reach the pieces: banded pieces with no tape, and exactly one edge tape
@@ -56190,6 +56274,7 @@ var LAMI_APP_MANUAL=
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
   +'- USERS & ROLES (Settings → Users, Admin/Director only): Admin > Manager > Supervisor > Approver > Encoder > Staff > Viewer. Manager/Supervisor PIN required for non-VAT, discounts, unlock, revision, holiday-premium override. Approval Routing assigns a named approver per action type per company.\n'
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
+  +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- CUTTING LIST GRAIN: Job grain has Along length, Along width and No grain (turn freely). Choose No grain for plain boards so pieces may be turned to save boards; the Grain box on a row (L, W or N) overrides the job setting. Woodgrain and patterned boards should keep a grain direction.\n'
   +'- NEW-QUOTATION PRICING (from 13 Dec 2026): on new quotations (Cutting list and BOM modes) the fabrication contingency is in the QUANTITY, rounded up to whole units per item for the whole quotation; the buffers are in the RATE (Fabrication only = price-list rate; with installation = rate x fab buffer x discount buffer). Real quantities stay in the quotation, so the warehouse request, Order Form, PMES, cutting list and Job Order use the real amounts. A minimum charge shows on its service line, e.g. "Cutting (min. charge P500)". Older, revised and unlocked quotations keep the old method. With installation the printout opens on Summary; the Services, Materials & Hardware view needs a manager to allow it (Detailed printout request, or a Manager/Director/Admin PIN) and stays allowed for that quotation; every print/share of it is logged. Generate BOM has Show allowances (contingency and buffer as quantities, total rounded up).\n'
   +'- DISCOUNT LIMIT: the discount buffer (30%) is added before a discount and the discount comes off after, so it covers a discount of only 23.1%. A discount above 23.1% (on everything or on selected parts) needs a Director or Admin, with a reason. Once a discount is given, the cost factor override shows under Discount buffer how low the buffer may go (e.g. 10% on everything -> keep it at 11.2% or more); lower needs a Director or Admin and a reason. Fabrication-only quotations have no discount buffer at all.\n'

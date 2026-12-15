@@ -15131,3 +15131,16 @@ Client's own optimizer (my layout.pdf: grain none, 4 boards) beat Modcraft (6). 
   only when `_joSigNoLayout` (parts minus boardOf, board types without count/layout) matches the live JO; a part change
   still makes a new version silently. `_confirm(msg,ok,cancel,{ok,cancel})` takes button words. Tested in training
   mode: not sent → no ask; Keep → V1 kept; Use new → V2; part changed → no ask. What's new item `relock-layout`.
+
+## What was changed on 2026-12-15 (session — board size read from the material name, specific "does not fit" warning)
+Found: every board was laid out as 4x8 whatever its name said (2x8 under-counted, pieces that fit a 6x8 refused, 6x6 compact as 5x6).
+- `_prodSizeFromName` (2x8, 2.67x4, 4x8, 6x8, 6x6, mm sizes; an HPL build uses what follows "on"). `_prodBoardFor(src)` takes a component or a
+  name: size in the name first (`boardText`, catalogName, outsourceName, colour unless HPL), else the first size set in Settings for that
+  material (now matches MDF and Plywood too, not only PB). Components carry `boardText`. `prodComputeBom` keeps each size in its own group.
+- `_prodPieceFitIssue(L,W,grain,src)`: which side, mm over, saw-cut slivers with the sizes that work, a bigger board the price list has
+  (`_prodBiggerBoard`), or how many pieces to split into. Shown in full on the red size, boards table, cut sheets and the Reflect refusal;
+  `_prodFitShort` in the line under the cutting list. `oversizedWhy` on the BOM row.
+- Sizes are nominal: a 2x8 is 610 wide, not less half a saw cut.
+- NOT changed: reserved Job Orders made before this. QT-W00000457 (8 boards), 465 (2), 462 (1), 445 (1), 444 (1) used 2x8 boards laid out as
+  4x8; QT-C00000041 used 6x6 compact laid out as 5x6. They need the list analysed and locked again.
+- Limit: changing a board to another size in the results summary does not re-pack; change it in the cutting list.
