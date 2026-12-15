@@ -15249,11 +15249,18 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   150 random jobs: 600 → 581 boards, 17 fewer, 0 more, no layout faults. Same step in PMES `optimizer.js` `packBest`; change both. A re-lock may get a new
   Job Order version where the layout changes.
 
+- **Grain question before analysis (Rommel, same day):** `MCL.load` first runs `grainIssues()`; a colour the app cannot place opens `#ov-mcl-grain` (Has grain /
+  Plain colour / Not sure) with the job's grain direction to double-check, then `MCL.loadNow`. Not asked when the row has its own Grain, when one side is known
+  to have grain, or for raw plywood. It also opens when a colour with grain is set to turn freely. Answers: `_GRAIN_ANS`, settings key `GRAIN_COLOURS`,
+  shared by everyone and copied to localStorage `mc_grain_colours`; not saved in training mode. Key = the colour's own words and numbers, so "Toast 101" and
+  "Toast 102" are separate. Not sure is not saved and is asked again. **Check colours** beside Job grain corrects an answer. `_isPlainBoard`,
+  `_isGrainedMaterial` and `_prodPieceGrain` (`_plainByName`) read the answers. Website orders are not asked: their rows always carry a direction.
+
 # OPEN — added 2026-12-15 (session 6; earlier OPEN lists still stand)
 - First real HPL job with two colours or a coloured board: check the quotation lines, the labels and the PMES process sheet. Sample data only so far.
 - Not in the price list when checked: an Acacia HPL sheet, and Bronze Brushed Metal plywood 1F 18mm Stipple (2F [CWLI ONLY] and Bronze/Real White exist).
 - `tools/sim_cutlist.mjs` needs its expected column order updated (Width before Length).
 - Watch the first real list on a plain HPL: the layout should turn pieces, and the board count should match what the plant cuts.
-- Solid HPL colours that still stay locked because their names are not known: Coastal Green, Verde Green, Chamoise Brown, Kings White, Onyx Grey,
-  Golden Sand. Told Rommel to send names; add them to `_HPL_EXTRA` when he does.
+- Colours the app does not know (Coastal Green, Kings White, Toast, Elmo…) are now asked about at Load into analysis; nothing to collect from Rommel.
+  Watch the first answers: `select value from settings where key='GRAIN_COLOURS'`. A woodgrain answered as plain would be cut across the grain.
 - Grain rule and optimizer are live: Modcraft and PMES, published 2026-12-15. Existing quotations keep their layout until the list is loaded again.

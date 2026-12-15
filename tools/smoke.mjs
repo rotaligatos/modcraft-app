@@ -397,6 +397,29 @@ const PROFILES = {
             return [run(true, false), run(true, true), run(false, false)];
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.qClientSupplyMatList = keep.L; window.qClientSupplyMat = keep.T; window.qAreas = keep.A; }
         }, [['Raw Boards 4x8 18mm MDF', 'HPL:4', true, 2, true, 1], ['', 'Raw Board MDF:2|HPL:4', true, 2, true, 1], ['Raw Boards 4x8 18mm MDF|Green 4x8 0.7mm HPL', '', false, 2, true, 1]]);
+      // 2026-12-15 (Rommel): Load into analysis asks about colours the app cannot place, once; the answer
+      // decides whether pieces may turn. A grained side, or a row with its own direction, is never asked.
+      if (typeof window._colourGrain === 'function')
+        check('Load into analysis asks about unknown colours first, remembers the answer, warns when grain is set to turn', () => {
+          const keep = { A: window._GRAIN_ANS, T: window._TRN, tab: window.prodTab }, st = JSON.parse(JSON.stringify(window.MCL.state()));
+          try {
+            window._TRN = true; window._GRAIN_ANS = {}; window.prodClearFile();
+            const row = (mat, grain) => ({ group: 'C', part: 'D', mat, th: 18, qty: 2, L: 1200, W: 800, ebt: '', emat: '', grain: grain || '', svcs: [], remark: '' });
+            const set = (g, ...rows) => window.MCL.setState({ grain: g, hpl: [], hardware: [], panels: rows });
+            const T = 'Toast PB 4x8 2F (18mm, Matte)', W = 'Real White PB 4x8 2F (18mm, Matte)', A = 'Acacia PB 4x8 2F (18mm, Matte)';
+            const html = () => (document.getElementById('ov-mcl-grain') || {}).innerHTML || '';
+            const out = [];
+            set('length', row(W), row(A), row('Toast/Acacia PB 4x8 (18mm, Matte)'), row(T, 'L')); window.MCL.load(); out.push(!!window.prodState.result); window.prodClearFile();
+            set('length', row(T), row(A)); window.MCL.load(); out.push(!window.prodState.result, /<b>Toast<\/b>/.test(html()), /<b>Acacia/.test(html()));
+            window.MCL.grainGo(); out.push(!window.prodState.result);                      // not answered: stays
+            window.MCL.grainPick(0, 'plain'); window.MCL.grainDir('none'); out.push(/set to turn freely:<\/b> Acacia PB/.test(html())); window.MCL.grainDir('length'); window.MCL.grainGo();
+            out.push(window.prodState.result.components.map(window._prodPieceGrain).join()); window.prodClearFile();
+            window.MCL.load(); out.push(!!window.prodState.result); window.prodClearFile();  // remembered
+            window._GRAIN_ANS = { toast: { g: 'grain' } }; set('width', row(T)); window.MCL.load(); out.push(window._prodPieceGrain(window.prodState.result.components[0])); window.prodClearFile();
+            window._GRAIN_ANS = { 'toast 101': { g: 'plain' } }; out.push(window._colourGrain('Toast 101 PB 18mm').g, window._colourGrain('Toast 102 PB 18mm').g);
+            return out;
+          } finally { window._GRAIN_ANS = keep.A; window._TRN = keep.T; window.MCL.setState(st); window.closeModal('ov-mcl-grain'); window.prodClearFile(); window.prodTab = keep.tab; }
+        }, [true, true, true, false, true, true, 'none,length', true, 'width', 'plain', 'ask']);
       // 2026-12-15 (Rommel): a plain-colour HPL has no grain, so its pieces may turn to save boards.
       if (typeof window._isPlainHpl === 'function')
         check('plain HPL pieces may turn; woodgrain, patterned or unknown HPL, or a grained board face, stay locked', () => {
