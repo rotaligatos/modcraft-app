@@ -89,7 +89,7 @@
       + '<div class="mid">' + (draft ? '<div class="dr">' + (draft === true ? 'DRAFT' : 'NOT FOR PRODUCTION') + '<small>' + (draft === true ? 'preview — not for production' : e(draft)) + '</small></div>' : qrSvg(qrText(l), logo)) + '<div class="rt">' + pieceSvg(l.L, l.W, l.sc, l.lc, l.grain)
       + '<div class="eb">' + (banded ? '<b style="color:#dc2626">━</b> edge band ' + e(ebtLS(l)) + (l.tape ? ' · ' + e(l.tape) : '') : 'no edge band') + '</div></div></div>'
       + '<div class="sz">Cut ' + e(l.cutW) + ' × ' + e(l.cutL) + '</div>'
-      + '<div class="mt">' + e(l.material) + '</div>'
+      + '<div class="mt"' + (l.wrap ? ' style="white-space:normal;max-height:2.5em"' : '') + '>' + e(l.material) + '</div>'
       // HPL on its own lines: beside the board name the second colour was cut off the label.
       + (l.hpl || []).map(function (h, i, a) { return '<div class="hp">HPL' + (a.length > 1 ? ' side ' + 'AB'.charAt(i) : '') + ': ' + e(h) + '</div>'; }).join('')
       + (l.work ? '<div class="wk">' + e(l.work) + '</div>' : '')

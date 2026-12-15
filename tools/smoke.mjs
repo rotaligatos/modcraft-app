@@ -397,6 +397,19 @@ const PROFILES = {
             return [run(true, false), run(true, true), run(false, false)];
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.qClientSupplyMatList = keep.L; window.qClientSupplyMat = keep.T; window.qAreas = keep.A; }
         }, [['Raw Boards 4x8 18mm MDF', 'HPL:4', true, 2, true, 1], ['', 'Raw Board MDF:2|HPL:4', true, 2, true, 1], ['Raw Boards 4x8 18mm MDF|Green 4x8 0.7mm HPL', '', false, 2, true, 1]]);
+      // 2026-12-15 (Rommel): one short name per HPL build instead of both SKUs joined. Panels saved or filed
+      // with the long name still find their build; two boards with the same short name never mix.
+      if (typeof window.hplShortName === 'function')
+        check('HPL build short name; old long names still resolve; a twin board keeps its full name', () => {
+          const n = window.hplShortName, e = 'ENVY PEARL 4x8 .7mm HPL', cem = '[CWLI ONLY] Cement Laminated Plywood 4x8 2F (18mm, Hardwood)';
+          const twin = [{ sub: cem, fin: e, faces: '1F' }, { sub: cem.replace('[CWLI ONLY] ', ''), fin: e, faces: '1F' }], nm = window._hplBuildNames(twin);
+          const mk = mat => { const x = window._cutListToAnalysis({ grain: 'L', hardware: [], hpl: twin.map(h => Object.assign({ cut: true, qty: 1 }, h)), panels: [{ group: 'C', part: 'D', mat, th: 18, qty: 1, L: 700, W: 400, ebt: '', svcs: [] }] }).components[0]; return [x.boardText, x.color, x.hplName]; };
+          return [n(cem, e, '', '1F'), n('Cement PB 4x8 2F (18mm, Stone)', e, '', '1F'), n('Raw Boards 4x8 18mm MDF MR', '[WCLI Exclusive] British Green 4x8 0.7mm HPL', 'TUSK HIGH GLOSS 4x8 .7mm HPL', '2F'),
+            n('Marine Plywood 18mm', e, '', '2F'), nm[1], mk(nm[0]), mk(window._hplBuildLabel(twin[0])), mk(nm[1])[0]];
+        }, ['Laminated Cement (Hardwood)/Envy Pearl HPL Plywood 4x8 1F 18mm', 'Laminated Cement (Stone)/Envy Pearl HPL PB 4x8 1F 18mm', 'British Green/Tusk High Gloss HPL MDF-MR 4x8 2F 18mm',
+          'Envy Pearl HPL Marine Plywood 2F 18mm', 'ENVY PEARL 4x8 .7mm HPL on Cement Laminated Plywood 4x8 2F (18mm, Hardwood) · 1F',
+          ['[CWLI ONLY] Cement Laminated Plywood 4x8 2F (18mm, Hardwood)', 'ENVY PEARL 4x8 .7mm HPL', 'Laminated Cement (Hardwood)/Envy Pearl HPL Plywood 4x8 1F 18mm'],
+          ['[CWLI ONLY] Cement Laminated Plywood 4x8 2F (18mm, Hardwood)', 'ENVY PEARL 4x8 .7mm HPL', 'Laminated Cement (Hardwood)/Envy Pearl HPL Plywood 4x8 1F 18mm'], 'Cement Laminated Plywood 4x8 2F (18mm, Hardwood)']);
       // 2026-12-15 (Rommel): HPL on the bare face of a coloured plywood not in the price list. The board
       // was replaced by "Marine Plywood 18mm (raw)"; raw plywood itself still is, as decided 2026-09-26.
       if (typeof window._cutListToAnalysis === 'function')
@@ -437,7 +450,7 @@ const PROFILES = {
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.MCL.setState(st); }
         }, ['Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x6', 'HPL Lamination (MDF/PB, 2 Face) x3',
           'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3 | Walnut 4x8 0.7mm HPL x3', 'HPL Lamination (MDF/PB, 2 Face) x3', 1, 'length',
-          'White 4x8 0.7mm HPL / Walnut 4x8 0.7mm HPL', 'Raw Boards 4x8 18mm MDF + HPL White 4x8 0.7mm HPL / Walnut 4x8 0.7mm HPL', 6, '3 White 4x8 0.7mm HPL/3 Walnut 4x8 0.7mm HPL',
+          'White 4x8 0.7mm HPL / Walnut 4x8 0.7mm HPL', 'White/Walnut HPL MDF 4x8 2F 18mm', 6, '3 White 4x8 0.7mm HPL/3 Walnut 4x8 0.7mm HPL',
           true, true, 'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3',
           'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3 | Walnut 4x8 0.7mm HPL x3', 'HPL Lamination (MDF/PB, 2 Face) x3']);
       // 2026-10-18 end-to-end test (website order -> ModCraft): remarks were dropped (website sends

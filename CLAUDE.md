@@ -15235,3 +15235,8 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
 - `tools/sim_cutlist.mjs` fails 5 of 23 with or without this change: it still expects Length before Width (stale since 2026-10-26).
 - A coloured plywood used as the HPL substrate but missing from the price list keeps its own name (outsourced, note to price it); before it was silently
   replaced by "Marine Plywood 18mm (raw)". Raw / marine plywood is still bought in as marine.
+- **Short HPL build name (Rommel, same day):** "Laminated Cement (Hardwood)/Envy Pearl HPL Plywood 4x8 1F 18mm" instead of both SKUs joined. `hplTitle` /
+  `hplShortName` / `hplNames` (same copy in the website's portal.html; change both). 1F/2F = sides that get HPL; board colour only when the board has one.
+  Carried as `hplName` on component and Job Order part (left out of `_joSig`); used in the cutting list, part labels (wraps to 2 lines), Job Order (the exact
+  board SKU follows as "— board: …") and PMES labels / process sheets. Quotation lines keep the exact SKUs. The converter accepts the old long name too
+  (saved drafts, filed orders). Two boards giving the same short name: the later row keeps its full name.
