@@ -15210,3 +15210,14 @@ A service added in the analysis summary (+ Add) was wiped by any redraw (before 
   Parts that already have the service cannot be picked in Choose parts.
 - What's new, Lami guide, training scenario 20, `tools/sim_trn20.mjs` (also reflects again: Replace keeps 8 holes, Add gives 16), two smoke checks.
 - W462 itself not changed: 18 hinge + 88 minifix holes match in the quotation and JO V3.
+- The cause is inferred, not proven: the app did not record summary lines in November, so the log cannot show that boring was typed there.
+- Commits: `e9a714d` (approvals, session 4), `a23fc8c` (services). Both live.
+
+# OPEN — added 2026-12-15 (sessions 4 and 5; earlier OPEN lists still stand)
+- QT-W00000506: the override request was rejected again after the fix and it held (5:48pm). Jose has to send a new request; the price
+  is now ₱2,005,597.67 and the client's budget is ₱500,000.
+- First real service added in the summary with Choose parts: check the quotation lines, the Job Order route and PMES drilling.
+  Tested only with sample data so far.
+- Known limit: a service typed directly on the quotation page is not compared with the cutting list and does not reach the Job Order.
+  Told Rommel; not asked for.
+- Someone to run training scenario 20 once in live training mode (17, 18 and 19 are still waiting too).
