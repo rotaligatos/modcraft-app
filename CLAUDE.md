@@ -15221,3 +15221,15 @@ A service added in the analysis summary (+ Add) was wiped by any redraw (before 
 - Known limit: a service typed directly on the quotation page is not compared with the cutting list and does not reach the Job Order.
   Told Rommel; not asked for.
 - Someone to run training scenario 20 once in live training mode (17, 18 and 19 are still waiting too).
+
+## What was changed on 2026-12-15 (session 6 — HPL builds with a different colour on each side)
+Rommel: a client can ask for two HPL colours on a 2F board; a build only took one.
+- Build row `fin2` (second box under HPL finish, shown on 2F; blank or same colour = exactly the one-colour job). `_hplBuildLabel(h)` is the ONE
+  label ("White / Walnut on MDF · 2F") for the cutting list and the converter; the MSSI website's `hplLabel(tr)` must build the same text.
+- Editing a build renames the panels already using it (`editHpl`); left behind they would have been read as a typed one-colour material.
+- Component `colorB` + `hplSkuB` → BOM row → summary: one HPL line per colour, one sheet of each per board; lamination stays the 2 Face rate.
+  A grained colour on either side locks the piece's grain. "Client supplies HPL" covers both colours.
+- Job Order: both colours ride in `color` (so KEYSTONE and PMES show them without a database change) plus `hplColors` [A, B], set only when there are
+  two, so other jobs keep their signature. Sheets listed per side; labels name both. Which side faces out goes in Remarks.
+- Excel template (both): last column "Other side finish (2F, if a different colour)", found by heading; older files still import.
+- `tools/sim_cutlist.mjs` fails 5 of 23 with or without this change: it still expects Length before Width (stale since 2026-10-26).

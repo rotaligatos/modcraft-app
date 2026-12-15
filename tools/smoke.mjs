@@ -397,6 +397,36 @@ const PROFILES = {
             return [run(true, false), run(true, true), run(false, false)];
           } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.qClientSupplyMatList = keep.L; window.qClientSupplyMat = keep.T; window.qAreas = keep.A; }
         }, [['Raw Boards 4x8 18mm MDF', 'HPL:4', true, 2, true, 1], ['', 'Raw Board MDF:2|HPL:4', true, 2, true, 1], ['Raw Boards 4x8 18mm MDF|Green 4x8 0.7mm HPL', '', false, 2, true, 1]]);
+      // 2026-12-15 (Rommel): a 2F HPL build can carry a different colour on each side. One HPL line per
+      // colour, one sheet of each per board (the total is unchanged), lamination stays the 2 Face rate,
+      // and the Job Order names both sides. Second colour blank or the same = exactly the one-colour job.
+      if (typeof window._cutListToAnalysis === 'function')
+        check('HPL build with two colours: a sheet line per side, same total, both sides on the Job Order', () => {
+          const keep = { S: window.SERVICES, M: window.dbMaterials }, st = JSON.parse(JSON.stringify(window.MCL.state()));
+          try {
+            window.SERVICES = [{ name: 'HPL Lamination (MDF/PB, 2 Face)', unit: 'piece', price: 702 }, { name: 'HPL Lamination (MDF/PB, 1 Face)', unit: 'piece', price: 351 }];
+            const sub = 'Raw Boards 4x8 18mm MDF', w = 'White 4x8 0.7mm HPL', g = 'Walnut 4x8 0.7mm HPL';
+            window.dbMaterials = [{ name: sub, unit: 'pc', price: 1200 }, { name: w, unit: 'pc', price: 900 }, { name: g, unit: 'pc', price: 1100 }];
+            const run = (fin2, faces, cut) => {
+              window.MCL.setState({ grain: 'length', panels: [], hpl: [{ sub, fin: w, faces, L: 2440, W: 1220, qty: 3, cut }], hardware: [], hplFaces: 0 });
+              const S = window.MCL.state();
+              if (cut) S.panels.push({ group: 'C', part: 'Door', mat: w + ' on ' + sub + ' · ' + faces, th: 18, qty: 4, L: 700, W: 400, ebt: '', emat: '', grain: '', svcs: [], remark: '' });
+              if (fin2 !== undefined) window.MCL.setHpl(0, 'fin2', fin2);   // added AFTER the panel picked the build
+              window.prodLoadStructuredList(window._cutListToAnalysis(window.MCL.toCl()), 't');
+              const r = window.prodState.result; window.prodBuildSummary(r); const s = window.prodState.summary;
+              const jo = window._joBuild(r, { joNumber: 'JO-T' }), h = window._joHplRows(jo)[0] || {};
+              return { m: s.materials.map(x => x.name + ' x' + x.qty + (x.needsReview ? ' FLAG' : '')).join(' | '), l: s.services.filter(x => /lamination/i.test(x.name)).map(x => x.name + ' x' + x.qty).join(),
+                g: r._bom.length, gr: jo.parts[0].grain, c: jo.parts[0].color, t: window._joMatText(jo.parts[0]), sh: h.sheets, sp: (h.split || []).map(x => x.n + ' ' + x.name).join('/'), sig: window._joSig(jo) };
+            };
+            const one = run(undefined, '2F', true), two = run(g, '2F', true), same = run(w, '2F', true), blank = run('', '2F', true), f1 = run(g, '1F', true), lam = run(g, '2F', false);
+            return [one.m, one.l, two.m, two.l, two.g, two.gr, two.c, two.t, two.sh, two.sp,
+              JSON.stringify(same) === JSON.stringify(one), JSON.stringify(blank) === JSON.stringify(one), f1.m, lam.m, lam.l];
+          } finally { window.SERVICES = keep.S; window.dbMaterials = keep.M; window.MCL.setState(st); }
+        }, ['Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x6', 'HPL Lamination (MDF/PB, 2 Face) x3',
+          'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3 | Walnut 4x8 0.7mm HPL x3', 'HPL Lamination (MDF/PB, 2 Face) x3', 1, 'length',
+          'White 4x8 0.7mm HPL / Walnut 4x8 0.7mm HPL', 'Raw Boards 4x8 18mm MDF + HPL White 4x8 0.7mm HPL / Walnut 4x8 0.7mm HPL', 6, '3 White 4x8 0.7mm HPL/3 Walnut 4x8 0.7mm HPL',
+          true, true, 'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3',
+          'Raw Boards 4x8 18mm MDF x3 | White 4x8 0.7mm HPL x3 | Walnut 4x8 0.7mm HPL x3', 'HPL Lamination (MDF/PB, 2 Face) x3']);
       // 2026-10-18 end-to-end test (website order -> ModCraft): remarks were dropped (website sends
       // "remarks"), per-piece services ("× 1 pcs") were flagged as per-metre or re-priced as plain
       // grooving, every hole was priced as the first boring service (Glider), a whole board still went
