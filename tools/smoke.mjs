@@ -420,6 +420,21 @@ const PROFILES = {
             return out;
           } finally { window._GRAIN_ANS = keep.A; window._TRN = keep.T; window.MCL.setState(st); window.closeModal('ov-mcl-grain'); window.prodClearFile(); window.prodTab = keep.tab; }
         }, [true, true, true, false, true, true, 'none,length', true, 'width', 'plain', 'ask']);
+      // 2026-12-16 (Rommel): Note prints above Payment Terms; Internal note never prints, and stays open when locked.
+      if (typeof window._notePrintHtml === 'function')
+        check('quotation notes: Note prints above Payment Terms, Internal note never prints and stays editable when locked', () => {
+          const w = window, keep = [w.qNote, w.fqNote, w.qInternalNote, w.qLocked, w.qStage, w._printBreakdown];
+          try {
+            w.qStage = 1; w.fqNote = null; w.qNote = { text: 'Excludes <b>hauling', print: true }; w.qInternalNote = { text: 'SECRETBUDGET', by: '', at: '' };
+            const out = [], h = w._buildPrintBody();
+            out.push(h.indexOf('NOTE:') > 0 && h.indexOf('NOTE:') < h.indexOf('PAYMENT TERMS:'), h.includes('Excludes &lt;b&gt;hauling'), h.includes('SECRETBUDGET'), w._notePrintHtml().includes('var(--'));
+            w.qNote.print = false; out.push(w._notePrintHtml()); w.qNote.print = true;
+            w.qLocked = true; w.updateLockUI(); out.push(document.getElementById('s1-note').disabled, document.getElementById('s1-int-note').disabled);
+            const st = w.getFullQuotationState(), sn = w.captureQuotationSnapshot();
+            out.push(st.note.text === w.qNote.text, st.internalNote.text, sn.note.text === w.qNote.text, 'internalNote' in sn);
+            return out;
+          } finally { [w.qNote, w.fqNote, w.qInternalNote, w.qLocked, w.qStage, w._printBreakdown] = keep; w.updateLockUI(); }
+        }, [true, true, false, false, '', true, false, true, 'SECRETBUDGET', true, false]);
       // 2026-12-15: a website order's list asks staff the same, with the client's answer already picked.
       // The portal sends a row's grain only when the client set it; "Decide later" still loads the order.
       if (window.MCL && typeof window.MCL.grainGate === 'function')

@@ -15275,3 +15275,12 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
   no real website order yet. On the first one: staff see the grain question with the client's answer picked, and the board count looks right.
 - The website checks the board size with a fixed 3 mm saw cut; change it in portal.html `rowFitIssue` if the panel saw's kerf changes in Settings.
 - Publishing the website: commit in `MSSI Webpage`, then `tools/publish.sh <clone of rotaligatos/mssi>`, commit and push that clone, check the live page.
+
+## What was changed on 2026-12-16 (session — notes on a quotation)
+Rommel asked for a note on the quotation; before, only cutting-list service lines had one. New **Notes** card under the Quotation summary, both stages, all modes.
+- **Note** (his wording, not "Note to client"): prints as "NOTE:" right above PAYMENT TERMS in every print view; "Show on printout" tick, on by default. Locks with the document.
+  `qNote` / `fqNote` {text, print}, per option (snapshot); `fqNote` null = follows the Initial until changed there.
+- **Internal note**: staff only, never printed. `qInternalNote` {text, by, at}, one per quotation, NOT in option snapshots. Still editable when locked or paused: leaving the box writes only
+  that field onto a fresh copy (`_persistApprovedFieldToQuotation`, type `internalnote`), so a signature added meanwhile is kept. Closed on voided and view-only.
+- `_renderNoteCards` fills `#s1-note-slot` / `#fq-note-slot`; it must run AFTER the disable sweep in `updateLockUI`. Printout HTML = `_notePrintHtml` (no var()).
+- What's new, Lami guide, training scenario 21 (`tools/sim_trn21.mjs`), smoke check.
