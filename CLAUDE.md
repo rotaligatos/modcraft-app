@@ -15303,3 +15303,12 @@ Rommel asked for a note on the quotation; before, only cutting-list service line
   The + service list no longer offers Cutting or Edgebanding (`_isAutoListService`): they are computed from the size, edge code and tape. Manual
   Edgebanding and Cutting List Preparation stay. An older list that still carries one gets a plain note instead of "add it by hand"; Edgebanding on a
   row with no edge code is flagged.
+- Hover / click ⓘ note on the column, `LIST_SVC_NOTE` (`MCL.svcNote`); the website has the same text as a hover note.
+- Checked on live data: a Cutting / Edgebanding chip on a row never added cost; W357, W365, W440, C24 bill the same metres as their Job Orders.
+- Cutting rate per board (`_cutServiceForBoard`) tested with the live names: MDF/PB/plywood/HDF, Versaboard, compact, 6x8 and acrylic, high gloss; unknown board = staff picks.
+
+# OPEN — added 2026-12-16
+- **"Cutting (minimum charge)" used as a per-metre line** (metres × ₱500): QT-W00000401 (269.17 m = ₱134,585 of its ₱234,373, locked, sent status "Not sent")
+  and QT-C00000048 (open; cutting 17.74, edgebanding minimum 6.69). QT-C00000041 has Grooving (minimum charge) × 5. The other Cebu ones are voided.
+  Offered: stop minimum-charge rows from being picked as a service.
+- Edge banding on Versaboard uses the plain ₱25.50 rate, not "Edgebanding (versaboard) EVA" ₱30. Told Rommel, not changed.
