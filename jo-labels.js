@@ -90,6 +90,8 @@
       + '<div class="eb">' + (banded ? '<b style="color:#dc2626">━</b> edge band ' + e(ebtLS(l)) + (l.tape ? ' · ' + e(l.tape) : '') : 'no edge band') + '</div></div></div>'
       + '<div class="sz">Cut ' + e(l.cutW) + ' × ' + e(l.cutL) + '</div>'
       + '<div class="mt">' + e(l.material) + '</div>'
+      // HPL on its own lines: beside the board name the second colour was cut off the label.
+      + (l.hpl || []).map(function (h, i, a) { return '<div class="hp">HPL' + (a.length > 1 ? ' side ' + 'AB'.charAt(i) : '') + ': ' + e(h) + '</div>'; }).join('')
       + (l.work ? '<div class="wk">' + e(l.work) + '</div>' : '')
       + '<div class="ft"><span class="sc">' + e(l.scan) + (l.where ? ' · ' + e(l.where) : '') + '</span><span class="by">developed by RTmo</span></div>'
       + '</div>';
@@ -100,6 +102,7 @@
     + '.lb .top{display:flex;justify-content:space-between;gap:4px}.lb .nm{font-weight:700;font-size:9.5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.lb .pn{font-weight:700;font-size:14px}'
     + '.lb .mid{display:flex;gap:4px;align-items:center;margin:2px 0}.lb .qr{width:24mm;height:24mm;flex:none}.lb .rt{flex:1;min-width:0}.lb .pc{width:100%;height:18mm}'
     + '.lb .eb{font-size:7.5px;color:#333;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.lb .sz{font-weight:700;font-size:10px}.lb .mt{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}'
+    + '.lb .hp{font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}'
     + '.lb .cp{font-size:7.5px;color:#333;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}'
     + '.lb .dr{width:24mm;height:24mm;flex:none;border:1.5px dashed #b91c1c;color:#b91c1c;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;font-size:14px;text-align:center;line-height:1.1}.lb .dr small{font-size:6.5px;font-weight:400;margin-top:3px;padding:0 2px}'
     + '.lb .wk{font-weight:700;color:#7c2d12}.lb .ft{margin-top:auto;display:flex;justify-content:space-between;align-items:flex-end;gap:4px;font-family:monospace;font-size:7px;color:#444}'
