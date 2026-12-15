@@ -15253,3 +15253,7 @@ Rommel: a client can ask for two HPL colours on a 2F board; a build only took on
 - First real HPL job with two colours or a coloured board: check the quotation lines, the labels and the PMES process sheet. Sample data only so far.
 - Not in the price list when checked: an Acacia HPL sheet, and Bronze Brushed Metal plywood 1F 18mm Stipple (2F [CWLI ONLY] and Bronze/Real White exist).
 - `tools/sim_cutlist.mjs` needs its expected column order updated (Width before Length).
+- Watch the first real list on a plain HPL: the layout should turn pieces, and the board count should match what the plant cuts.
+- Solid HPL colours that still stay locked because their names are not known: Coastal Green, Verde Green, Chamoise Brown, Kings White, Onyx Grey,
+  Golden Sand. Told Rommel to send names; add them to `_HPL_EXTRA` when he does.
+- Grain rule and optimizer are live: Modcraft and PMES, published 2026-12-15. Existing quotations keep their layout until the list is loaded again.
