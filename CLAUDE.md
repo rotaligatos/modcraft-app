@@ -15446,3 +15446,8 @@ Data only, approved by Rommel. The price list service had been renamed ("Routeri
 - Glider boring reconnected the same day (templates, capacity, CONFIG). Website list, both Excel templates and `_svcByExactName` know the new names; old names still resolve through `_SVC_RENAMED`
   (index.html) and `svcNow` (portal.html). Add to both when a service is renamed.
 - Groove for Insert output 8,395 m/shift looks like the same entry error; Handgrab tapering has no output.
+
+## What was changed on 2026-12-17 (session 7 — carcass prices follow the templates)
+Rommel: follow the template. 16 carcass prices in CONFIG `carcassPrices` set to their template totals (Supabase; old values are in the activity log). Toilet Partition ₱6,341 → ₱23,456: checked, it is the agreed
+single free-standing cubicle (1 front + 2 sides = 3 sheets). Carcass mode cannot share panels in a row, so rows of cubicles must be quoted in BOM.
+Left alone: Wall Cladding (MDF lamination rate and half a sheet on a plywood board) and the four types still at ₱0 (Full Height 6x8 and 6x6, Urinal, Fridge Enclosure).
