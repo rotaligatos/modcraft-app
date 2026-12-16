@@ -2089,7 +2089,8 @@ const PROFILES = {
             const fieldGone = !('installCostPerUnit' in w.CF);
             const overrideGone = typeof w.fqInstRateOverride === 'undefined';
 
-            w.initQuotation();
+            w.initQuotation(); w.qNetVat = false;   // the baseline is the pricing before list VAT was taken out
+
             if (document.getElementById('cl-service')) document.getElementById('cl-service').value = 'Fabrication with Installation';
             w.qFabMode = 'carcass';
             w.qAreas = [{ name: 'Area 1', items: [{ type: 'Kitchen Base Cabinet', qty: 5 }],
@@ -7445,7 +7446,7 @@ const PROFILES = {
             [{ company_key: 'C', kind: 'material', name: 'Tpl Board', unit: 'pc', price: 77, company_only: false, active: true }]);
           w.cpbLayerVer++;
           w.getCompanyName = () => 'Cebu World Laminate, Inc.';
-          w.qLockedRates = null; w.qSerial = ''; w.qDraftKey = 'DRAFT-tst002'; w.qPriceBook = null; w.qDraftStartedAt = '2026-11-28T06:00:00.000Z';
+          w.qLockedRates = null; w.qSerial = ''; w.qDraftKey = 'DRAFT-tst002'; w.qNetVat = false; w.qPriceBook = null; w.qDraftStartedAt = '2026-11-28T06:00:00.000Z';
           const r = {};
           r.carc = w._carcassUnitPrice(type) === 1234 || (w._chargeMatHw && !w._chargeMatHw());
           r.carcInRecalc = w._withFrozenRates(() => w.CARCASS_PRICES[type]);
@@ -9237,6 +9238,54 @@ const PROFILES = {
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; w.showToast = t0; w.prodSettings.ebtWastage = ew; }
         },
         { grv: '5/2', meb: '15/6', holes: '10/4', typed: '3/3', onPart: '5', tape: 21, toast: 1, edge2: '15/4' });
+      /* 2026-12-17: the price list's material prices include VAT. A new quotation takes it out as the price
+         enters a line and VAT is added once; hardware, services and every older quotation are unchanged. */
+      check('VAT taken out of list prices: materials only, new quotations only, both stages, every way in',
+        () => {
+          const w = window, k = { S: w.SERVICES.slice(), m: w.dbMaterials, h: w.dbHardware, t: w.dbTemplates, o: w.dbOutsource, l: w.dbLoaded, cp: JSON.parse(JSON.stringify(w.CARCASS_PRICES)), cf: JSON.parse(JSON.stringify(w.CF)), add: w._priceDbAddRow, tok: w.gToken, sum: w.prodState.summary, n: w.qNetVat, rp: w.renderProductionPage };
+          const set = (id, v) => { const e = document.getElementById(id); if (e) e.value = v; };
+          const B = 'Test White PB 4x8 2F (18mm, Matte)', T = 'Test White 1mmx22mm Edgeband', H = 'Test Hinge', M = 'Test Marine Plywood 18mm';
+          try {
+            w.renderProductionPage = () => {}; w.dbMaterials = [{ name: B, unit: 'pc', price: 2910 }, { name: T, unit: 'lm', price: 20 }]; w.dbHardware = [{ name: H, unit: 'pc', price: 100 }]; w.dbOutsource = [{ name: M, unit: 'pc', price: 1120 }];
+            w.SERVICES.length = 0; w.SERVICES.push({ name: 'Test service', unit: 'lm', price: 50 }); w.dbLoaded = true;
+            w.dbTemplates = [['materials', B, 1, 2910], ['hardware', H, 2, 100], ['services', 'Test service', 4, 50], ['materials', M, 1, 1120, true]].map(x => ({ cabinet: 'Kitchen Base Cabinet', category: x[0], name: x[1], unit: 'pc', qty: x[2], price: x[3], outsource: x[4] }));
+            Object.assign(w.CF, { vatRate: 12, fabContingency: 10, vatInMaterials: undefined, vatInHardware: false });
+            const out = {}, inp = (v) => ({ value: v });
+            const fresh = (mode) => { w.qDraftKey = ''; w.qSerial = ''; w.initQuotation(); set('cl-type', 'Direct'); set('cl-service', 'Fabrication only'); w.onFabModeChange(mode); w._setVat ? 0 : 0; };
+            const run = (net) => {
+              fresh('services'); const isNew = w.qNetVat; w.qNetVat = net; const A = w.qAreas[0];
+              A.matItems = [{ name: '', qty: 10, unit: 'pc', price: 0 }, { name: '', qty: 100, unit: 'lm', price: 0 }]; A.hwItems = [{ name: '', qty: 10, unit: 'pc', price: 0 }]; A.outsourceMaterials = [{ name: '', qty: 10, unit: 'pc', price: 0 }];
+              w.onMatSearch(inp(B), 0, 0); w.onMatSearch(inp(T), 0, 1); w.onHwSearch(inp(H), 0, 0); w.onOutsourceItemSearch(inp(M), 0, -1, 'outsourceMaterials', 0);
+              const r = [A.matItems[0].price, A.matItems[1].price, A.hwItems[0].price, A.outsourceMaterials[0].price].join('/');
+              A.matItems.length = 1; A.hwItems = []; A.outsourceMaterials = []; w.recalc();
+              const st = w.getFullQuotationState();
+              return { isNew, r, grand: +w._pCalc.grand.toFixed(2), vat: w._pCalc.vatOn, saved: st.netVat, st };
+            };
+            const n = run(true), o = run(false); out.isNew = n.isNew; out.n = n.r; out.o = o.r; out.saved = [n.saved, o.saved]; out.ratio = +(o.grand / n.grand).toFixed(4); out.vatOn = n.vat;
+            // BOM template, add material, carcass, BOM report
+            const bom = (net) => { fresh('bom'); w.qNetVat = net; w.qAreas[0].bomItems = [{ type: 'Kitchen Base Cabinet', qty: 1, materials: [], hardware: [], services: [], outsourceMaterials: [], outsourceHardware: [] }]; w.loadCabinetTemplate(0, 0, true); w.addBOMRow(0, 0, 'materials');
+              const b = w.qAreas[0].bomItems[0]; return [b.materials.map(x => x.price).join('+'), b.hardware[0].price, b.services[0].price, b.outsourceMaterials[0].price].join('/'); };
+            out.bom = [bom(true), bom(false)];
+            w.CARCASS_PRICES['Kitchen Base Cabinet'] = 4430; const car = (net) => { fresh('carcass'); w.qNetVat = net; return w._carcassUnitPrice('Kitchen Base Cabinet'); }; out.carcass = [car(true), car(false)];
+            car(true); w.qLockedRates = w._capturePricingRates(); w.dbTemplates[0].price = 9; out.lockedCarcass = w._carcassUnitPrice('Kitchen Base Cabinet'); w.qLockedRates = null; w.dbTemplates[0].price = 2910;
+            // typed supplier price: ask, take it out once; saving to the list puts VAT back
+            fresh('services'); const row = { name: 'Supplier board', unit: 'pc', qty: 1, price: 1120, saved: false }; w.qAreas[0].outsourceMaterials = [row]; w.renderItems();
+            out.asks = /include VAT/.test(document.getElementById('vat-note-0--1-outsourceMaterials-0').textContent); w.rowRemoveVat(0, -1, 'outsourceMaterials', 0); w.rowRemoveVat(0, -1, 'outsourceMaterials', 0); out.typed = row.price; out.done = /VAT removed/.test(document.getElementById('vat-note-0--1-outsourceMaterials-0').textContent);
+            let savedRow = null; w._priceDbAddRow = (t, r) => { savedRow = r; }; w.gToken = 'x'; w.saveOutsourceToDB(0, -1, 'outsourceMaterials', 0); out.toList = savedRow.price; w.gToken = k.tok;
+            // cutting list reflected
+            fresh('services'); w._prodReflectFill({ materials: [{ include: true, name: B, qty: 2, unit: 'pc', price: 2910, custom: false }, { include: true, name: M, qty: 1, unit: 'pc', price: 1120, outsource: true }], hardware: [{ include: true, name: H, qty: 1, unit: 'pc', price: 100, custom: false }], services: [] }, false, '', undefined);
+            out.reflect = [].concat.apply([], w.qAreas.map(a => [].concat(a.matItems, a.outsourceMaterials || [], a.hwItems).filter(x => /^Test/.test(x.name)).map(x => x.price))).join('/');
+            // Final Quotation, and reopening an old and a new one
+            fresh('services'); w.qAreas[0].matItems = [{ name: '', qty: 1, unit: 'pc', price: 0 }]; w._forkFQScope(); w._fqEdit(function () { w.onMatSearch(inp(B), 0, 0); }); out.fq = w.fqAreas[0].matItems[0].price;
+            const old = JSON.parse(JSON.stringify(o.st)); delete old.netVat; w.restoreFullQuotationState(old); out.reopenOld = [w.qNetVat, w.qAreas[0].matItems[0].price]; w.restoreFullQuotationState(JSON.parse(JSON.stringify(n.st))); out.reopenNew = [w.qNetVat, w.qAreas[0].matItems[0].price];
+            return out;
+          } finally {
+            w.SERVICES.length = 0; k.S.forEach(x => w.SERVICES.push(x)); w.dbMaterials = k.m; w.dbHardware = k.h; w.dbTemplates = k.t; w.dbOutsource = k.o; w.dbLoaded = k.l; Object.assign(w.CARCASS_PRICES, k.cp); Object.assign(w.CF, k.cf); w._priceDbAddRow = k.add; w.gToken = k.tok; w.prodState.summary = k.sum; w.renderProductionPage = k.rp;
+            w.qDraftKey = ''; w.qSerial = ''; w.initQuotation();
+          }
+        },
+        { isNew: true, n: '2598.21/17.86/100/1000', o: '2910/20/100/1120', saved: [true, false], ratio: 1.12, vatOn: true, bom: ['2598.21+2598.21/100/50/1000', '2910+2910/100/50/1120'], carcass: [3998.21, 4430], lockedCarcass: 3998.21,
+          asks: true, typed: 1000, done: true, toList: 1120, reflect: '2598.21/1000/100', fq: 2598.21, reopenOld: [false, 2910], reopenNew: [true, 2598.21] });
       /* 2026-12-16: a minimum charge can't be picked as a service in any list, and Versaboard takes its
          own edge banding rate while other boards keep the ordinary one. */
       check('Minimum charges are not pickable; Versaboard edge banding has its own rate',

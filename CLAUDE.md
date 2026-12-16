@@ -15391,3 +15391,22 @@ Rommel approved the grooving proposal ("Build it").
 - Next in Rommel's one-by-one review: **tapering**, then **special cut** (both still take a typed row total). Propose first; do not build before he approves.
 - He is to ask the team: does the back panel groove run the full height, and what does the typed "2" mean (W404, W437, W435, W362, W357)?
 - QT-W00000514 (locked 16 Dec, before the change): manual banding 2.51 lm and grooving 1.7 lm per row look typed for one door; row 1 has 2 doors. Not changed.
+
+## What was changed on 2026-12-17 (session 3 — VAT was charged twice on materials; new quotations only)
+Rommel learned the price list's material prices INCLUDE VAT. The app treated them as without VAT and added 12% at the bottom.
+- **His facts, do not re-ask:** boards, edge band, HPL, compact/phenolic, raw boards and outsourced materials = VAT inclusive. Hardware = without VAT. Services = without VAT. All companies.
+- **New quotations only**; an additional order follows its original ("the price difference would be noticeable"). `qNetVat` (set by `initQuotation`, state `netVat`; absent = old way for good, also after
+  unlock, revision, new option).
+- The price list is NOT changed. `_listNet(kind,price)` takes the VAT out (2 decimals) as a price enters a line: search, add row, add-on, template, outsource, reflected cutting list, price refresh.
+  ⚠ A new place that copies a list or template price into a line must use it. `_listGross` puts VAT back when a typed outsource price is saved to the list.
+- Carcass: `_carcassVatIn` takes the VAT off the materials' SHARE of the cabinet template (several carcass prices no longer match their template); the share is frozen at lock (`lockedRates.carcassVat`).
+  Margins and the Cost Report use the same prices without VAT.
+- A material typed by hand asks "Does this typed price include VAT?" (`_vatTypedNote`, `rowRemoveVat`). Headers read "Price w/o VAT". The Designers Support summary still shows price-list prices.
+- Settings › Cost Factors › VAT: "Material prices in the price list" (Include VAT) and "Hardware prices" (Without VAT): `CF.vatInMaterials`, `CF.vatInHardware`.
+- Reported material profit drops on new quotations: the extra VAT was counted as income.
+
+# OPEN — added 2026-12-17 (session 3)
+- First real new quotation with billed materials: check a board line against the price list ÷ 1.12 and the total.
+- Carcass prices far from their templates (found while checking, not changed): Sink ₱15,392 vs ₱8,432, Vanity ₱15,124 vs ₱5,252, Overhead ₱9,028 vs ₱16,249, Fridge Cabinet ₱4,950 vs ₱10,207, Toilet Partition
+  ₱6,341 vs ₱23,456, Wall Cladding ₱1,622 vs ₱2,935. Carcass mode only.
+- Tapering and special cut review is paused until Rommel returns to it.

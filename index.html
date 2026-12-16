@@ -1412,6 +1412,7 @@ th.dir-actions-col{position:sticky;right:0;z-index:4;background:var(--card2);
               <div id="vat-ok-wrap" style="display:none;font-size:12px;color:var(--teal);margin-top:5px;align-items:center;gap:4px">
                 <span class="pill pill-amber" id="vat-ok-tag">Approved</span>
               </div>
+              <div id="net-vat-note"></div>
             </div>
             <div>
               <label class="fld">Discount request</label>
@@ -3869,7 +3870,7 @@ function _lockedTotalForStage(){
 function _capturePricingRates(){
   var cp=function(o){ try{ return JSON.parse(JSON.stringify(o)); }catch(e){ return null; } };
   return {at:new Date().toISOString(), by:(gUser&&(gUser.name||gUser.email))||'',
-          cf:cp(_pbCF()||CF), carcassPrices:cp(_pbCarcass()||(typeof CARCASS_PRICES!=='undefined'?CARCASS_PRICES:{})),
+          cf:cp(_pbCF()||CF), carcassVat:qNetVat&&qFabMode==='carcass'?_carcassVatShares():undefined, carcassPrices:cp(_pbCarcass()||(typeof CARCASS_PRICES!=='undefined'?CARCASS_PRICES:{})),
           mobLocations:cp(typeof MOB_LOCATIONS!=='undefined'?MOB_LOCATIONS:[]),
           instCost:cp(_pbInst()||(typeof INST_COST!=='undefined'?INST_COST:{})),
           ppic:(function(){ var p=_pbPpic(); return p?cp(p):undefined; })()};
@@ -6040,6 +6041,72 @@ function _quotPriceBook(){
   var Lb=book?cpbLayer[book]:null;
   return (Lb&&Lb.enabled)?book:'';
 }
+// ── VAT already inside the price list (Rommel, 2026-12-17) ──────────────────────────────────
+// The boards, edge band, HPL, compact, raw boards and outsourced materials in the price list INCLUDE
+// VAT. Quotations used those prices as if they were without VAT and added 12% at the bottom, so VAT was
+// charged twice (and sat hidden inside VAT-exclusive quotations). Hardware and services are without VAT.
+//
+// The price list stays as supplied. A NEW quotation takes the VAT out of a price as it enters a line, so
+// every calculation after that is unchanged and VAT is added once. Set by initQuotation and saved with
+// the quotation; absent (every quotation saved before this) = the old way for good, also after an unlock,
+// a revision or a new option. An additional order follows its original: the difference would show.
+// \u26a0 A new place that copies a catalogue or template price into a quotation line must use _listNet.
+var qNetVat=false;
+function _vatKind(cat){ return /material/i.test(cat||'')?'material':/hardware/i.test(cat||'')?'hardware':''; }
+function _listHasVat(kind){ return kind==='material'?CF.vatInMaterials!==false:kind==='hardware'?!!CF.vatInHardware:false; }
+function _vatDiv(){ return 1+(+CF.vatRate||0)/100; }
+function _listNet(kind,price,force){
+  var p=parseFloat(price)||0;
+  return (qNetVat||force)&&_listHasVat(kind)?Math.round(p/_vatDiv()*100)/100:p;
+}
+// The other way: a price typed here without VAT, saved to the price list, goes in with VAT like the rest.
+function _listGross(kind,price){
+  var p=parseFloat(price)||0;
+  return qNetVat&&_listHasVat(kind)?Math.round(p*_vatDiv()*100)/100:p;
+}
+// A carcass price is one figure with the boards inside it: take the VAT off the materials' share of the
+// cabinet template. (Share, not amount: several carcass prices no longer equal their template.)
+function _carcassVatIn(type,full,force){
+  if(!(qNetVat||force)||!(full>0)) return 0;
+  // Locked: the share as at lock, so a template edited later cannot move an issued price.
+  var fz=qLockedRates&&qLockedRates.carcassVat; if(fz&&fz[type]!=null) return Math.round(full*fz[type]*100)/100;
+  return Math.round(full*_carcassVatShare(type)*100)/100;
+}
+function _carcassVatShares(){ var o={}; (qAreas||[]).concat(fqAreas||[]).forEach(function(a){ (a.items||[]).forEach(function(i){ if(i.type) o[i.type]=_carcassVatShare(i.type); }); }); return o; }
+function _carcassVatShare(type){
+  var t=0,v=0;
+  _carcassTemplateSource().forEach(function(r){
+    if(r.cabinet!==type||r.addon) return;
+    var l=(parseFloat(r.qty)||0)*(parseFloat(r.price)||0); t+=l;
+    if(_listHasVat(_vatKind(r.category))) v+=l;
+  });
+  return t>0?(v/t)*(1-1/_vatDiv()):0;
+}
+function _vatHdr(cat){ return qNetVat&&_listHasVat(_vatKind(cat))?'Price w/o VAT':'Unit Price (\u20b1)'; }
+// A material typed by hand (not from the list): the app cannot know whether the supplier's price has
+// VAT in it, so it asks under the line.
+function _vatTypedNote(a,ci,cat,ri,row){
+  if(!qNetVat||!_listHasVat(_vatKind(cat))||!(+row.price>0)) return '';
+  return '<div style="font-size:11px;color:var(--text2);margin:-2px 0 6px 2px">'+(row.vatOut&&row.vatOut===row.price
+    ?'VAT removed. Price without VAT: '+fmtMoney(row.price)
+    :'Does this typed price include VAT? <a href="#" style="color:inherit;font-weight:600" onclick="'+_hEdit('rowRemoveVat('+a+','+ci+',\''+cat+'\','+ri+')')+';return false">Yes, remove the VAT</a>')+'</div>';
+}
+function _vatNoteBox(a,ci,cat,ri,row){ return qNetVat&&_listHasVat(_vatKind(cat))?'<div id="'+_rndIdp+'vat-note-'+a+'-'+ci+'-'+cat+'-'+ri+'">'+_vatTypedNote(a,ci,cat,ri,row)+'</div>':''; }
+// While a price is being typed the rows are not redrawn (focus would jump), so only the note is.
+function _vatNoteLive(a,ci,cat,ri,row){
+  var x=el(_sumIdp()+'vat-note-'+a+'-'+ci+'-'+cat+'-'+ri); if(!x) return;
+  var was=_rndFq; _rndFq=_scopeCtx==='fq';
+  try{ x.innerHTML=_vatTypedNote(a,ci,cat,ri,row); } finally{ _rndFq=was; }
+}
+function rowRemoveVat(a,ci,cat,ri){
+  var row=(cat==='matItems'?qAreas[a].matItems:cat==='materials'?qAreas[a].bomItems[ci].materials:_outRowsArr(a,ci,cat))[ri];
+  if(!row||(row.vatOut&&row.vatOut===row.price)) return;
+  row.price=_listNet('material',row.price); row.vatOut=row.price;
+  renderItems(); recalc();
+}
+function _netVatNoteHtml(){
+  return qNetVat&&_listHasVat('material')?'<div style="font-size:11px;color:var(--text2);margin-top:6px"><i class="ti ti-info-circle"></i> Board, edge band and other material prices in the price list include VAT. This quotation uses them without VAT, so VAT is charged only once.</div>':'';
+}
 function _pbItemPrice(kind,name,unit,fallback){
   var b=_quotPriceBook(); if(!b) return fallback;
   var it=cpbLayer[b].items[kind]; if(!it) return fallback;
@@ -8103,7 +8170,7 @@ function initQuotation() {
   if(el('cl-lead-other'))el('cl-lead-other').style.display='none';
   if(el('fab-date'))el('fab-date').value='';
   if(el('inst-date'))el('inst-date').value='';
-  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qQtyMk=true; qGrooveMin=true; qPriceHold=false; qDetailPrintOk=false; _printModeFor=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false; qInstSiteJob=false; fqInstSiteJob=false; qInstQaqcSide=false; fqInstQaqcSide=false; qSiteFees={};
+  qProjectSize=0; var _ps=el('project-size'); if(_ps) _ps.value=''; qQtyMk=true; qGrooveMin=true; qNetVat=true; qPriceHold=false; qDetailPrintOk=false; _printModeFor=''; qMatRoundOn=false; fqMatRoundOn=false; qInstStayFix=false; fqInstStayFix=false; qInstQaqcJob=false; fqInstQaqcJob=false; qInstSiteJob=false; fqInstSiteJob=false; qInstQaqcSide=false; fqInstQaqcSide=false; qSiteFees={};
   qInstWorkers=0; qInstDays=0;
   qClientSupplyMat=false; qChargeMatHw=null; qClientSupplyMatList=[]; qClientMatMultOverride=0;
   qInstRegion='metro'; qInstRegionManual=false;
@@ -9554,7 +9621,7 @@ function renderChargeMatHwRow(){
 }
 function _carcassUnitPrice(type){
   var full=(_pbCarcass()||CARCASS_PRICES)[type]||0;
-  if(_chargeMatHw()) return full;
+  if(_chargeMatHw()) return full-_carcassVatIn(type,full);
   var mh=_carcassMatHwValue(type);
   if(mh===null) return full;                  // no template — nothing reliable to remove
   return Math.max(0, full-mh);
@@ -9906,7 +9973,7 @@ function onMatSearch(inp,a,i){
   var name=inp.value; qAreas[a].matItems[i].name=name;
   _refillDatalist('mat-dl-'+a+'-'+i,getMatSource(),name);
   var f=lookupInSource(getMatSource(),name);
-  if(f){qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;qAreas[a].matItems[i].price=f.price||0;}
+  if(f){qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;qAreas[a].matItems[i].price=_listNet('material',f.price);}
   _forceEdgeTapeUnit(qAreas[a].matItems[i],name);
   qAreas[a].matItems[i].custom=!f;
   recalc();
@@ -9919,7 +9986,7 @@ function onHwSearch(inp,a,i){
   var name=inp.value; qAreas[a].hwItems[i].name=name;
   _refillDatalist('hw-dl-'+a+'-'+i,getHwSource(),name);
   var f=lookupInSource(getHwSource(),name);
-  if(f){qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;qAreas[a].hwItems[i].price=f.price||0;}
+  if(f){qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;qAreas[a].hwItems[i].price=_listNet('hardware',f.price);}
   qAreas[a].hwItems[i].custom=!f;
   recalc();
 }
@@ -10393,7 +10460,7 @@ function addMatItem(a){
   if(!qAreas[a].matItems) qAreas[a].matItems=[];
   var src=getMatSource();
   var f=src.length?src[0]:null;
-  qAreas[a].matItems.push({name:f?f.name:'',qty:1,unit:f?(f.unit||'pc'):'pc',price:f?(f.price||0):0,custom:!f});
+  qAreas[a].matItems.push({name:f?f.name:'',qty:1,unit:f?(f.unit||'pc'):'pc',price:f?_listNet('material',f.price):0,custom:!f});
   renderItems();
 }
 function removeMatItem(a,i){
@@ -10464,7 +10531,7 @@ function addHwItem(a){
   if(!qAreas[a].hwItems) qAreas[a].hwItems=[];
   var src=getHwSource();
   var f=src.length?src[0]:null;
-  qAreas[a].hwItems.push({name:f?f.name:'',qty:1,unit:f?(f.unit||'pcs'):'pcs',price:f?(f.price||0):0,custom:!f});
+  qAreas[a].hwItems.push({name:f?f.name:'',qty:1,unit:f?(f.unit||'pcs'):'pcs',price:f?_listNet('hardware',f.price):0,custom:!f});
   renderItems();
 }
 function removeHwItem(a,i){
@@ -10480,7 +10547,7 @@ function onMatSel(a,i,v){
     qAreas[a].matItems[i].custom=false;
     qAreas[a].matItems[i].name=v;
     var f=lookupInSource(getMatSource(),v);
-    if(f){qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;qAreas[a].matItems[i].price=f.price||0;}
+    if(f){qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;qAreas[a].matItems[i].price=_listNet('material',f.price);}
     _forceEdgeTapeUnit(qAreas[a].matItems[i],v);
     recalc();
   }
@@ -10495,7 +10562,7 @@ function onHwSel(a,i,v){
     qAreas[a].hwItems[i].custom=false;
     qAreas[a].hwItems[i].name=v;
     var f=lookupInSource(getHwSource(),v);
-    if(f){qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;qAreas[a].hwItems[i].price=f.price||0;}
+    if(f){qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;qAreas[a].hwItems[i].price=_listNet('hardware',f.price);}
     recalc();
   }
   renderItems();
@@ -10503,14 +10570,14 @@ function onHwSel(a,i,v){
 function onMatCustomName(a,i,name){
   qAreas[a].matItems[i].name=name;
   var f=lookupInSource(getMatSource(),name);
-  if(f&&f.price){qAreas[a].matItems[i].price=f.price;qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;}
+  if(f&&f.price){qAreas[a].matItems[i].price=_listNet('material',f.price);qAreas[a].matItems[i].unit=f.unit||qAreas[a].matItems[i].unit;}
   _forceEdgeTapeUnit(qAreas[a].matItems[i],name);
   recalc();
 }
 function onHwCustomName(a,i,name){
   qAreas[a].hwItems[i].name=name;
   var f=lookupInSource(getHwSource(),name);
-  if(f&&f.price){qAreas[a].hwItems[i].price=f.price;qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;}
+  if(f&&f.price){qAreas[a].hwItems[i].price=_listNet('hardware',f.price);qAreas[a].hwItems[i].unit=f.unit||qAreas[a].hwItems[i].unit;}
   recalc();
 }
 // Sync all mat/hw item prices from DB after DB loads
@@ -10519,11 +10586,11 @@ function syncSvcMatHwPricesFromDB(){
   for(var a=0;a<qAreas.length;a++){
     var mats=qAreas[a].matItems||[];
     for(var i=0;i<mats.length;i++){
-      if(!mats[i].custom&&mats[i].name){var f=lookupInSource(mSrc,mats[i].name);if(f&&f.price)mats[i].price=f.price;}
+      if(!mats[i].custom&&mats[i].name){var f=lookupInSource(mSrc,mats[i].name);if(f&&f.price)mats[i].price=_listNet('material',f.price);}
     }
     var hws=qAreas[a].hwItems||[];
     for(var i=0;i<hws.length;i++){
-      if(!hws[i].custom&&hws[i].name){var f=lookupInSource(hSrc,hws[i].name);if(f&&f.price)hws[i].price=f.price;}
+      if(!hws[i].custom&&hws[i].name){var f=lookupInSource(hSrc,hws[i].name);if(f&&f.price)hws[i].price=_listNet('hardware',f.price);}
     }
   }
   renderItems();
@@ -10766,7 +10833,7 @@ function onBOMAddon(a,ci,name,checked){
       if((cat==='materials'||cat==='hardware')&&(r.outsource||(dbOutsource.length&&lookupInSource(dbOutsource,r.name)))) cat=cat==='materials'?'outsourceMaterials':'outsourceHardware';
       if(cats.indexOf(cat)<0) return;
       if(!b[cat]) b[cat]=[];
-      b[cat].push({name:r.name,unit:r.unit,qty:r.qty,price:r.price,scaleBy:r.scaleBy||'',addon:name,saved:cat.indexOf('outsource')===0?true:undefined});
+      b[cat].push({name:r.name,unit:r.unit,qty:r.qty,price:_listNet(_vatKind(cat),r.price),scaleBy:r.scaleBy||'',addon:name,saved:cat.indexOf('outsource')===0?true:undefined});
     });
   } else { delete b.addons[name]; if(b.addonQty) delete b.addonQty[name]; if(b.addonSize) delete b.addonSize[name]; }
   _applyCabScale(b); renderItems(); recalc();
@@ -10838,7 +10905,7 @@ function removeBOMItem(a,ci) {
 function _dbForCat(cat){ return cat==='services'?_pbAdjust('service',dbServices):cat==='materials'?_pbAdjust('material',dbMaterials):cat==='hardware'?_pbAdjust('hardware',dbHardware):[]; }
 function addBOMRow(a,ci,cat) {
   var db=_dbForCat(cat);
-  if(db.length) qAreas[a].bomItems[ci][cat].push({name:db[0].name,unit:db[0].unit,qty:1,price:db[0].price});
+  if(db.length) qAreas[a].bomItems[ci][cat].push({name:db[0].name,unit:db[0].unit,qty:1,price:_listNet(_vatKind(cat),db[0].price)});
   else qAreas[a].bomItems[ci][cat].push({name:'',unit:'pc',qty:1,price:0});
   renderItems();
 }
@@ -10868,6 +10935,7 @@ function onBOMRowChange(a,ci,cat,ri,field,val) {
   var row=qAreas[a].bomItems[ci][cat][ri];
   var amtEl=el(_sumIdp()+'bom-amt-'+a+'-'+ci+'-'+cat+'-'+ri);
   if(amtEl) amtEl.textContent=fmtMoney((row.qty||0)*(row.price||0));
+  if(field==='price'&&cat==='materials') _vatNoteLive(a,ci,cat,ri,row);
   updateBOMCostHeader(a,ci);
   updateBOMAreaSubtotal(a);
   recalcSoon();
@@ -10892,7 +10960,7 @@ function onBOMItemSearch(inp,a,ci,cat,ri){
   if(cat==='services'&&_isMinChargeName(name)){ if(!_isMinChargeName(curRow.name)){ inp.value=curRow.name||''; showToast(MIN_CHARGE_PICK_NOTE); } return; }
   var item=lookupInSource(db,name);
   if(item){
-    var price=parseFloat(item.price)||0;
+    var price=_listNet(_vatKind(cat),item.price);
     // Update the row in place — replacing it dropped its reference qty (baseQty), add-on tag and
     // Scales-by, so a sized row was scaled twice on the next change.
     var _oldName=curRow.name;
@@ -11275,6 +11343,7 @@ function onOutsourceRowChange(a,ci,cat,ri,field,val) {
   else if(field==='qty'||field==='price') row[field]=parseFloat(val)||0;
   else row[field]=val;
   if(field==='name'||field==='price') row.saved=false;
+  if(field==='price'||field==='name') _vatNoteLive(a,ci,cat,ri,row);
   var amtEl=el(_sumIdp()+'out-amt-'+a+'-'+ci+'-'+cat+'-'+ri);
   if(amtEl) amtEl.textContent=fmtMoney((row.qty||0)*(row.price||0));
   if(ci>=0) updateBOMCostHeader(a,ci); // per-cabinet cost header — BOM mode only
@@ -11297,7 +11366,7 @@ function onOutsourceItemSearch(inp,a,ci,cat,ri){
   if(!row) return;
   var item=(dbOutsource.length&&lookupInSource(dbOutsource,name))||lookupInSource(db,name);   // best duplicate, not first — see onBOMItemSearch
   if(item){
-    row.name=item.name; row.unit=item.unit; row.price=parseFloat(item.price)||0; row.saved=true;
+    row.name=item.name; row.unit=item.unit; row.price=_listNet(_vatKind(cat),item.price); row.saved=true;
     if(cat==='outsourceMaterials') _forceEdgeTapeUnit(row,item.name);
     var unitEl=el(_sumIdp()+'out-unit-'+a+'-'+ci+'-'+cat+'-'+ri);
     var priceEl=el(_sumIdp()+'out-price-'+a+'-'+ci+'-'+cat+'-'+ri);
@@ -11608,7 +11677,7 @@ function saveOutsourceToDB(a,ci,cat,ri) {
   // (since 2026-07-05), so an item saved this way never appeared for a connected user —
   // it looked saved, reloaded, and came back missing. _priceDbAddRow writes both.
   function _doAppend(){
-    _priceDbAddRow(sheetName,{name:row.name,unit:row.unit||'pc',price:row.price||0},function(ok){
+    _priceDbAddRow(sheetName,{name:row.name,unit:row.unit||'pc',price:_listGross(_vatKind(cat),row.price)},function(ok){
       if(ok){ row.saved=true; renderItems(); }
     });
   }
@@ -11659,11 +11728,11 @@ function loadCabinetTemplate(a,ci,silent) {
       if(!bItem[oc]) bItem[oc]=[];
       var nl=String(r.name||'').trim().toLowerCase();
       if(!bItem[oc].some(function(x){return String(x.name||'').trim().toLowerCase()===nl;}))
-        bItem[oc].push({name:r.name,unit:r.unit,qty:r.qty,price:r.price,saved:true,scaleBy:r.scaleBy||'',addon:r.addon||undefined});
+        bItem[oc].push({name:r.name,unit:r.unit,qty:r.qty,price:_listNet(_vatKind(oc),r.price),saved:true,scaleBy:r.scaleBy||'',addon:r.addon||undefined});
       continue;
     }
     if(cat==='materials'||cat==='hardware'||cat==='services'){
-      bItem[cat].push({name:r.name,unit:r.unit,qty:r.qty,price:_pbItemPrice(cat==='materials'?'material':cat==='hardware'?'hardware':'service',r.name,r.unit,r.price),scaleBy:r.scaleBy||'',addon:r.addon||undefined});
+      bItem[cat].push({name:r.name,unit:r.unit,qty:r.qty,price:_listNet(_vatKind(cat),_pbItemPrice(cat==='materials'?'material':cat==='hardware'?'hardware':'service',r.name,r.unit,r.price)),scaleBy:r.scaleBy||'',addon:r.addon||undefined});
     }
   }
   _applyCabScale(bItem);   // template qtys are the reference; a size already entered applies at once
@@ -11910,7 +11979,7 @@ function renderBOMSection(a,ci,cat,catLabel,rows) {
       +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase">Item</span>'
       +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase">Unit</span>'
       +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:center">Qty</span>'
-      +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">Unit Price (₱)</span>'
+      +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">'+_vatHdr(cat)+'</span>'
       +(svcUplCol?'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:center" title="Apply the client-supplied uplift to this line">Uplift</span>':'')
       +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">Amount</span>'
       +'<span></span></div>';
@@ -11951,6 +12020,7 @@ function renderBOMSection(a,ci,cat,catLabel,rows) {
           +'<span id="'+_rndIdp+'bom-amt-'+a+'-'+ci+'-'+cat+'-'+r+'" style="font-size:12px;text-align:right;color:var(--text2)">'+amount+'</span>'
           +removeBtn+'</div>'+uplNote
           +(cat==='services'?_minChargeLineNote(row.name):'')
+          +(cat==='materials'&&!matched?_vatNoteBox(a,ci,cat,r,row):'')
           +(cat==='materials'?_bomMatMtoRowHtml(a,ci,r,row):'');
       } else {
         // Free-text mode: name input + unit select
@@ -11990,12 +12060,12 @@ function renderOutsourceSection(a,ci) {
     +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase">Item</span>'
     +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase">Unit</span>'
     +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:center">Qty</span>'
-    +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">Unit Price (₱)</span>'
+    +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">@@HDR@@</span>'
     +'<span style="font-size:9px;color:var(--text2);text-transform:uppercase;text-align:right">Amount</span>'
     +'<span></span><span></span></div>';
   function buildRows(rows,cat) {
     if(!rows.length) return '';
-    var s=headerCols;
+    var s=headerCols.replace('@@HDR@@',_vatHdr(cat));
     var db=(cat==='outsourceMaterials')?dbMaterials:dbHardware;
     for(var r=0;r<rows.length;r++){
       var row=rows[r];
@@ -12017,7 +12087,7 @@ function renderOutsourceSection(a,ci) {
         +'<span id="'+_rndIdp+'out-amt-'+a+'-'+ci+'-'+cat+'-'+r+'" style="font-size:12px;text-align:right;color:var(--text2)">'+amount+'</span>'
         +saveBtn
         +'<button class="btn" onclick="'+_hEdit('removeOutsourceRow('+a+','+ci+',\''+cat+'\','+r+')')+'" style="height:28px;width:28px;padding:0;justify-content:center;color:var(--coral)"><i class="ti ti-trash" style="font-size:11px"></i></button>'
-        +'</div>';
+        +'</div>'+(cat==='outsourceMaterials'&&!row.saved?_vatNoteBox(a,ci,cat,r,row):'');
     }
     return s;
   }
@@ -12269,7 +12339,7 @@ function _renderScopeCore(wrap) {
           +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">Material</span>'
           +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">Qty</span>'
           +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">Unit</span>'
-          +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">Unit price</span>'
+          +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">'+(qNetVat&&_listHasVat('material')?'Price w/o VAT':'Unit price')+'</span>'
           +'<span style="font-size:10px;color:var(--text2);text-transform:uppercase;letter-spacing:.04em">'+(isDirect?'Amount':'—')+'</span>'
           +'<span></span></div>';
         var matSrc=getMatSource();
@@ -12287,6 +12357,7 @@ function _renderScopeCore(wrap) {
               : '<span style="font-size:11px;color:var(--muted);text-align:center">—</span>')
             +'<button class="btn" onclick="'+_hEdit('removeMatItem('+a+','+i+')')+'" style="height:30px;width:30px;padding:0;justify-content:center;color:var(--coral)"><i class="ti ti-trash"></i></button>'
             +'</div>'
+            +(mi.custom?_vatTypedNote(a,-1,'matItems',i,mi):'')
             +_qMatMtoRowHtml(a,i,mi)
             ;
         }
@@ -12647,6 +12718,7 @@ function recalc(fast){
   return _withFrozenRates(function(){ return _withUnits(function(){ return _recalcCore(fast); }); });
 }
 function _recalcCore(fast) {
+  var nvn=el('net-vat-note'); if(nvn){ var nvh=_netVatNoteHtml(); if((nvn._h||'')!==nvh){ nvn.innerHTML=nvh; nvn._h=nvh; } }
   clearTimeout(_recalcTimer); _recalcTimer=null; // cancel any pending debounce
   var aCF=(qCustomCFApproved&&qCustomCF)?qCustomCF:CF;
   var cf=aCF.fabContingency||0, fabBuf=aCF.fabBuffer||0;
@@ -15579,6 +15651,8 @@ function renderCostFactors() {
     +'<div style="font-size:11px;font-weight:600;color:var(--navy);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">VAT &amp; Premiums</div>'
     +'<div class="g3" style="margin-bottom:10px">'
     +'<div><label class="fld">VAT rate (%)</label><input type="number" value="'+CF.vatRate+'" oninput="CF.vatRate=parseFloat(this.value)||0" style="height:32px"></div>'
+    +'<div><label class="fld">Material prices in the price list</label><select onchange="CF.vatInMaterials=this.value===\'y\'" style="height:32px;width:100%"><option value="y"'+(CF.vatInMaterials!==false?' selected':'')+'>Include VAT</option><option value="n"'+(CF.vatInMaterials===false?' selected':'')+'>Without VAT</option></select><div style="font-size:10px;color:var(--muted);margin-top:2px">Boards, edge band, HPL, compact, raw and outsourced materials. New quotations take the VAT out, so it is charged once</div></div>'
+    +'<div><label class="fld">Hardware prices in the price list</label><select onchange="CF.vatInHardware=this.value===\'y\'" style="height:32px;width:100%"><option value="n"'+(CF.vatInHardware?'':' selected')+'>Without VAT</option><option value="y"'+(CF.vatInHardware?' selected':'')+'>Include VAT</option></select></div>'
     +'<div><label class="fld">Holiday/weekend premium (%)</label><input type="number" value="'+CF.holidayPremium+'" oninput="CF.holidayPremium=parseFloat(this.value)||0" style="height:32px"></div>'
     +'</div>'
     +'<div style="font-size:11px;font-weight:600;color:var(--navy);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px">Commissions (internal)</div>'
@@ -18645,12 +18719,12 @@ function _crApplyMatHw(cr,state,costs){
   var pct=(cr.materialMarginPct!=null)?+cr.materialMarginPct:(+CF.materialMarginPct||0);
   var tpl=_carcassTemplateSource();
   var charged=_crChargedFromState(state);
-  var parts=_mhParts({areas:areas,fabMode:mode,pct:pct,costs:costs||{},templates:tpl,disc:COST_SPLIT});
+  var parts=_mhParts({netVat:!!state.netVat,areas:areas,fabMode:mode,pct:pct,costs:costs||{},templates:tpl,disc:COST_SPLIT});
   var oldMH, newMH, rebuiltCarcass=(mode==='carcass'&&cr.fabCarcassMargin==null);
   if(cr.mhV2) oldMH=+cr.mhInProfit||0;
   else if(mode==='carcass'){
     var oldPct=(cr.materialMarginCounts===false)?0:pct;
-    var po=_mhParts({areas:areas,fabMode:mode,pct:oldPct,costs:{},templates:tpl});
+    var po=_mhParts({netVat:!!state.netVat,areas:areas,fabMode:mode,pct:oldPct,costs:{},templates:tpl});
     oldMH=rebuiltCarcass?0:(po.matMargin+po.hwMargin);
   } else oldMH=+cr.fabMaterialMargin||0;
   newMH=(charged&&!rebuiltCarcass)?(parts.matMargin+parts.hwMargin):0;
@@ -32704,6 +32778,7 @@ function createAdditionalOrder(sourceSerial){
         qAdditionalFrom=sourceSerial;      // set AFTER initQuotation, which clears it
         qQtyMk=!!state.qtyMk;              // an additional order follows its original's pricing method
         qGrooveMin=!!state.grooveMin;
+        qNetVat=!!state.netVat;
         // Carry the client across so nobody retypes it, then let the DOM settle first —
         // same polling approach exportOrderToQuotation uses.
         var tries=0;
@@ -33433,7 +33508,7 @@ function renderFQCards() {
     +'<div style="display:flex;gap:16px;margin-top:6px;align-items:center;flex-wrap:wrap">'
     +'<label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="fq-vat" value="y" '+(qVatApproved?'checked':'')+' onchange="recalcFQ()"> Vatable (12%)</label>'
     +'<label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer"><input type="radio" name="fq-vat" value="n" '+(!qVatApproved?'checked':'')+' onchange="fqOnNonVat()"> Non-vatable</label>'
-    +'<span class="pill pill-amber" id="fq-vat-ok-tag" style="display:'+(!qVatApproved?'inline':'none')+'">Approved</span>'
+    +'<span class="pill pill-amber" id="fq-vat-ok-tag" style="display:'+(!qVatApproved?'inline':'none')+'">Approved</span>'+_netVatNoteHtml()
     +'</div></div>'
     +'<div><label class="fld">Discount request</label>'
     +'<div style="display:flex;gap:8px;margin-top:4px;align-items:flex-start">'
@@ -40877,8 +40952,8 @@ function _collectBomDataCore(){
       (area.items||[]).forEach(function(item){
         var iq=parseFloat(item.qty)||1;
         tplSrc.filter(function(t){return t.cabinet===item.type;}).forEach(function(tp){
-          if(tp.category==='materials') _aM(matMap,areaMats,tp.name,tp.qty*iq,tp.unit,tp.price);
-          else if(tp.category==='hardware') _aH(hwMap,areaHws,tp.name,tp.qty*iq,tp.unit,tp.price);
+          if(tp.category==='materials') _aM(matMap,areaMats,tp.name,tp.qty*iq,tp.unit,_listNet('material',tp.price));
+          else if(tp.category==='hardware') _aH(hwMap,areaHws,tp.name,tp.qty*iq,tp.unit,_listNet('hardware',tp.price));
         });
       });
     } else {
@@ -44727,7 +44802,7 @@ function getFullQuotationState(){
     note:_noteClean(qNote), fqNote:fqNote?_noteClean(fqNote):null,
     fabCont:JSON.parse(JSON.stringify(qFabCont||{pct:null,mode:'line'})),
     lockedRates:qLockedRates?JSON.parse(JSON.stringify(qLockedRates)):null,
-    priceHold:!!qPriceHold, qtyMk:!!qQtyMk, grooveMin:!!qGrooveMin, detailPrintOk:!!qDetailPrintOk, projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, instQaqcSide:!!qInstQaqcSide, fqInstQaqcSide:!!fqInstQaqcSide, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
+    priceHold:!!qPriceHold, qtyMk:!!qQtyMk, grooveMin:!!qGrooveMin, netVat:!!qNetVat, detailPrintOk:!!qDetailPrintOk, projectSize:qProjectSize, matRoundOn:!!qMatRoundOn, fqMatRoundOn:!!fqMatRoundOn, instStayFix:!!qInstStayFix, fqInstStayFix:!!fqInstStayFix, instQaqcJob:!!qInstQaqcJob, fqInstQaqcJob:!!fqInstQaqcJob, instSiteJob:!!qInstSiteJob, fqInstSiteJob:!!fqInstSiteJob, instQaqcSide:!!qInstQaqcSide, fqInstQaqcSide:!!fqInstQaqcSide, siteFees:JSON.parse(JSON.stringify(qSiteFees||{})),
     // Neither of these was persisted before. revisedFrom drives the "Revised from:"
     // line on the printout, so it was silently lost whenever a quotation was
     // reopened; revisionPending is the unlock-owes-a-revision flag, which has to
@@ -45153,6 +45228,7 @@ function restoreFullQuotationState(state){
   qProjectSize=state.projectSize||0; qInstStayFix=!!state.instStayFix; fqInstStayFix=!!state.fqInstStayFix; qInstQaqcJob=!!state.instQaqcJob; fqInstQaqcJob=!!state.fqInstQaqcJob; qInstSiteJob=!!state.instSiteJob; fqInstSiteJob=!!state.fqInstSiteJob; qInstQaqcSide=!!state.instQaqcSide; fqInstQaqcSide=!!state.fqInstQaqcSide; qSiteFees=(state.siteFees&&typeof state.siteFees==='object')?JSON.parse(JSON.stringify(state.siteFees)):{}; qMatRoundOn=!!state.matRoundOn; fqMatRoundOn=(state.fqMatRoundOn!==undefined)?!!state.fqMatRoundOn:!!state.matRoundOn;
   qRevisedFrom=state.revisedFrom||'';
   qAdditionalFrom=state.additionalFrom||'';
+  qNetVat=!!state.netVat;         // absent on every quotation saved before 2026-12-17 -> VAT stays in its material prices
   qGrooveMin=!!state.grooveMin;   // absent on every quotation saved before 2026-12-16
   qQtyMk=!!state.qtyMk;   // absent on every quotation saved before 2026-12-13 -> the old method
   qDetailPrintOk=!!state.detailPrintOk; _printModeFor='';
@@ -51194,8 +51270,9 @@ function _mhParts(o){
       (areas[a].items||[]).forEach(function(it){
         var rows=byCab[it.type], qty=it.qty||0; if(!rows||!qty) return;
         rows.forEach(function(rw){
-          if(rw.category==='materials') addMat(rw.name,(rw.qty||0)*qty,rw.price||0);
-          else if(rw.category==='hardware') addHw(rw.name,(rw.qty||0)*qty,rw.price||0);
+          var rp=o.netVat?_listNet(_vatKind(rw.category),rw.price,true):(rw.price||0);
+          if(rw.category==='materials') addMat(rw.name,(rw.qty||0)*qty,rp);
+          else if(rw.category==='hardware') addHw(rw.name,(rw.qty||0)*qty,rp);
         });
       });
     }
@@ -51225,7 +51302,7 @@ var MAT_DISC_LABELS={woodgrain_plywood:'Woodgrain plywood',white_plywood:'White 
 // The open quotation's parts, for the stage whose figures are in _pCalc.
 function _mhPartsLive(costsOverride){
   var stage2=(_pCalc&&_pCalc.stage===2);
-  var run=function(){ return _mhParts({areas:_unitsExpand(qAreas,qFabMode),fabMode:qFabMode,pct:_matMarginPct(),
+  var run=function(){ return _mhParts({netVat:qNetVat,areas:_unitsExpand(qAreas,qFabMode),fabMode:qFabMode,pct:_matMarginPct(),
     costs:costsOverride||_hwActiveCosts(),templates:_carcassTemplateSource(),disc:COST_SPLIT}); };
   return (stage2&&typeof _withFQAreas==='function')?_withFQAreas(run):run();
 }
@@ -51303,7 +51380,7 @@ function _fabCarcassMargin(){
       }
       var unitCost=0;
       for(var r=0;r<rows.length;r++){
-        var rw=rows[r], line=(rw.qty||0)*(rw.price||0);
+        var rw=rows[r], line=(rw.qty||0)*_listNet(_vatKind(rw.category),rw.price);
         if(rw.category==='services'){
           var svc=svcByName[(rw.name||'').trim().toLowerCase()];
           var cc=svc?computeServiceCosts(svc):null;
@@ -51319,7 +51396,7 @@ function _fabCarcassMargin(){
           out.mhMargin+=(line-rc)*qty;
         }
       }
-      out.margin+=((CARCASS_PRICES[type]||0)-unitCost)*qty;
+      out.margin+=((CARCASS_PRICES[type]||0)-_carcassVatIn(type,CARCASS_PRICES[type]||0)-unitCost)*qty;
     }
   }
   return out;
@@ -56078,12 +56155,13 @@ function _prodReflectFill(sum,startNew,stageLabel,rep){
     var mt=sum.materials[m];
     if(!mt.include||!mt.name||!(mt.qty>0)) continue;
     if(mt.clientSupplied){ _reflectClientSupplied(mt); continue; }
+    var _mp=_listNet('material',(mt.custom===false&&!mt.outsource)?_pbItemPrice('material',mt.name,mt.unit||'pc',mt.price||0):(mt.price||0));
     if(_mergeInto(mt.outsource?area.outsourceMaterials:area.matItems,mt.outsource?_outStart:_matStart,
-      {name:mt.name,unit:mt.unit||'pc',price:mt.price||0,qty:mt.qty,mto:!mt.outsource&&!!mt.mto})) continue;
-    if(mt.outsource) area.outsourceMaterials.push({name:mt.name,unit:mt.unit||'pc',qty:mt.qty,price:mt.price||0,saved:false});
+      {name:mt.name,unit:mt.unit||'pc',price:_mp,qty:mt.qty,mto:!mt.outsource&&!!mt.mto})) continue;
+    if(mt.outsource) area.outsourceMaterials.push({name:mt.name,unit:mt.unit||'pc',qty:mt.qty,price:_mp,vatOut:qNetVat&&_mp>0?_mp:undefined,saved:false});
     // MTO items land in the regular matItems list (normal cost rates), never outsourceMaterials —
     // the whole point of MTO vs Outsource is that MTO stays on standard material pricing.
-    else area.matItems.push({name:mt.name,qty:mt.qty,unit:mt.unit||'pc',price:(mt.custom===false?_pbItemPrice('material',mt.name,mt.unit||'pc',mt.price||0):(mt.price||0)),custom:mt.custom!==false,mto:!!mt.mto,mtoLeadDays:mt.mto?(mt.mtoLeadDays||0):0});
+    else area.matItems.push({name:mt.name,qty:mt.qty,unit:mt.unit||'pc',price:_mp,vatOut:qNetVat&&_mp>0?_mp:undefined,custom:mt.custom!==false,mto:!!mt.mto,mtoLeadDays:mt.mto?(mt.mtoLeadDays||0):0});
     var _ml=mt.outsource?area.outsourceMaterials:area.matItems; _reflectNewMark(_ml[_ml.length-1]);
   }
   // Hardware — same catalog-match/outsource split as materials
@@ -56091,7 +56169,7 @@ function _prodReflectFill(sum,startNew,stageLabel,rep){
     var hw=sum.hardware[h];
     if(!hw.include||!hw.name||!(hw.qty>0)) continue;
     if(hw.outsource) area.outsourceHardware.push({name:hw.name,unit:hw.unit||'pcs',qty:hw.qty,price:hw.price||0,saved:false});
-    else area.hwItems.push({name:hw.name,qty:hw.qty,unit:hw.unit||'pcs',price:(hw.custom===false?_pbItemPrice('hardware',hw.name,hw.unit||'pcs',hw.price||0):(hw.price||0)),custom:hw.custom!==false});
+    else area.hwItems.push({name:hw.name,qty:hw.qty,unit:hw.unit||'pcs',price:_listNet('hardware',hw.custom===false?_pbItemPrice('hardware',hw.name,hw.unit||'pcs',hw.price||0):(hw.price||0)),custom:hw.custom!==false});
     var _hl=hw.outsource?area.outsourceHardware:area.hwItems; _reflectNewMark(_hl[_hl.length-1]);
   }
   // Services
@@ -57677,6 +57755,7 @@ var LAMI_APP_MANUAL=
   +'- GROOVING on the cutting list: never typed in metres. Add the grooving service, then pick where it runs: 1L = one along the long side, 1S = one along the short side, 1L 1S = one of each, 2L, 2S, 4S = all around. The app computes side x number of grooves x quantity. "Short groove, or 3 or more" = a groove that stops before the edge (300 mm in the middle of a door = 300 mm x 1), or three or more side by side (five 600 mm grooves on a panel = 600 mm x 5): type the length of ONE groove in mm and how many are on ONE piece. Nothing is picked by default, and the row is flagged until it is. It never changes Edges or the edge tape. Job Order and PMES show the side. Flush Handle Groove is per piece. An older list may show "Total for the row".\n'
   +'- HANDGRAB INSTALLATION: one price covers one handgrab up to 1 metre (the limit is set beside its price in Settings > Cost Breakdown > Services > Handgrab Installation); the excess over it is charged per metre at the same price, so at P50 a 1.5 m handgrab is P75. On the cutting list the app computes it from the edge the handgrab is on: picked in its box, else named in Remarks (HANDGRAB ON 1S), else the one edge left without banding. The info sign beside the service shows the rule.\n'
   +'- QUANTITY OF CUTTING LIST SERVICES: per-piece services count 1 per panel times the row quantity (editable); per-metre, sqm and carcass services need the total for the row, and 0 means it is counted on another row. In the analysis, a service with no quantity asks for it and cannot be confirmed away.\n'
+  +'- VAT IN MATERIAL PRICES (from 17 Dec 2026): the price list prices of boards, edge band, HPL, compact laminate, raw boards and outsourced materials INCLUDE VAT; hardware and services do not. A new quotation takes the VAT out when the item is picked (2,910 shows as 2,598.21) and adds VAT once at the bottom, so it is correct for the line price to be lower than the price list. Quotations made before that keep their old prices, also after an unlock, a revision, a new option or an additional order. A typed outsourced price asks "Does this typed price include VAT?": press Yes, remove the VAT if the supplier quoted with VAT. The analysis summary in Designers Support still shows price list prices.\n'
   +'- MANUAL EDGEBANDING on the cutting list: never typed in metres. Set Edges on the row, add Manual Edgebanding under Additional services; the app computes edges x size x quantity, and the edge tape follows. Pick specific edges in its box when only some are by hand (the machine keeps the rest). On a tapered piece pick the tapered edge: the machine still bands all sides first, then that edge is banded again by hand. Curved or rounded edge = only for an edge that is not a straight side (rounded corner, curved top, round cut-out); For rounded corners type the radius and the number of corners as the drawing writes them (R27, 4 corners; + another R for a different radius): the app computes the curve (radius x 1.57 each), multiplies by the quantity and shortens the straight edges to where the curve starts, so nothing is charged twice. For a curved side or round cut-out type Other curve = metres of ONE piece along the edge, from where the straight side ends to where the next straight side begins (corners on that stretch included), and take that side out of Edges (a curved long side: 1L 2S, not 4S). Only one box is needed for any mix of straight sides (pick 1L 1S for one long and one short). Adding Manual Edgebanding a second time on the same row is only for a curve; adding any other service twice is refused with a message. An older list may still show "Typed total for the row".\n'
   +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Additional services column of that row (cutting and edge banding are not in that list: they are computed from the size, edges and tape). Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
   +'- HPL WITH TWO COLOURS: Designers Support > Cutting List > HPL builds: choose 2F, put the first colour in HPL finish and the other colour in the "other side" box below it. Blank means the same colour on both sides. The quotation then has one line per colour, one sheet of each per board; lamination stays the 2 Face rate. If it matters which side faces out, say so in the panel\'s Remarks.\n'
@@ -58854,6 +58933,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-17-net-vat', date:'17 Dec 2026', items:[
+    {id:'net-vat', icon:'ti-receipt-tax', title:'New quotations: material prices are used without VAT',
+     text:'Boards, edge band, HPL, compact, raw boards and outsourced materials already include VAT in the price list, so VAT was being charged twice. A quotation started from now on takes that VAT out: a board listed at 2,910 shows as 2,598.21, and VAT is added once at the bottom. Hardware and services do not change. Existing quotations keep their prices, also when unlocked, revised or given an additional order. When you type a supplier price yourself for an outsourced material, the line asks if it includes VAT.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-17-grooving', date:'17 Dec 2026', items:[
     {id:'grooving', icon:'ti-ruler-2', title:'Grooving computes itself',
      text:'In Designers Support, Cutting List, you no longer type the metres for grooving. Pick where the groove runs: 1L for one along the long side, 1S for the short side, 1L 1S for one of each, 4S for all around. The app computes it for all pieces. If the groove stops before the edge, or there are 3 or more side by side, choose Short groove, or 3 or more and type the length of one groove and how many are on one piece. The row stays flagged until you pick. The Job Order and PMES now show the side.',
