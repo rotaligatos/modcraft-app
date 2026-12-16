@@ -15443,5 +15443,6 @@ Data only, approved by Rommel. The price list service had been renamed ("Routeri
 - ⚠ Renaming a service in the price list disconnects its cost, capacity, templates and the MSSI website's fixed list (`SERVICES` / `SERVICE_UOM` in portal.html). All are keyed by exact name.
 
 # OPEN — added 2026-12-17 (session 6)
-- Same fault, not fixed: "Boring 8mm (Glider)" → "Boring 8 - 9mm  (Glider)" (cost, capacity, Kitchen Tall template). The website still offers both old names, so those chips reach ModCraft unmatched.
+- Glider boring reconnected the same day (templates, capacity, CONFIG). Website list, both Excel templates and `_svcByExactName` know the new names; old names still resolve through `_SVC_RENAMED`
+  (index.html) and `svcNow` (portal.html). Add to both when a service is renamed.
 - Groove for Insert output 8,395 m/shift looks like the same entry error; Handgrab tapering has no output.

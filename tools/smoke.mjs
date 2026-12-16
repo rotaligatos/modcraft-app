@@ -9238,6 +9238,17 @@ const PROFILES = {
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; w.showToast = t0; w.prodSettings.ebtWastage = ew; }
         },
         { grv: '5/2', meb: '15/6', holes: '10/4', typed: '3/3', onPart: '5', tape: 21, toast: 1, edge2: '15/4' });
+      /* 2026-12-17: a service renamed in the price list still resolves from an older list, template or website order. */
+      check('Renamed services: the old names find the current price line',
+        () => {
+          const w = window, k = w.SERVICES.slice(), set = (a) => { w.SERVICES.length = 0; a.forEach(n => w.SERVICES.push({ name: n, unit: /Boring/.test(n) ? 'hole' : '/lm', price: 1 })); };
+          const f = (n) => { const x = w._svcByExactName(n); return x ? x.name : null; };
+          try {
+            set(['Cutting', 'Boring 8 - 9mm  (Glider)', 'Routering (Special Cut)']);
+            const a = [f('Routeriing (Special Cut)'), f('Boring 8mm (Glider)'), f('boring 8 - 9mm (glider)'), f('Router')];
+            set(['Routeriing (Special Cut)', 'Routering (Special Cut)']); return a.concat(f('Routeriing (Special Cut)'));
+          } finally { w.SERVICES.length = 0; k.forEach(x => w.SERVICES.push(x)); }
+        }, ['Routering (Special Cut)', 'Boring 8 - 9mm  (Glider)', 'Boring 8 - 9mm  (Glider)', null, 'Routeriing (Special Cut)']);
       /* 2026-12-17: the price list's material prices include VAT. A new quotation takes it out as the price
          enters a line and VAT is added once; hardware, services and every older quotation are unchanged. */
       check('VAT taken out of list prices: materials only, new quotations only, both stages, every way in',
