@@ -15348,7 +15348,7 @@ got a warning that **Confirm correct** cleared without adding anything.
 - `_svcCountKind(name)` (from the price list's unit): hole / pc (1 per panel unless typed) / lm / sqm / total (0 = counted on another row) / hg / auto. Chip text: `× 2 pcs`, `× 3.5 lm`, `× 4 total`.
 - A service with no quantity rides on the component as `svcMissing`; the analysis asks for it (`_prodSvcMissingSet`) and Confirm or a field correction cannot clear it.
 - **Handgrab Installation (Rommel):** one price up to 1 m, the excess per metre at the same price. `_hgCalc`: edge = picked, else the remark ("HANDGRAB ON 1S"), else the one unbanded edge; asked only
-  if the piece is over 1 m. Limit = Settings › Designers Support › Handgrab Installation (`prodSettings.hgBaseM`, saved in `prodAllowances`). Rule shown on the ⓘ (`_svcRuleTip`) on the cutting list,
+  if the piece is over 1 m. Limit and price both on Settings › Cost Breakdown › Services › the Handgrab Installation card (`prodSettings.hgBaseM`, saved in `prodAllowances`). Rule shown on the ⓘ (`_svcRuleTip`) on the cutting list,
   analysis summary, quotation lines, price list and Cost Breakdown; the text reads the live price and setting.
 - Per-piece "Flush Handle Groove" / "Routered Handgrab" no longer ask for metres. HPL Lamination on an HPL row = computed. Board Assembly over 25mm = computed.
 - The website does not offer Handgrab Installation, so nothing changed there. Training scenario 23, `tools/sim_trn23.mjs`, smoke check.
