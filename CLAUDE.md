@@ -15451,3 +15451,5 @@ Data only, approved by Rommel. The price list service had been renamed ("Routeri
 Rommel: follow the template. 16 carcass prices in CONFIG `carcassPrices` set to their template totals (Supabase; old values are in the activity log). Toilet Partition ₱6,341 → ₱23,456: checked, it is the agreed
 single free-standing cubicle (1 front + 2 sides = 3 sheets). Carcass mode cannot share panels in a row, so rows of cubicles must be quoted in BOM.
 Left alone: Wall Cladding (MDF lamination rate and half a sheet on a plywood board) and the four types still at ₱0 (Full Height 6x8 and 6x6, Urinal, Fridge Enclosure).
+- **Partitions are By BOM only (Rommel):** `_carcassPickable(n)` hides every partition and any type with no carcass price from By furniture type, with a line saying which ones to quote in BOM. A saved line that
+  already has one keeps it ("— use By BOM"). Proposed, not built: carcass price worked out from the template automatically, so there is one place to maintain.

@@ -9238,6 +9238,20 @@ const PROFILES = {
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; w.showToast = t0; w.prodSettings.ebtWastage = ew; }
         },
         { grv: '5/2', meb: '15/6', holes: '10/4', typed: '3/3', onPart: '5', tape: 21, toast: 1, edge2: '15/4' });
+      /* 2026-12-17: partitions and unpriced types are quoted By BOM only; an old line keeps its own type. */
+      check('By furniture type: no partitions or unpriced types, old lines keep theirs, BOM still has all',
+        () => {
+          const w = window, cp = Object.assign({}, w.CARCASS_PRICES), nm = w.CARCASS_NAMES.slice();
+          try {
+            ['Toilet Partition', 'Urinal Partition', 'Test Unpriced'].forEach(n => { if (w.CARCASS_NAMES.indexOf(n) < 0) w.CARCASS_NAMES.push(n); });
+            w.CARCASS_PRICES['Toilet Partition'] = 23456; w.CARCASS_PRICES['Test Unpriced'] = 0;
+            w.qDraftKey = ''; w.qSerial = ''; w.initQuotation(); w.onFabModeChange('carcass');
+            const read = () => { w.renderItems(); const s = document.querySelector('#items-wrap select') || document.querySelector('select[onchange*="items[0].type"]'); return [s.value, [...s.options].map(o => o.value).filter(v => /artition|Unpriced/.test(v)).join()]; };
+            w.qAreas[0].items = [{ type: 'Sink Cabinet', qty: 1 }]; const a = read();
+            w.qAreas[0].items = [{ type: 'Toilet Partition', qty: 2 }]; const b = read(), p = w._carcassUnitPrice('Toilet Partition') > 0;
+            return [a, b, p, w.CABINET_TYPES.indexOf('Toilet Partition') >= 0];
+          } finally { w.CARCASS_NAMES.length = 0; nm.forEach(n => w.CARCASS_NAMES.push(n)); Object.keys(w.CARCASS_PRICES).forEach(k => delete w.CARCASS_PRICES[k]); Object.assign(w.CARCASS_PRICES, cp); w.qDraftKey = ''; w.qSerial = ''; w.initQuotation(); }
+        }, [['Sink Cabinet', ''], ['Toilet Partition', 'Toilet Partition'], true, true]);
       /* 2026-12-17: a service renamed in the price list still resolves from an older list, template or website order. */
       check('Renamed services: the old names find the current price line',
         () => {
