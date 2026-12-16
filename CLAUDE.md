@@ -15379,7 +15379,7 @@ Rommel asked what "Curved" meant and why only one Manual Edgebanding could be ad
 
 ## What was changed on 2026-12-17 (session 2 — grooving computes itself; quantity corrected in the analysis)
 Rommel approved the grooving proposal ("Build it").
-- Cutting list: a per-metre groove asks **where it runs**: 1L … 4S as in Edges, or **Other groove** = length in mm × how many, ONE piece. Computed × quantity. No default; not picked = flagged,
+- Cutting list: a per-metre groove asks **where it runs**: 1L … 4S as in Edges, or **Short groove, or 3 or more** (first called "Other groove"; Rommel found that unclear) = length in mm × how many, ONE piece. Wording in `GRV_WORDS` / `GRV_OTHER_HELP` / `GRV_HELP` (ⓘ). Computed × quantity. No default; not picked = flagged,
   and the analysis asks the same question (`svcMissing` kind `grv`). `_grvParse` / `_grvCalc` / `_isLmGroove`. Chip text `… × 1L 1S`, `… × 300mm(2)`; an older `… × 2 lm` is still the row total.
 - Component `grooving` reads "Grooving (…) — 1L", so the Job Order and PMES show it with no PMES change. Several grooves on a piece are joined with "; ". Edges and tape never change.
 - Client list import: a groove column read as sides now gives the sides ("Grooving × 1L"), not a fixed metre figure, except on square pieces.
