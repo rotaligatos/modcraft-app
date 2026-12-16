@@ -15410,3 +15410,17 @@ Rommel learned the price list's material prices INCLUDE VAT. The app treated the
 - Carcass prices far from their templates (found while checking, not changed): Sink ₱15,392 vs ₱8,432, Vanity ₱15,124 vs ₱5,252, Overhead ₱9,028 vs ₱16,249, Fridge Cabinet ₱4,950 vs ₱10,207, Toilet Partition
   ₱6,341 vs ₱23,456, Wall Cladding ₱1,622 vs ₱2,935. Carcass mode only.
 - Tapering and special cut review is paused until Rommel returns to it.
+
+## What was changed on 2026-12-17 (session 4 — Overhead Cabinet template: service quantities were one line off)
+Data only (Price DB sheet `CabinetTemplates!E154:E161` + Supabase `cabinet_templates`). Each service held the quantity of the line above; Special cut had the minifix's 60, and once its price
+became ₱150 (between 24 Sep and 11 Nov) that was ₱9,000 instead of ₱300 per cabinet, about ₱8,700 too high before markup. Now the same quantities as the Kitchen Hanging Cabinet; template total
+₱16,249 → ₱7,552.88. Existing quotations keep their own lines and were NOT changed.
+
+# OPEN — added 2026-12-17 (session 4)
+- **12 quotations carry the wrong Overhead lines; Rommel decides which to correct.** Sent or copied: W392 (~₱206,000 too high), C37 (~154,000), C71 (~143,000), W390 (~69,000), W446 (~63,000), W496 (~54,000),
+  C34 (~35,000), M263 (~29,000). Not sent: W506 (~218,000), C33 (~102,000), W449 and W455 (~56,000 each). On older ones the 60 × ₱5 amounts are small.
+  To correct one: unlock, re-pick the cabinet type (or fix the service lines), then check the total.
+- Templates to confirm with the plant, not changed: Overhead 6mm back 1 board (Hanging uses 0.22), Fridge Cabinet 3 boards (Luggage, same size, 1.2), Sink cutting 15.37 lm charged on plywood AND Versaboard,
+  Vanity minifix 4 holes for 24 sets and no hinge boring, Work Space Table no minifix boring for 50 sets.
+- Then set the carcass prices to the template totals (carcass mode was used twice since October).
+- Tapering and special cut review still paused.
