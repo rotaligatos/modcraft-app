@@ -15435,3 +15435,13 @@ Data only (Sheet `CabinetTemplates` + Supabase), approved by Rommel, worked out 
 
 # OPEN — added 2026-12-17 (session 5)
 - The 12 overcharged quotations: still Rommel's decision. Set a cost for Special Cut in Cost Breakdown. Set carcass prices to the template totals.
+
+## What was changed on 2026-12-17 (session 6 — Special Cut cost reconnected; Router Grooving output)
+Data only, approved by Rommel. The price list service had been renamed ("Routeriing" → "Routering (Special Cut)"), but templates and capacity kept the old spelling, so its cost was never found.
+- Templates (Sheet + Supabase), `pmes_service_capacity` and CONFIG `serviceCapacity` now use the new name. Output 161.5 m/shift = ₱55/m (half the speed of straight router grooving, an assumption;
+  labour only). Router Grooving output 8,398 → 323 m/shift = ₱27/m (was ₱1). Client prices unchanged. The Work Space Table's slide holes use the list name "Boring 8 - 9mm  (Glider)".
+- ⚠ Renaming a service in the price list disconnects its cost, capacity, templates and the MSSI website's fixed list (`SERVICES` / `SERVICE_UOM` in portal.html). All are keyed by exact name.
+
+# OPEN — added 2026-12-17 (session 6)
+- Same fault, not fixed: "Boring 8mm (Glider)" → "Boring 8 - 9mm  (Glider)" (cost, capacity, Kitchen Tall template). The website still offers both old names, so those chips reach ModCraft unmatched.
+- Groove for Insert output 8,395 m/shift looks like the same entry error; Handgrab tapering has no output.
