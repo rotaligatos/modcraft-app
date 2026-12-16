@@ -23733,6 +23733,37 @@ function _svcRuleTip(name,price){
   var t=_svcRuleText(name,price);
   return t?' <button type="button" class="svc-rule-tip" title="'+escHtml(t)+'" onclick="showToast(this.title)" style="border:none;background:none;cursor:help;color:var(--blue,#2563eb);padding:0 2px;font-size:13px;line-height:1">\u24d8</button>':'';
 }
+// GROOVING computes like manual banding: where it runs x size x quantity (Rommel, 2026-12-17). The box
+// used to take a typed total for the row and staff typed one piece's metres, or "2" on every row
+// (QT-W00000404, QT-W00000445). A chip now reads "\u00d7 1L 1S" (sides, as in Edges) or "\u00d7 300mm(2)"
+// (Other groove: length x how many, ONE piece). There is no default: the app cannot know where the
+// groove goes. A list typed before that keeps "\u00d7 N lm", the total for the row.
+var GRV_OTHER_RE=/\s*[x\u00d7]\s*([\d.]*)\s*mm\((\d*)\)\s*$/i;
+function _isLmGroove(name){ return /groov/i.test(name||'')&&!/bor/i.test(name)&&!_isMinChargeName(name)&&_svcCountKind(name)==='lm'; }
+function _grvBase(s){ return String(s||'').replace(GRV_OTHER_RE,'').replace(MEB_PICK_RE,'').trim(); }
+// {base, pick, mm, n} of a groove chip that carries a place; null for any other chip.
+function _grvParse(s){
+  var t=String(s||'').trim(), o=t.match(GRV_OTHER_RE), p=o?null:t.match(MEB_PICK_RE), b=_grvBase(t);
+  return (o||p)&&_isLmGroove(b)?{base:b,pick:p?p[1].toUpperCase():'',mm:o?+o[1]||0:0,n:o?+o[2]||0:0,other:!!o}:null;
+}
+// o: {pick|other+mm+n, L, W, qty, grain} -> lm for the row, the words production reads, why = what is missing.
+function _grvCalc(o){
+  var L=+o.L||0, W=+o.W||0, q=Math.max(1,+o.qty||1), r={lm:0,side:'',why:''};
+  if(o.other){
+    if(!(o.mm>0)) r.why='type the length of the groove in mm';
+    else if(!(o.n>0)) r.why='how many grooves on one piece?';
+    else {
+      r.lm=o.mm*o.n*q/1000; r.side=o.mm+' mm \u00d7 '+o.n;
+      if(Math.max(L,W)>0&&o.mm>Math.max(L,W)) r.why='a '+o.mm+' mm groove is longer than the piece \u2014 type ONE groove of ONE piece';
+    }
+  } else if(o.pick){
+    var c=EBT_CODE_MAP[String(_webEbtToModcraft(o.pick,L,W,o.grain||'').ebt||'').toLowerCase()]||[0,0];
+    r.lm=(c[0]*W+c[1]*L)*q/1000; r.side=o.pick;
+    if(!(r.lm>0)) r.why='needs the width and length';
+  } else r.why='pick where the groove runs';
+  r.lm=Math.round(r.lm*1000)/1000;
+  return r;
+}
 // HANDGRAB INSTALLATION (Rommel, 2026-12-16): the price covers one handgrab up to 1 metre; the excess
 // over 1 metre is charged per metre at the same price. So a 0.6 m handgrab counts 1 and a 1.68 m one
 // counts 1.68. The edge: picked, else named in the remark ("HANDGRAB ON 1S"), else the one edge the
@@ -23944,8 +23975,19 @@ function _cutListToAnalysis(cl,order){
     var mebGrain=pn.grain||(cl&&cl.grain)||'';
     for(var v=0;v<svcs.length;v++){
       var sv=String(svcs[v]||'').trim(); if(!sv) continue;
-      var cv=_mebCurveParse(sv);
-      if(cv){
+      var cv=_mebCurveParse(sv), gv=_grvParse(sv);
+      if(gv){
+        var gc=_grvCalc({pick:gv.pick,other:gv.other,mm:gv.mm,n:gv.n,L:L,W:W,qty:+pn.qty||1,grain:mebGrain}), gvName=gv.base;
+        if(!_svcByExactName(gvName)){
+          var gvp=_pickGroovingService(label,gvName+' '+(pn.remark||'')+' '+(pn.part||''));
+          if(gvp){ notes.push('grooving priced as "'+gvp.name+'" ('+gvp.why+')'); gvName=gvp.name; }
+        }
+        grooving=[grooving,gvName+(gc.side?' \u2014 '+gc.side:'')].filter(Boolean).join('; ');
+        if(gc.lm>0){
+          if(gc.why) review.push('"'+gvName+'": '+gc.why);
+          extraSvcs.push({service:gvName,qty:gc.lm,unit:'lm',side:gc.side,notes:whereSvc});
+        } else svcMissing.push({service:gvName,kind:'grv'});
+      } else if(cv){
         // A curve by hand: the measured length of ONE piece and/or its rounded corners, times the quantity.
         var cvName=sv.replace(MEB_CURVE_RE,'').trim(), cvLm=Math.round(cv.lm*(+pn.qty||1)*1000)/1000;
         var cvBad=cv.why||_cornerTooBig(cv.corners,L,W)||_mebCurveHigh(cv.len,{L:L,W:W,qty:+pn.qty||1});
@@ -24008,7 +24050,7 @@ function _cutListToAnalysis(cl,order){
         if(mc.why) review.push('"'+mName+'": '+mc.why);
         if(mc.lm>0){
           if(!eb.ebt) eb={ebt:mc.ebt,unknown:eb.unknown};
-          meb=mc; meb.pick=mPick; meb.id='meb'+i;
+          meb=mc; meb.pick=mPick; meb.id='meb'+(p+1);
           extraSvcs.push({service:mName,qty:mc.lm,unit:'lm',side:mc.full?'':(mPick||''),mebId:meb.id,
             notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
         }
@@ -24020,13 +24062,14 @@ function _cutListToAnalysis(cl,order){
         // curved manual run in mm. Each is PER PANEL, so it is multiplied by the row qty,
         // the same rule as holes. Without this every website grooving line arrived with no
         // run length and was flagged instead of priced (P2, 2026-09-25).
+        var lmPer=false;   // typed for the whole row unless the website gave it per panel
         if(!lmMatch){
           var dirM=svcName.match(/\s*\(\s*([LW])\s*\)\s*$/i);
           var mmM=svcName.match(/\s*\(\s*([\d.]+)\s*mm\s*\)\s*$/i);
           var perPanel=0;
           if(dirM) perPanel=(dirM[1].toUpperCase()==='L'?L:W)/1000;
           else if(mmM) perPanel=(+mmM[1]||0)/1000;
-          if(dirM||mmM){
+          if(dirM||mmM){ lmPer=true;
             svcName=svcName.replace(dirM?dirM[0]:mmM[0],'').trim();
             var runLm=Math.round(perPanel*(+pn.qty||1)*1000)/1000;
             if(runLm>0) lmMatch=[null,String(runLm)];
@@ -24037,7 +24080,8 @@ function _cutListToAnalysis(cl,order){
           var gp=_pickGroovingService(label,sv+' '+(pn.remark||'')+' '+(pn.part||''));
           if(gp){ notes.push('grooving priced as "'+gp.name+'" ('+gp.why+')'); svcName=gp.name; }
         }
-        if(/groov/i.test(svcName)) grooving=svcName;   // component-level trace, unchanged shape
+        // Component-level trace. Joined only when another groove on the row names its place.
+        if(/groov/i.test(svcName)) grooving=/ \u2014 /.test(grooving)?grooving+'; '+svcName:svcName;
         if(lmMatch&&(+lmMatch[1]>0)){
           // "Handgrab tapering (along length) × 1.4 lm": which side production tapers. Kept off the
           // name so the catalogue price still matches "Handgrab tapering".
@@ -24048,11 +24092,11 @@ function _cutListToAnalysis(cl,order){
             var lowM=_mebTypedLow(+lmMatch[1],{ebt:pn.ebt,L:L,W:W,qty:+pn.qty||1,grain:mebGrain,tapered:taperedRow});
             if(lowM) review.push('"'+svcName+'": '+lowM);
           }
-          extraSvcs.push({service:svcName,qty:+lmMatch[1],unit:'lm',side:svcSide,
+          extraSvcs.push({service:svcName,qty:+lmMatch[1],unit:'lm',side:svcSide,tot:lmPer?undefined:1,
             notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
         } else if(lmMatch&&+lmMatch[1]===0&&String(lmMatch[1]).trim()!==''){
           notes.push('service: '+svcName+' (counted on another row)');
-        } else svcMissing.push({service:svcName,kind:'lm'});
+        } else svcMissing.push({service:svcName,kind:_isLmGroove(svcName)?'grv':'lm'});
       } else if(_isAutoListService(sv)){
         // Older lists and client files can still carry one. Already priced from the row itself, so
         // it must not ask for a second one -- unless edge banding is asked for with no edge code.
@@ -24064,7 +24108,7 @@ function _cutListToAnalysis(cl,order){
         notes.push('service: '+sv+' (already computed from the HPL build)');
       } else {
         var tq=_svcQtyOf(sv), tk=_svcCountKind(tq.base);
-        if(tq.n>0) extraSvcs.push({service:tq.base,qty:tq.n,unit:tk==='sqm'?'sqm':'pc',notes:whereSvc});
+        if(tq.n>0) extraSvcs.push({service:tq.base,qty:tq.n,unit:tk==='sqm'?'sqm':'pc',tot:1,notes:whereSvc});
         else if(tq.n===0) notes.push('service: '+tq.base+' (counted on another row)');
         else svcMissing.push({service:tq.base,kind:tk||'total'});
       }
@@ -24144,6 +24188,9 @@ function _cutListToAnalysis(cl,order){
       }
     }
     // Only a curve by hand on an ordinary piece: the machine still bands what is in Edges.
+    // Which row each service came from, so a quantity corrected in the analysis carries to them.
+    var rowId='row'+(p+1);
+    extraSvcs.concat(holes).forEach(function(x){ if(!x.row) x.row=rowId; });
     var curveOnly=!meb&&mebCurve>0&&!manualEb;
     if(curveOnly) manualEbLm=mebCurve;
     var baseComp={
@@ -24163,7 +24210,7 @@ function _cutListToAnalysis(cl,order){
       remark:String(pn.remark||'').split(' · ').filter(function(x){ x=x.trim(); return x&&x.charAt(0)!=='⚠'&&!/^(client wrote|client tape):/i.test(x); }).join(' · '),
       // The per-lm services priced for THIS row (tapering, routering, manual edge banding, board
       // assembly …) so the Job Order can route the piece to the station that does the work.
-      services:extraSvcs.slice(svcStart).map(function(x){ var o={service:x.service,qty:x.qty,unit:x.unit||'lm'}; if(x.side) o.side=x.side; return o; })
+      services:extraSvcs.slice(svcStart).map(function(x){ var o={service:x.service,qty:x.qty,unit:x.unit||'lm'}; if(x.side) o.side=x.side; if(x.tot) o.tot=1; return o; }), rowId:rowId
     };
     if(pn.drawing&&pn.drawing.source) baseComp.drawing={source:String(pn.drawing.source),page:+pn.drawing.page||0};
     if(b&&b.csHpl) baseComp.clientHpl=true;
@@ -24173,7 +24220,7 @@ function _cutListToAnalysis(cl,order){
     comps.push(baseComp);
     if(lam){
       for(var lb=2;lb<=lam.boards;lb++) comps.push(Object.assign({},baseComp,{
-        name:String(pn.part||'')+' (board '+lb+' of '+lam.boards+')', ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0, manualPart:'', manualCurveLm:undefined, roundCorners:undefined, manualEdges:undefined, mebPick:'', mebId:'', svcMissing:undefined, needsReview:review.length>0,
+        name:String(pn.part||'')+' (board '+lb+' of '+lam.boards+')', ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0, rowId:undefined, manualPart:'', manualCurveLm:undefined, roundCorners:undefined, manualEdges:undefined, mebPick:'', mebId:'', svcMissing:undefined, needsReview:review.length>0,
         services:baseComp.services.filter(function(x){ return /board\s*assembl/i.test(x.service); }),
         notes:'glued to '+String(pn.part||'')+' — laminated build, see the first board',_gluedExtra:true}));
     }
@@ -46078,14 +46125,21 @@ var MCL=(function(){
   // svcOptions(), which lists real SERVICES names, not a generic 4-item fallback), so the only
   // missing piece is the RUN LENGTH, exactly the same gap the holes count closed for Boring.
   var LM_RE=/\s*[x×]\s*[\d.]+\s*lm\s*$/i, LMPC_RE=/\s*[x×]\s*[\d.]*\s*lm(?:\s*\/\s*pc)?\s*$/i;
-  function svcBase(s){ s=_svcQtyOf(String(s).replace(HOLES_RE,'').replace(LM_RE,'')).base; if(/manual\s*edge|hand\s*grab.*\bins?tal/i.test(s)) s=s.replace(MEB_CURVE_RE,'').replace(LMPC_RE,'').replace(MEB_PICK_RE,''); return s.trim(); }
+  function svcBase(s){ s=_svcQtyOf(String(s).replace(HOLES_RE,'').replace(LM_RE,'')).base; if(/manual\s*edge|hand\s*grab.*\bins?tal/i.test(s)) s=s.replace(MEB_CURVE_RE,'').replace(LMPC_RE,'').replace(MEB_PICK_RE,''); if(/groov/i.test(s)) s=_grvBase(s); return s.trim(); }
   // What Handgrab Installation counts on this row, or the edge it still needs.
   function hgInfo(p,sv){
     var c=_hgCalc({pick:mebPick(sv),remark:p.remark,ebt:p.ebt,L:p.L,W:p.W,qty:p.qty||1,grain:p.grain||S.grain});
     if(c.why) return '<span style="color:var(--pill-coral,var(--coral));font-weight:600">'+esc(c.why)+'</span>';
     return '= <b>'+c.qty+'</b> for '+(p.qty||1)+' pc'+((p.qty||1)>1?'s':'')+(c.each>c.n?' ('+(Math.round(c.len*1000)/1000)+' m each: over '+_hgBase()+' m, the excess is per metre)':'');
   }
-  function svcInfo(p,sv){ return _svcCountKind(svcBase(sv))==='hg'?hgInfo(p,sv):mebInfo(p,sv); }
+  function isGrv(s){ return _isLmGroove(svcBase(s)); }
+  function grvInfo(p,sv){
+    var warn=function(t){ return '<span style="color:var(--pill-coral,var(--coral));font-weight:600">'+esc(t)+'</span>'; };
+    if(!_grvParse(sv)&&svcLm(sv)) return 'lm total, all pieces';
+    var g=_grvParse(sv)||{}, c=_grvCalc({pick:g.pick,other:g.other,mm:g.mm,n:g.n,L:p.L,W:p.W,qty:p.qty||1,grain:p.grain||S.grain});
+    return c.why?warn(c.why):'= <b>'+c.lm+' lm</b> for '+(p.qty||1)+' pc'+((p.qty||1)>1?'s':'');
+  }
+  function svcInfo(p,sv){ return isGrv(sv)?grvInfo(p,sv):_svcCountKind(svcBase(sv))==='hg'?hgInfo(p,sv):mebInfo(p,sv); }
   function isMeb(s){ return /manual\s*edge/i.test(s)&&!/min(imum)?\s*charge/i.test(s); }
   function mebPick(s){ return ((String(s).match(MEB_PICK_RE)||[])[1]||'').toUpperCase(); }
   // A manual banding chip is for straight edges (computed), for a curve ("lm/pc", typed for one piece),
@@ -46212,6 +46266,20 @@ var MCL=(function(){
           +(typed&&!old?curveBoxes(i,s,_mebCurveParse(sv)):'')
           +(old?'<input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" placeholder="?" title="Total metres for ALL pieces in this row" style="width:56px;font-size:11px;padding:0 3px;border:.5px solid var(--border);border-radius:4px;font-family:inherit" oninput="MCL.setLm('+i+','+s+',this.value)"> ':'')
           +'<span id="mcl-meb-'+i+'-'+s+'" style="display:inline">'+mebInfo(p,sv)+'</span></span>';
+      } else if(isGrv(sv)){
+        // Where the groove runs: sides as in Edges, or a groove that does not run the full side.
+        var gg=_grvParse(sv)||{}, gOld=!gg.base&&!!svcLm(sv), gIn='font-size:11px;padding:0 3px;border:.5px solid var(--border);border-radius:4px;font-family:inherit';
+        h+='<span style="'+chip+'">'+esc(svcBase(sv))
+          +' <a href="#" style="color:var(--coral);text-decoration:none" title="Remove" onclick="MCL.removeSvc('+i+','+s+');return false">\u00d7</a>'
+          +'<select title="Where the groove runs: L = long side, S = short side. The app computes the metres from the size and quantity." style="display:block;width:100%;margin-top:2px;font-size:11px;padding:1px 2px;border:.5px solid var(--border);border-radius:4px;font-family:inherit" onchange="MCL.setGrv('+i+','+s+',this.value)">'
+          +'<option value=""'+(!gg.base&&!gOld?' selected':'')+'>Where does it run?</option>'
+          +EBT.filter(function(c){ return c; }).map(function(c){ return '<option value="'+c+'"'+(gg.pick===c?' selected':'')+'>Groove '+c+'</option>'; }).join('')
+          +'<option value="other"'+(gg.other?' selected':'')+'>Other groove</option>'
+          +(gOld?'<option value="old" selected>Total for the row</option>':'')+'</select>'
+          +(gg.other?'<span style="display:block;white-space:nowrap;margin-top:2px"><input type="number" min="0" value="'+(gg.mm||'')+'" placeholder="mm" title="Length of one groove in mm" style="width:52px;'+gIn+'" oninput="MCL.setGrvOther('+i+','+s+',\'mm\',this.value)"> mm \u00d7 '
+            +'<input type="number" min="1" value="'+(gg.n||'')+'" placeholder="?" title="How many of this groove on ONE piece" style="width:36px;'+gIn+'" oninput="MCL.setGrvOther('+i+','+s+',\'n\',this.value)"> /pc</span>':'')
+          +(gOld?'<input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" title="Total metres for ALL pieces in this row" style="width:56px;'+gIn+'" oninput="MCL.setLm('+i+','+s+',this.value)"> ':'')
+          +'<span id="mcl-meb-'+i+'-'+s+'" style="display:inline">'+grvInfo(p,sv)+'</span></span>';
       } else if(_svcCountKind(svcBase(sv))==='hg'){
         // \u20b150 covers one handgrab up to 1 m; the excess is per metre (Rommel, 2026-12-16).
         var hk=mebPick(sv);
@@ -46951,7 +47019,7 @@ var MCL=(function(){
         if(curve&&straight) showToast('This row already has Manual Edgebanding for its straight edges and for a curve.');
         else if(straight){ sv.push(v+' \u00d7 lm/pc'); showToast('The first Manual Edgebanding already covers the straight edges: pick them in its box. The second one is for a curved or rounded edge.'); }
         else sv.push(v);
-      } else if(sv.some(function(x){ return svcBase(x)===v; })) showToast(v+' is already on this row. Change its quantity instead of adding it again.');
+      } else if(sv.some(function(x){ return svcBase(x)===v; })) showToast(v+(_isLmGroove(v)?' is already on this row. Pick all its sides in the same box, for example 1L 1S.':' is already on this row. Change its quantity instead of adding it again.'));
       else sv.push(v);
       rerender();
     },
@@ -46990,6 +47058,17 @@ var MCL=(function(){
     setQty:function(i,s,v){
       var base=svcBase(S.panels[i].svcs[s]), k=_svcCountKind(base), u={pc:'pcs',lm:'lm',sqm:'sqm'}[k]||'total';
       S.panels[i].svcs[s]=(String(v).trim()!==''&&+v>=0)?(base+' \u00d7 '+(+v)+' '+u):base;
+    },
+    // Where a groove runs: '' = not picked yet, a code, or 'other' = length x how many on one piece.
+    setGrv:function(i,s,v){
+      if(v==='old') return;
+      var base=svcBase(S.panels[i].svcs[s]);
+      S.panels[i].svcs[s]=v==='other'?base+' \u00d7 mm(1)':v?base+' \u00d7 '+v:base; rerender();
+    },
+    setGrvOther:function(i,s,f,v){
+      var g=_grvParse(S.panels[i].svcs[s]); if(!g||!g.other) return;
+      g[f]=f==='n'?(parseInt(v,10)||0):(parseFloat(v)||0);
+      S.panels[i].svcs[s]=g.base+' \u00d7 '+(g.mm||'')+'mm('+(g.n||'')+')'; markMeb(i);
     },
     // Which edge the handgrab is on ('' = read it from the remark or the unbanded edge).
     setEdge:function(i,s,v){ var base=svcBase(S.panels[i].svcs[s]); S.panels[i].svcs[s]=v?base+' \u00d7 '+v:base; rerender(); },
@@ -47715,12 +47794,12 @@ function readClientSheet(aoa, force) {
     const wrapAbove = pendingRemark.length; inHardware = false;
     let rem = [pendingRemark.join(' '), String(g('remark') || '').trim()].filter(Boolean).join(' '); pendingRemark = [];
     if (!grooveTxt && /groov/i.test(rem)) grooveTxt = rem;
-    let grooveLm = 0, grooveOk = true;
+    let grooveLm = 0, grooveOk = true, grooveN = null;
     if (grooveTxt && !/^0(\.0+)?$/.test(grooveTxt)) {
       // The notation can sit before the word ("1W groove for grab bar") or after it
       // ("W/ GROOVING 1L"), so read only the count-and-side tokens wherever they are.
       const gp = lsToDims(runSides(grooveTxt), L, W);
-      if (gp.ok && (gp.L || gp.W)) grooveLm = (gp.L * L + gp.W * W) / 1000 * (qty || 1);
+      if (gp.ok && (gp.L || gp.W)) { grooveLm = (gp.L * L + gp.W * W) / 1000 * (qty || 1); grooveN = [gp.L, gp.W]; }
       else grooveOk = false;
     }
     // Tapered handgrab: the column names the side ("LENGTH" / "WIDTH" / "1L"); the run is that side.
@@ -47766,7 +47845,7 @@ function readClientSheet(aoa, force) {
       L, W, qty, eL, eW, code: toOurCode(Math.min(eL, 2), Math.min(eW, 2), L, W),
       emat: String(g('emat') || row.__tape || ((eL || eW) && !gm() && rowMat && rowMat.tape) || '').trim().replace(/^0(\.0+)?$/, ''),
       matRaw: (!gm() && rowMat && rowMat.raw && rowMat.raw !== matTxt) ? rowMat.raw : '',
-      grooveLm, grooveTxt: (grooveTxt && !/^0(\.0+)?$/.test(grooveTxt) && grooveTxt !== rem) ? grooveTxt : '', handgrabLm, handgrabSide, grain, svcs, remark: [rem, hgNote ? hgTxt : ''].filter(Boolean).join(' · '), issues, __wrapLeft: wrapAbove
+      grooveLm, grooveN, grooveTxt: (grooveTxt && !/^0(\.0+)?$/.test(grooveTxt) && grooveTxt !== rem) ? grooveTxt : '', handgrabLm, handgrabSide, grain, svcs, remark: [rem, hgNote ? hgTxt : ''].filter(Boolean).join(' · '), issues, __wrapLeft: wrapAbove
     });
   }
   // A wrapped remark with no row after it stays with the last row rather than being lost.
@@ -48645,7 +48724,8 @@ function linesToAoa(lines) {
     // Grooving arrives as a run length already computed from the edge it follows, for the
     // whole row. Left as plain "Grooving": which of the catalogue's grooving prices applies is
     // for the estimator to pick, and Designers Support flags the unmatched name until they do.
-    p.svcs=r.grooveLm>0?['Grooving × '+(Math.round(r.grooveLm*1000)/1000)+' lm']:[];
+    var gN=r.grooveN, gCode=gN&&+r.L>0&&+r.W>0&&+r.L!==+r.W&&gN[0]<=2&&gN[1]<=2?toOurCode(gN[0],gN[1],+r.L,+r.W):'';
+    p.svcs=r.grooveLm>0?['Grooving × '+(gCode||(Math.round(r.grooveLm*1000)/1000)+' lm')]:[];
     // "Handgrab tapering" is the catalogue's per-lm service for a tapered handgrab.
     if(r.special){
       p.specialCut=r.special;
@@ -49082,7 +49162,7 @@ function _joExtrasFor(c,extras){
 // "Handgrab tapering — along length (1.4 lm)" — what the station does, on the Job Order.
 function _joSvcLabel(x,withQty){
   if(!x||!x.service) return '';
-  return x.service+(x.side?(/manual\s*edge/i.test(x.service)?' — by hand: '+x.side:' — along '+x.side):'')+(withQty&&x.qty?' ('+(Math.round(x.qty*1000)/1000)+' '+(x.unit||'lm')+')':'');
+  return x.service+(x.side?(/groov/i.test(x.service)?' \u2014 '+x.side:/manual\s*edge/i.test(x.service)?' — by hand: '+x.side:' — along '+x.side):'')+(withQty&&x.qty?' ('+(Math.round(x.qty*1000)/1000)+' '+(x.unit||'lm')+')':'');
 }
 // Services shown as work on the Job Order / label: tapering, routering, glue-up. Grooving has its own
 // column (and GRV station), so listing it under Special repeated it.
@@ -52531,7 +52611,7 @@ function _prodNormalizeComponent(c){
     noCut:!!c.noCut, remark:String(c.remark||''), manualEb:!!c.manualEb, manualEbLm:+c.manualEbLm||0,
     manualPart:c.manualPart?String(c.manualPart):undefined, manualCurveLm:+c.manualCurveLm||undefined, roundCorners:Array.isArray(c.roundCorners)&&c.roundCorners.length?c.roundCorners.map(function(k){ return {r:+k.r||0,n:+k.n||0}; }):undefined, manualEdges:Array.isArray(c.manualEdges)?c.manualEdges.slice(0,2):undefined, mebPick:c.mebPick?String(c.mebPick):undefined, mebId:c.mebId?String(c.mebId):undefined,
     drawing:(c.drawing&&c.drawing.source)?{source:String(c.drawing.source),page:+c.drawing.page||0}:undefined,
-    services:Array.isArray(c.services)?c.services.map(function(x){ var o={service:String(x&&x.service||''),qty:+(x&&x.qty)||0,unit:String(x&&x.unit||'lm')}; if(x&&x.side) o.side=String(x.side); return o; }):undefined,
+    services:Array.isArray(c.services)?c.services.map(function(x){ var o={service:String(x&&x.service||''),qty:+(x&&x.qty)||0,unit:String(x&&x.unit||'lm')}; if(x&&x.side) o.side=String(x.side); if(x&&x.tot) o.tot=1; return o; }):undefined, rowId:c.rowId?String(c.rowId):undefined,
     svcMissing:Array.isArray(c.svcMissing)&&c.svcMissing.length?c.svcMissing.map(function(x){ return {service:String(x&&x.service||''),kind:String(x&&x.kind||'total')}; }):undefined,
     clientHpl:c.clientHpl?true:undefined, clientBoard:c.clientBoard?true:undefined
   };
@@ -53292,6 +53372,12 @@ function _prodSvcMissingHtml(c,idx){
       h+='Which edge is the handgrab on? ';
       [['S',S1,'Short'],['L',L1,'Long']].forEach(function(e){
         h+='<button class="btn" style="font-size:11px;padding:2px 8px;margin-right:4px" onclick="_prodSvcMissingSet('+idx+','+k+',\''+e[0]+'\')">'+e[2]+' edge ('+e[1]+' mm)</button>'; });
+    } else if(m.kind==='grv'){
+      var gid='svc-miss-'+idx+'-'+k, bx='width:auto;font-size:12px;padding:1px 4px;height:28px';
+      h+='Where does it run? <select id="'+gid+'" style="'+bx+'" onchange="document.getElementById(\''+gid+'-o\').style.display=this.value===\'other\'?\'inline\':\'none\'"><option value="">pick\u2026</option>'
+        +['1L','2L','1S','2S','1L 1S','2L 1S','1L 2S','4S'].map(function(x){ return '<option>'+x+'</option>'; }).join('')+'<option value="other">Other groove</option><option value="0">Not charged on this row</option></select>'
+        +'<span id="'+gid+'-o" style="display:none"> <input type="number" min="0" id="'+gid+'-mm" placeholder="mm" style="'+bx+';width:60px"> mm \u00d7 <input type="number" min="1" id="'+gid+'-n" value="1" style="'+bx+';width:44px"> per piece</span>'
+        +' <button class="btn" style="font-size:11px;padding:2px 8px" onclick="(function(v,g){ _prodSvcMissingSet('+idx+','+k+',v===\'other\'?document.getElementById(g+\'-mm\').value+\'mm(\'+document.getElementById(g+\'-n\').value+\')\':v); })(document.getElementById(\''+gid+'\').value,\''+gid+'\')">Set</button>';
     } else {
       var per=m.kind==='hole'||m.kind==='pc';
       h+='<input type="number" min="0" step="'+(per?1:0.1)+'" id="svc-miss-'+idx+'-'+k+'" placeholder="?" style="width:64px;font-size:12px;padding:1px 4px"> '
@@ -53304,22 +53390,27 @@ function _prodSvcMissingHtml(c,idx){
 }
 function _prodSvcMissingSet(idx,k,val){
   var r=prodState.result, c=r&&r.components&&r.components[idx], m=c&&c.svcMissing&&c.svcMissing[k]; if(!m) return;
-  var q=0, each=0, rowQty=+c.qty||1, where=String(c.name||'')+(c.area?' - '+c.area:'');
+  var q=0, each=0, rowQty=+c.qty||1, where=String(c.name||'')+(c.area?' - '+c.area:''), gSide='', tot=false;
   if(m.kind==='hg') q=_hgCalc({pick:'1'+val,L:c.length,W:c.width,qty:rowQty}).qty;
-  else {
+  else if(m.kind==='grv'&&val!=='0'){
+    var gp=_grvParse(m.service+' \u00d7 '+val), gc=_grvCalc(gp?{pick:gp.pick,other:gp.other,mm:gp.mm,n:gp.n,L:c.length,W:c.width,qty:rowQty,grain:c.grain==='width'?'W':''}:{});
+    if(gc.why){ showToast(m.service+': '+gc.why); return; }
+    q=gc.lm; gSide=gc.side;
+  } else {
     if(String(val).trim()===''||!(+val>=0)){ showToast('Type the quantity for '+m.service+' (0 if it is not charged on this row).'); return; }
-    each=+val; q=(m.kind==='hole'||m.kind==='pc')?each*rowQty:each;
+    each=+val; q=(m.kind==='hole'||m.kind==='pc')?each*rowQty:each; tot=!(m.kind==='hole'||m.kind==='pc');
   }
   q=Math.round(q*1000)/1000;
   if(q>0&&m.kind==='hole'){
     var dia=m.service.match(/(\d+(?:\.\d+)?)\s*mm/), kd=m.service.match(/\(([^)]+)\)/);
     (r.holeSchedule=r.holeSchedule||[]).push({component:String(c.name||''),area:String(c.area||'General'),holeType:kd?kd[1].trim():'boring',service:m.service,
-      qty:q,diameter:dia?+dia[1]:0,position:'',notes:m.service+(c.area?' - '+c.area:'')});
+      qty:q,diameter:dia?+dia[1]:0,position:'',notes:m.service+(c.area?' - '+c.area:''),row:c.rowId});
   } else if(q>0){
-    var u=m.kind==='lm'?'lm':m.kind==='sqm'?'sqm':'pc';
-    (r.extraServices=r.extraServices||[]).push({service:m.service,qty:q,unit:u,notes:where});
-    (c.services=Array.isArray(c.services)?c.services:[]).push({service:m.service,qty:q,unit:u});
-    if(/groov/i.test(m.service)&&!c.grooving) c.grooving=m.service;
+    var u=m.kind==='lm'||m.kind==='grv'?'lm':m.kind==='sqm'?'sqm':'pc';
+    (r.extraServices=r.extraServices||[]).push({service:m.service,qty:q,unit:u,notes:where,row:c.rowId,tot:tot?1:undefined});
+    var cs={service:m.service,qty:q,unit:u}; if(gSide) cs.side=gSide; if(tot) cs.tot=1;
+    (c.services=Array.isArray(c.services)?c.services:[]).push(cs);
+    if(/groov/i.test(m.service)){ var gTxt=m.service+(gSide?' \u2014 '+gSide:''); c.grooving=(!c.grooving||c.grooving===m.service)?gTxt:gSide?c.grooving+'; '+gTxt:c.grooving; }
   } else c.notes=(c.notes?c.notes+' · ':'')+'service: '+m.service+' (not charged on this row)';
   c.svcMissing.splice(k,1);
   if(!c.svcMissing.length){ delete c.svcMissing; if(!c.reviewNote) c.needsReview=false; }
@@ -53349,6 +53440,17 @@ function _mebResync(r,c){
   ent.qty=c.manualEbLm; (c.services||[]).forEach(function(x){ if(x.service===ent.service&&!/^(curve|corners)/.test(x.side||'')) x.qty=ent.qty; });
   c.manualEbLm=Math.round((c.manualEbLm+(+c.manualCurveLm||0))*1000)/1000;
 }
+// Quantity corrected in the analysis: grooving, manual banding, holes and per-piece services of that
+// row were worked out for the old quantity. A typed row total cannot be judged, so it stays and is named.
+function _svcQtyResync(r,c,was){
+  var now=+c.qty||0, kept=[]; if(!c.rowId||!(was>0)||!(now>0)||was===now) return;
+  var go=function(x){ if(!x||x._manualId) return; if(x.tot){ kept.push(x.service); return; } x.qty=Math.round(x.qty*now/was*1000)/1000; };
+  (r.extraServices||[]).concat(r.holeSchedule||[]).forEach(function(x){ if(x.row===c.rowId) go(x); });
+  var n=kept.length; (c.services||[]).forEach(go); kept=kept.slice(0,n);
+  if(!kept.some(function(s){ return /manual\s*edge/i.test(s); })) c.manualEbLm=Math.round((+c.manualEbLm||0)*now/was*1000)/1000;
+  if(c.manualCurveLm) c.manualCurveLm=Math.round(c.manualCurveLm*now/was*1000)/1000;
+  if(kept.length) showToast('Check '+kept.join(', ')+': it was typed as the total for this row, so it did not change with the quantity.');
+}
 function _prodComponentFieldCorrected(idx,field,newVal){
   var r=prodState.result; if(!r||!r.components||!r.components[idx]) return;
   var c=r.components[idx];
@@ -53375,7 +53477,9 @@ function _prodComponentFieldCorrected(idx,field,newVal){
     var cat=(field==='color'||field==='colorB')?'color':(field==='material')?'material':'texture';
     _prodSaveJargonRule(c[snapKey],cat,newVal);
   }
+  var qtyWas=+c.qty||1;
   c[field]=newVal;
+  if(field==='qty') _svcQtyResync(r,c,qtyWas);
   // A colour typed over is no longer the HPL sheet picked earlier — match the new one.
   if(field==='color') c.hplSku=''; else if(field==='colorB') c.hplSkuB='';
   if(field==='color'||field==='colorB'||field==='material'){ c.hplName=''; c.colorEdited=true; }
@@ -57560,6 +57664,7 @@ var LAMI_APP_MANUAL=
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- NOTES ON A QUOTATION: the Notes card sits below the Quotation summary on both the Initial and the Final Quotation, in every fabrication mode. Note prints above Payment Terms (untick Show on printout to keep it off the client copy) and locks with the quotation; each option can have its own, and the Final follows the Initial until changed there. Internal note is staff only, NEVER printed, one per quotation, and stays editable after locking (it saves when you click out of the box). Cutting-list service lines also keep their own note under each service.\n'
   +'- SAME DESIGN, SEVERAL UNITS: for big projects with repeated rooms, each area in Scope of work has a tick "Same design, several units" and a box for the number. The quantities entered stay for ONE unit (10 base cabinets); with 30 units the price covers 300. It multiplies cabinets, materials, hardware, services, outsourced items, installation and project size, on the Initial and the Final Quotation separately. Mobilization, trips and site visits are not multiplied: set those for the whole project. Works for Furniture type and BOM only, not cutting lists. The printout shows the area as "Kitchen (30 units)" with the quantity and price per unit.\n'
+  +'- GROOVING on the cutting list: never typed in metres. Add the grooving service, then pick where it runs: 1L = one along the long side, 1S = one along the short side, 1L 1S = one of each, 2L, 2S, 4S = all around. The app computes side x number of grooves x quantity. Other groove = one that stops short of the edge, or three or more side by side: type its length in mm and how many on ONE piece. Nothing is picked by default, and the row is flagged until it is. It never changes Edges or the edge tape. Job Order and PMES show the side. Flush Handle Groove is per piece. An older list may show "Total for the row".\n'
   +'- HANDGRAB INSTALLATION: one price covers one handgrab up to 1 metre (the limit is set beside its price in Settings > Cost Breakdown > Services > Handgrab Installation); the excess over it is charged per metre at the same price, so at P50 a 1.5 m handgrab is P75. On the cutting list the app computes it from the edge the handgrab is on: picked in its box, else named in Remarks (HANDGRAB ON 1S), else the one edge left without banding. The info sign beside the service shows the rule.\n'
   +'- QUANTITY OF CUTTING LIST SERVICES: per-piece services count 1 per panel times the row quantity (editable); per-metre, sqm and carcass services need the total for the row, and 0 means it is counted on another row. In the analysis, a service with no quantity asks for it and cannot be confirmed away.\n'
   +'- MANUAL EDGEBANDING on the cutting list: never typed in metres. Set Edges on the row, add Manual Edgebanding under Additional services; the app computes edges x size x quantity, and the edge tape follows. Pick specific edges in its box when only some are by hand (the machine keeps the rest). On a tapered piece pick the tapered edge: the machine still bands all sides first, then that edge is banded again by hand. Curved or rounded edge = only for an edge that is not a straight side (rounded corner, curved top, round cut-out); For rounded corners type the radius and the number of corners as the drawing writes them (R27, 4 corners; + another R for a different radius): the app computes the curve (radius x 1.57 each), multiplies by the quantity and shortens the straight edges to where the curve starts, so nothing is charged twice. For a curved side or round cut-out type Other curve = metres of ONE piece along the edge, from where the straight side ends to where the next straight side begins (corners on that stretch included), and take that side out of Edges (a curved long side: 1L 2S, not 4S). Only one box is needed for any mix of straight sides (pick 1L 1S for one long and one short). Adding Manual Edgebanding a second time on the same row is only for a curve; adding any other service twice is refused with a message. An older list may still show "Typed total for the row".\n'
@@ -58739,6 +58844,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-17-grooving', date:'17 Dec 2026', items:[
+    {id:'grooving', icon:'ti-ruler-2', title:'Grooving computes itself',
+     text:'In Designers Support, Cutting List, you no longer type the metres for grooving. Pick where the groove runs: 1L for one along the long side, 1S for the short side, 1L 1S for one of each, 4S for all around. The app computes it for all pieces. If the groove stops short of the edge, choose Other groove and type its length in mm and how many on one piece. The row stays flagged until you pick. The Job Order and PMES now show the side.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-17-corners', date:'17 Dec 2026', items:[
     {id:'round-corners', icon:'ti-border-corner-rounded', title:'Rounded corners: type R and the number of corners',
      text:'In Designers Support, Cutting List, choose Curved or rounded edge on Manual Edgebanding and type the radius and the number of corners as the drawing shows them, for example R 27 and 4 corners. The app computes the curve for all pieces and shortens the straight edges to match. Use Other curve only for a curved side or a round cut-out: the metres of one piece.',
@@ -60223,7 +60333,24 @@ window.sendChat=function(){
       {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
        why:'The service is in the summary with its quantity. A service with no quantity would ask for one there.',
        why_tl:'Nasa summary na ang service na may quantity. Kung walang quantity, hihingin iyon doon.',
-       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return _svcCountKind(x.service)==='hg'&&x.qty>0; })); }}]}
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return _svcCountKind(x.service)==='hg'&&x.qty>0; })); }}]},
+   {id:'grooving',title:'24. Grooving on the cutting list',title_tl:'24. Grooving sa cutting list',
+    goal:'Pick where the groove runs. The app computes the metres from the size and quantity.',
+    goal_tl:'Piliin kung saan ang groove. Ang app ang magkukuwenta ng metro mula sa size at quantity.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'On the first row, open + service and pick Grooving (3mm width melamine)',t_tl:'Sa unang row, buksan ang + service at piliin ang Grooving (3mm width melamine)',
+       why:'It asks where the groove runs. Nothing is picked for you, because only you know where it goes.',
+       why_tl:'Tatanungin kung saan ang groove. Walang naka-pick, dahil ikaw lang ang nakakaalam kung saan ito.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] select[onchange^="MCL.addSvc("]',ok:function(){ return MCL.state().panels.some(function(p){ return (p.svcs||[]).some(function(x){ return _isLmGroove(_grvBase(x).replace(/\s*[x\u00d7]\s*[\d.]+\s*lm\s*$/i,'')); }); }); }},
+      {t:'Pick Groove 1L 1S, then change Qty to 10',t_tl:'Piliin ang Groove 1L 1S, tapos gawing 10 ang Qty',
+       why:'One groove along the long side and one along the short side of each piece. Watch the metres follow the quantity.',
+       why_tl:'Isang groove sa mahabang side at isa sa maikling side ng bawat piraso. Panoorin na susunod ang metro sa quantity.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] select[onchange^="MCL.setGrv("]',ok:function(){ return MCL.state().panels.some(function(p){ return +p.qty===10&&(p.svcs||[]).some(function(x){ var g=_grvParse(x); return g&&g.pick==='1L 1S'; }); }); }},
+      {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
+       why:'Grooving is in the services with the full metres. The Job Order will say where it runs.',
+       why_tl:'Nasa services na ang Grooving na kumpleto ang metro. Nakalagay sa Job Order kung saan ito.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return /groov/i.test(x.service)&&x.side&&x.qty>0; })); }}]}
   ];
   window._TRN_SCENARIOS=S;
 

@@ -9182,6 +9182,61 @@ const PROFILES = {
           twoRadii: '6.06/27.38/33.44 EBB>MEB curve, corners R27 ×3, R50 ×1', oneLong: '3.14/9/12.14 EBB>MEB corners R50 ×4', special: '29.54/0/29.54 MEB corners R27 ×4 + all edges',
           flags: ['', '"Manual Edgebanding EVA": R300 is bigger than half of this piece — check the radius', ''], corrected: 20.62,
           t1: '× R27() lm/pc', t2: '× 0.4+R27(4) lm/pc', t3: '× R27(4)+R50(1) lm/pc', t4: 'Manual Edgebanding EVA' });
+      /* 2026-12-17: grooving is picked by side, or a length x how many on one piece, and computed for the
+         row; no pick = flagged, with the question in the analysis; a typed total keeps its figure. */
+      check('Grooving computes from where it runs, size and quantity; typed totals unchanged; side on the Job Order',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), rp = w.renderProductionPage, pr = w.prodState.result, ps = w.prodState.summary, t0 = w.showToast;
+          const st = JSON.parse(JSON.stringify(w.MCL.state()));
+          try {
+            const toasts = []; w.showToast = (t) => toasts.push(t); w.renderProductionPage = () => {}; w.SERVICES.length = 0;
+            [["Cutting  MDF/PB/Plywood (4' x 8')", '/lm'], ['Edgebanding EVA', '/lm'], ['Grooving (3mm width melamine)', '/lm'], ['Router Grooving', '/lm'], ['Flush Handle Groove', '/pc']].forEach(n => w.SERVICES.push({ name: n[0], unit: n[1], price: 40 }));
+            const G = 'Grooving (3mm width melamine)', P = (o) => Object.assign({ group: 'C1', part: 'SIDE', mat: 'Real White MDF 4x8 2F (18mm, Matte)', th: 18, emat: 'Black 1mmx22mm Edgeband', ebt: '1L', L: 873, W: 400, qty: 2 }, o);
+            const run = (o) => { const a = w._cutListToAnalysis({ panels: [P(o)] }, null); a.components = a.components.map(c => w._prodNormalizeComponent(c)); const s = w.prodComputeServices(a.components, [], a.extraServices);
+              const jp = w._joBuild({ components: a.components, holeSchedule: [], extraServices: a.extraServices }, { joNumber: 'JO-1' }).parts[0], c = a.components[0];
+              return { a, v: [s.extraServicesByName.map(x => x.service.slice(0, 8) + x.qty + x.unit).join('+'), jp.route.includes('GRV') ? 'GRV' : '-', jp.grooving, c.reviewNote || '', JSON.stringify(c.svcMissing || '')].join(' | ') }; };
+            const out = {};
+            out.l = run({ svcs: [G + ' × 1L'] }).v; out.ls = run({ svcs: [G + ' × 1L 1S'] }).v; out.wide = run({ L: 400, W: 873, svcs: [G + ' × 1L'] }).v;
+            out.other = run({ L: 570, W: 458, qty: 6, svcs: ['Router Grooving × 300mm(1)'] }).v;
+            out.two = run({ svcs: [G + ' × 1L', 'Router Grooving × 100mm(3)'] }).v;
+            out.long = /longer than the piece/.test(run({ svcs: [G + ' × 5000mm(1)'] }).v);
+            out.plain = run({ svcs: ['Grooving × 1S'] }).v.split(' | ')[2];
+            out.old = run({ svcs: [G + ' × 1.273 lm'] }).v; out.flush = run({ svcs: ['Flush Handle Groove × 1 pcs'] }).v.split(' | ')[0];
+            const n = run({ svcs: [G] }); out.none = n.v; out.asks = /Where does it run/.test(w._prodSvcMissingHtml(n.a.components[0], 0));
+            w.prodState.result = { components: n.a.components, extraServices: n.a.extraServices, holeSchedule: [] };
+            w._prodSvcMissingSet(0, 0, ''); w._prodSvcMissingSet(0, 0, '2L'); const c0 = w.prodState.result.components[0];
+            out.set = [w.prodState.result.extraServices[0].qty, c0.grooving, c0.needsReview, toasts.length].join('|');
+            const S = w.MCL.state(); S.panels = [P({ svcs: [] })]; const t = () => S.panels[0].svcs.join(', ').split(G).join('G');
+            w.MCL.addSvc(0, G); out.u0 = t(); w.MCL.setGrv(0, 0, '1L 1S'); out.u1 = t(); w.MCL.addSvc(0, G); out.dup = t() + '|' + /Pick all its sides/.test(toasts[toasts.length - 1]);
+            w.MCL.setGrv(0, 0, 'other'); w.MCL.setGrvOther(0, 0, 'mm', '300'); w.MCL.setGrvOther(0, 0, 'n', '2'); out.u2 = t(); w.MCL.setGrv(0, 0, ''); out.u3 = t();
+            const r = w.CLR.readClientSheet([['Part', 'Qty', 'Length', 'Width', 'Groove'], ['SIDE', 2, 873, 400, '1W']], { header: 0, map: { part: 0, qty: 1, length: 2, width: 3, groove: 4 } }).rows[0];
+            out.imp = [r.grooveLm, JSON.stringify(r.grooveN)].join('|');
+            return out;
+          } finally { w.MCL.setState(st); w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; w.showToast = t0; }
+        },
+        { l: 'Grooving1.75lm | GRV | Grooving (3mm width melamine) — 1L |  | ""', ls: 'Grooving2.55lm | GRV | Grooving (3mm width melamine) — 1L 1S |  | ""', wide: 'Grooving1.75lm | GRV | Grooving (3mm width melamine) — 1L |  | ""',
+          other: 'Router G1.8lm | GRV | Router Grooving — 300 mm × 1 |  | ""', two: 'Grooving1.75lm+Router G0.6lm | GRV | Grooving (3mm width melamine) — 1L; Router Grooving — 100 mm × 3 |  | ""',
+          long: true, plain: 'Grooving (3mm width melamine) — 1S', old: 'Grooving1.27lm | GRV | Grooving (3mm width melamine) |  | ""', flush: 'Flush Ha2pc',
+          none: ' | GRV | Grooving (3mm width melamine) |  | [{"service":"Grooving (3mm width melamine)","kind":"grv"}]', asks: true, set: '3.492|Grooving (3mm width melamine) — 2L|false|1',
+          u0: 'G', u1: 'G × 1L 1S', dup: 'G × 1L 1S|true', u2: 'G × 300mm(2)', u3: 'G', imp: '0.8|[0,1]' });
+      /* 2026-12-17: a quantity corrected in the analysis carries to the services of that row only. */
+      check('Quantity corrected in the analysis carries to its grooving, manual banding and holes',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), rp = w.renderProductionPage, pr = w.prodState.result, ps = w.prodState.summary, t0 = w.showToast, ew = w.prodSettings.ebtWastage;
+          try {
+            const toasts = []; w.showToast = (t) => toasts.push(t); w.renderProductionPage = () => {}; w.SERVICES.length = 0; w.prodSettings.ebtWastage = 0;
+            [["Cutting  MDF/PB/Plywood (4' x 8')", '/lm'], ['Edgebanding EVA', '/lm'], ['Grooving (3mm width melamine)', '/lm'], ['Manual Edgebanding EVA', '/lm'], ['Boring 35mm (Hinges)', 'hole'], ['Sanding', 'lm']].forEach(n => w.SERVICES.push({ name: n[0], unit: n[1], price: 40 }));
+            const P = (o) => Object.assign({ group: 'C1', part: 'SIDE', mat: 'Real White MDF 4x8 2F (18mm, Matte)', th: 18, emat: 'Black 1mmx22mm Edgeband', ebt: '4S', L: 1000, W: 500, qty: 2 }, o);
+            const sv = ['Grooving (3mm width melamine) × 1L', 'Manual Edgebanding EVA', 'Boring 35mm (Hinges) × 2 holes', 'Sanding × 3 lm'];
+            const a = w._cutListToAnalysis({ panels: [P({ svcs: sv }), P({ svcs: sv, part: 'SIDE' })] }, null); a.components = a.components.map(c => w._prodNormalizeComponent(c));
+            w.prodState.result = a; w._prodComponentFieldCorrected(0, 'qty', 5); const r = w.prodState.result;
+            const q = (n, l) => l.filter(x => x.service.indexOf(n) === 0).map(x => x.qty).join('/');
+            return { grv: q('Groov', r.extraServices), meb: q('Manual', r.extraServices), holes: q('Boring', r.holeSchedule), typed: q('Sanding', r.extraServices), onPart: q('Groov', r.components[0].services), tape: r._services.edgebandingByTape[0].lm, toast: toasts.length,
+              // an edge code corrected on the SECOND row must not touch the first row's manual banding
+              edge2: (w._prodComponentFieldCorrected(1, 'ebt', '2l'), q('Manual', r.extraServices)) };
+          } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; w.showToast = t0; w.prodSettings.ebtWastage = ew; }
+        },
+        { grv: '5/2', meb: '15/6', holes: '10/4', typed: '3/3', onPart: '5', tape: 21, toast: 1, edge2: '15/4' });
       /* 2026-12-16: a minimum charge can't be picked as a service in any list, and Versaboard takes its
          own edge banding rate while other boards keep the ordinary one. */
       check('Minimum charges are not pickable; Versaboard edge banding has its own rate',
@@ -9246,7 +9301,7 @@ const PROFILES = {
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.prodState.result = pr; w.prodState.summary = ps; w.renderProductionPage = rp; w.prodSettings.hgBaseM = b0; }
         },
         { w478: 9, longRemark: [3.36, ''], longShort: [2, ''], unbanded: [3.36, ''], unknownShort: [2, ''], unknownLong: [0, 'hg'], picked: [3, ''], website: [2, ''],
-          pc: [2, ''], pc2: [4, ''], lm: [0, 'lm'], lmN: [3.5, ''], box: [4, ''], boxZero: [0, ''], glued: [6, ''], min: [0, ''], hole: [0, 'hole'], groove: [0, 'lm'],
+          pc: [2, ''], pc2: [4, ''], lm: [0, 'lm'], lmN: [3.5, ''], box: [4, ''], boxZero: [0, ''], glued: [6, ''], min: [0, ''], hole: [0, 'hole'], groove: [0, 'grv'],
           confirm: [true, true, false, 3.5, 4], edgeAsked: [3.36, false],
           rule: 'Handgrab Intallation: \u20b150.00 covers one handgrab up to 1 m long. Over 1 m, the excess is charged at \u20b150.00 per metre. Example: 1.5 m = \u20b150.00 + 0.5 m \u00d7 \u20b150.00 = \u20b175.00.',
           setting: [3, ''] });

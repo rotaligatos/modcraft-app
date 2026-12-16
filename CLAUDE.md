@@ -15376,3 +15376,18 @@ Rommel asked what "Curved" meant and why only one Manual Edgebanding could be ad
 - Special cut with only corners given: the straight edges are banded by hand too and added. Job Order / PMES read "by hand: corners R27 ×4".
 - Measuring rule given to Rommel: follow the edge from where the straight side ends to where the next begins; a curved side comes out of Edges (4S → 1L 2S).
 - Still to ask the plant (Rommel): with rounded corners, is the whole outline banded by hand in one strip, or only the corners? It only decides whether staff also pick "All edges in Edges".
+
+## What was changed on 2026-12-17 (session 2 — grooving computes itself; quantity corrected in the analysis)
+Rommel approved the grooving proposal ("Build it").
+- Cutting list: a per-metre groove asks **where it runs**: 1L … 4S as in Edges, or **Other groove** = length in mm × how many, ONE piece. Computed × quantity. No default; not picked = flagged,
+  and the analysis asks the same question (`svcMissing` kind `grv`). `_grvParse` / `_grvCalc` / `_isLmGroove`. Chip text `… × 1L 1S`, `… × 300mm(2)`; an older `… × 2 lm` is still the row total.
+- Component `grooving` reads "Grooving (…) — 1L", so the Job Order and PMES show it with no PMES change. Several grooves on a piece are joined with "; ". Edges and tape never change.
+- Client list import: a groove column read as sides now gives the sides ("Grooving × 1L"), not a fixed metre figure, except on square pieces.
+- **Quantity corrected in the analysis** (`_svcQtyResync`): grooving, manual banding, holes and per-piece services of that row follow it; typed row totals (`tot`) stay, with a message. Rows are tied by `rowId`.
+- Fixed: `mebId` was the same on every row (wrong loop variable), so correcting an edge code could change the first row's manual banding. No saved quotation used it.
+- Flush Handle Groove stays per piece. What's new, Lami guide, scenario 24 (`tools/sim_trn24.mjs`), two smoke checks.
+
+# OPEN — added 2026-12-17
+- Next in Rommel's one-by-one review: **tapering**, then **special cut** (both still take a typed row total). Propose first; do not build before he approves.
+- He is to ask the team: does the back panel groove run the full height, and what does the typed "2" mean (W404, W437, W435, W362, W357)?
+- QT-W00000514 (locked 16 Dec, before the change): manual banding 2.51 lm and grooving 1.7 lm per row look typed for one door; row 1 has 2 doors. Not changed.
