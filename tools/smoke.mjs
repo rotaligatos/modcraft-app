@@ -9149,6 +9149,39 @@ const PROFILES = {
           special: '25/0/26.25 | MEB | Manual Edgebanding EVA — by hand: curve | ', high: true, blank: '[{"service":"Manual Edgebanding EVA","kind":"lm"}]', twice: '5/26.25/31.5', oldTotal: '6/0/6.3', corrected: '24/24',
           second: 'Manual Edgebanding EVA, Manual Edgebanding EVA × lm/pc', third: 'Manual Edgebanding EVA, Manual Edgebanding EVA × 0.4 lm/pc', n: 3,
           toasts: ['The first Manual Edgebanding alrea', 'This row already has Manual Edgeba', 'Handle Installation is already on '], pickCurve: 'Manual Edgebanding EVA × lm/pc', backToSide: 'Manual Edgebanding EVA × 1S' });
+      /* 2026-12-17: rounded corners by radius and count (R27, 4 corners): curve = R x 1.5708 each, and the
+         straight edges lose one R per banded side at each corner. Figures worked out by hand. */
+      check('Manual edge banding: rounded corners from R and the number of corners',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), ew = w.prodSettings.ebtWastage, rp = w.renderProductionPage, pr = w.prodState.result, ps = w.prodState.summary;
+          const st = JSON.parse(JSON.stringify(w.MCL.state()));
+          try {
+            w.renderProductionPage = () => {}; w.prodSettings.ebtWastage = 0; w.SERVICES.length = 0;
+            ["Cutting  MDF/PB/Plywood (4' x 8')", 'Edgebanding EVA', 'Manual Edgebanding EVA', 'Routeriing (Special Cut)'].forEach(n => w.SERVICES.push({ name: n, unit: 'lm', price: 40 }));
+            const M = 'Manual Edgebanding EVA', P = (o) => Object.assign({ group: 'C1', part: 'TOP', mat: 'Real White MDF 4x8 2F (18mm, Matte)', th: 18, emat: 'Black 1mmx22mm Edgeband', ebt: '4S', L: 1000, W: 500, qty: 10 }, o);
+            const run = (o) => { const a = w._cutListToAnalysis({ panels: [P(o)] }, null); a.components = a.components.map(c => w._prodNormalizeComponent(c)); const s = w.prodComputeServices(a.components, [], a.extraServices);
+              const jp = w._joBuild({ components: a.components, holeSchedule: [], extraServices: a.extraServices }, { joNumber: 'JO-1' }).parts[0];
+              return { a, f: a.components[0].reviewNote, v: [(s.extraServicesByName.find(x => x.service === M) || {}).qty || 0, s.edgebandingLM, +s.edgebandingByTape.reduce((t, x) => t + x.lm, 0).toFixed(2)].join('/') + ' ' + jp.route.filter(x => /EB/.test(x)).join('>') + ' ' + w._joWorkSvcs(jp).filter(x => /manual/i.test(x.service)).map(x => x.side).join(' + ') }; };
+            const out = {};
+            out.machine = run({ svcs: [M + ' × R27(4) lm/pc'] }).v;                         // 1.696 curve; 30 - 2.16 machine
+            const all = run({ svcs: [M, M + ' × R27(4) lm/pc'] }); out.allHand = all.v;       // 27.84 + 1.696
+            out.oneSide = run({ svcs: [M + ' × 1L', M + ' × R50(2) lm/pc'] }).v;           // by hand 10 - 2x50, machine 20 - 2x50
+            out.twoRadii = run({ svcs: [M + ' × 0.4+R27(3)+R50(1) lm/pc'] }).v;             // (0.4+0.12723+0.07854)x10; 30 - 2x(81+50)/100
+            out.oneLong = run({ ebt: '1L', svcs: [M + ' × R50(4) lm/pc'] }).v;               // only two corners touch the long side
+            out.special = run({ specialCut: 'SPECIAL CUT', svcs: [M + ' × R27(4) lm/pc'] }).v;
+            out.flags = [run({ svcs: [M + ' × R27() lm/pc', M] }).f, run({ svcs: [M + ' × R300(4) lm/pc'] }).f, all.f];
+            w.prodState.result = { components: all.a.components, extraServices: all.a.extraServices, holeSchedule: [] };
+            w._prodComponentFieldCorrected(0, 'ebt', '2l'); out.corrected = w.prodState.result._services.extraServicesByName[0].qty;   // 20 - 1.08 + 1.696
+            const S = w.MCL.state(); S.panels = [P({ svcs: [M] })]; const c = () => S.panels[0].svcs[0].replace(M, '').trim();
+            w.MCL.setMeb(0, 0, 'lm'); w.MCL.setCorner(0, 0, 0, 'r', '27'); out.t1 = c(); w.MCL.setCorner(0, 0, 0, 'n', '4'); w.MCL.setLm(0, 0, '0.4'); out.t2 = c();
+            w.MCL.addCorner(0, 0); w.MCL.setCorner(0, 0, 1, 'r', '50'); w.MCL.setCorner(0, 0, 1, 'n', '1'); w.MCL.setLm(0, 0, ''); out.t3 = c(); w.MCL.setMeb(0, 0, ''); out.t4 = S.panels[0].svcs[0];
+            return out;
+          } finally { w.MCL.setState(st); w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.prodSettings.ebtWastage = ew; w.renderProductionPage = rp; w.prodState.result = pr; w.prodState.summary = ps; }
+        },
+        { machine: '1.7/27.84/29.54 EBB>MEB corners R27 ×4', allHand: '29.54/0/29.54 MEB all edges + corners R27 ×4', oneSide: '10.57/19/29.57 EBB>MEB 1L + corners R50 ×2',
+          twoRadii: '6.06/27.38/33.44 EBB>MEB curve, corners R27 ×3, R50 ×1', oneLong: '3.14/9/12.14 EBB>MEB corners R50 ×4', special: '29.54/0/29.54 MEB corners R27 ×4 + all edges',
+          flags: ['', '"Manual Edgebanding EVA": R300 is bigger than half of this piece — check the radius', ''], corrected: 20.62,
+          t1: '× R27() lm/pc', t2: '× 0.4+R27(4) lm/pc', t3: '× R27(4)+R50(1) lm/pc', t4: 'Manual Edgebanding EVA' });
       /* 2026-12-16: a minimum charge can't be picked as a service in any list, and Versaboard takes its
          own edge banding rate while other boards keep the ordinary one. */
       check('Minimum charges are not pickable; Versaboard edge banding has its own rate',

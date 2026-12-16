@@ -15367,3 +15367,12 @@ Rommel asked what "Curved" meant and why only one Manual Edgebanding could be ad
 - `_mebCurveHigh` warns when the typed curve is much longer than one piece's outline. Read drawing fills the per-piece figure. PMES "By hand" lists every part ("1S + curve").
 - **Grooving: proposal given, Rommel has not reviewed it. Do NOT change grooving until he says so.** Proposal: pick the side (1L, 1S, 2L…), computed × quantity, or "Not full length" typed for one
   piece; no default; Job Order and PMES name the side. Evidence: W404 "2 lm" on all 21 rows, W445 and W493 typed for one piece. Then tapering, then special cut, one by one.
+
+## What was changed on 2026-12-17 (session — rounded corners on manual edge banding)
+"Curved or rounded edge" now has **R × number of corners** (up to 4 radii, "+ another R") and **Other curve** (lm of ONE piece, for a curved side or round cut-out).
+- Chip text `… × R27(4)+R50(1) lm/pc`, `… × 0.4+R27(4) lm/pc`; `_mebCurveParse` / `_mebCurveText`. Corner curve = R × 1.5708, × quantity. `splitServicesText` no longer splits "lm/pc".
+- Edges count up to the square corner, so `_cornerCut` takes one R off each banded side at each rounded corner, from the machine's or the hand share. Which corner is round is not stated: the ones
+  between two banded sides come first. Component field `roundCorners` (the cut is worked out when used, so correcting an edge code stays right).
+- Special cut with only corners given: the straight edges are banded by hand too and added. Job Order / PMES read "by hand: corners R27 ×4".
+- Measuring rule given to Rommel: follow the edge from where the straight side ends to where the next begins; a curved side comes out of Edges (4S → 1L 2S).
+- Still to ask the plant (Rommel): with rounded corners, is the whole outline banded by hand in one strip, or only the corners? It only decides whether staff also pick "All edges in Edges".
