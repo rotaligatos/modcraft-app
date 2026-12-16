@@ -15424,3 +15424,14 @@ became ₱150 (between 24 Sep and 11 Nov) that was ₱9,000 instead of ₱300 pe
   Vanity minifix 4 holes for 24 sets and no hinge boring, Work Space Table no minifix boring for 50 sets.
 - Then set the carcass prices to the template totals (carcass mode was used twice since October).
 - Tapering and special cut review still paused.
+
+## What was changed on 2026-12-17 (session 5 — five cabinet templates corrected; profitability checked)
+Data only (Sheet `CabinetTemplates` + Supabase), approved by Rommel, worked out from the reference sizes, his pictures and the shop standards. Existing quotations not changed.
+- Overhead 6mm back 1 → 0.22 (₱6,312.68) · Fridge Cabinet boards 3 → 1.2 (₱5,689.33) · Sink: plywood cutting 6.5, plywood edgebanding 5.5, pegs removed, screws/minifix as Kitchen Base (₱8,107.31) ·
+  Vanity: minifix holes 72 + 4 hinge holes (₱5,632.19) · Work Space Table: 150 minifix holes added, 6 hinge holes → Boring 8mm (Glider) (₱13,199.69). Plant still to check Sink and Work Space Table.
+- Profit check (app's own cost report, live settings, sample kitchen of 19 cabinets, materials billed): fabrication only 30.7% → 36.0%; with installation 58.8% → 60.5%. Sales per job fall 30% / 18%
+  (templates 25% / 15%, VAT 7% / 4%). The margin % did not fall with VAT because material cost is a % of price; in pesos the old report hid the extra VAT (it overstated material cost).
+- **Special Cut has no cost in Cost Breakdown**, so the report counts its whole price as cost. That hid the Overhead overcharge (it showed as low margin, not high profit).
+
+# OPEN — added 2026-12-17 (session 5)
+- The 12 overcharged quotations: still Rommel's decision. Set a cost for Special Cut in Cost Breakdown. Set carcass prices to the template totals.
