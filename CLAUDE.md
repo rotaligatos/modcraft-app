@@ -15341,3 +15341,19 @@ tape copied it. Nothing lost: QT-W00000508 billed the difference (71.29 cutting,
 - Special cut on that job: 0.54 lm for rounded corners on 48 pieces; if 0.24 was one piece it should be ~11.5 lm.
 - Grooving, tapering and special cut still take a typed total for the row, and many rows look typed for one piece (W474, W462, M262, W463, W411…). Not changed, Rommel not asked yet.
 - Rows typed too low on manual banding: W462, W451, W500, M262, W494, W476, C41, W464, M217, W440, W423, W416, W418. Some may be on purpose.
+
+## What was changed on 2026-12-16 (session 6 — every cutting-list service has a quantity; Handgrab Installation rule)
+QT-W00000478: 9 doors had Handgrab Installation on the row but none was billed (₱450, ₱495 with contingency). Only per-metre and per-hole services had a box; the rest
+got a warning that **Confirm correct** cleared without adding anything.
+- `_svcCountKind(name)` (from the price list's unit): hole / pc (1 per panel unless typed) / lm / sqm / total (0 = counted on another row) / hg / auto. Chip text: `× 2 pcs`, `× 3.5 lm`, `× 4 total`.
+- A service with no quantity rides on the component as `svcMissing`; the analysis asks for it (`_prodSvcMissingSet`) and Confirm or a field correction cannot clear it.
+- **Handgrab Installation (Rommel):** one price up to 1 m, the excess per metre at the same price. `_hgCalc`: edge = picked, else the remark ("HANDGRAB ON 1S"), else the one unbanded edge; asked only
+  if the piece is over 1 m. Limit = Settings › Designers Support › Handgrab Installation (`prodSettings.hgBaseM`, saved in `prodAllowances`). Rule shown on the ⓘ (`_svcRuleTip`) on the cutting list,
+  analysis summary, quotation lines, price list and Cost Breakdown; the text reads the live price and setting.
+- Per-piece "Flush Handle Groove" / "Routered Handgrab" no longer ask for metres. HPL Lamination on an HPL row = computed. Board Assembly over 25mm = computed.
+- The website does not offer Handgrab Installation, so nothing changed there. Training scenario 23, `tools/sim_trn23.mjs`, smoke check.
+
+# OPEN — added 2026-12-16 (session 6)
+- Quotations already made are NOT changed. Handgrab Installation unbilled: W478 (9 pcs, ₱450), W422 (90, ₱4,500), W448 (2, ₱100), all Final approved; W463 (11, ₱550), awaiting client. Before contingency, assuming
+  one handgrab per piece under 1 m; W422, W448 and W463 sizes not checked against the 1 m rule. Rommel to decide.
+- Also look unbilled, amounts unknown: Drawer box Assembly (W451, W462, W463, W495, W500), Board Assembly (M253, W485, W490, W492, W495), Lipping (W401).

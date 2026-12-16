@@ -2450,7 +2450,7 @@ const PROFILES = {
             w._applyAppSettings({ prodAllowances: { cutAllowance: 12, ebtWastage: 6 } });
             return { collected: out, applied: [w.prodSettings.cutAllowance, w.prodSettings.ebtWastage] };
           } finally { w.prodSettings.cutAllowance = saved.c; w.prodSettings.ebtWastage = saved.e; }
-        }, { collected: { cutAllowance: 7, ebtWastage: 4 }, applied: [12, 6] });
+        }, { collected: { hgBaseM: 1, cutAllowance: 7, ebtWastage: 4 }, applied: [12, 6] });
       /* 2026-09-26 — plant: a 2F board takes 2 HPL sheets and a 1F board 1; lamination is priced
          per board. Both used to be the panels' area in sqm against a per-piece price. */
       if (typeof window.prodBuildSummary === 'function' && typeof window.prodComputeBom === 'function')
@@ -9140,6 +9140,44 @@ const PROFILES = {
         },
         { mdf: 'Edgebanding EVA 6.3', versa: 'Edgebanding (versaboard) EVA 6.3', both: 'Edgebanding (versaboard) EVA 6.3 + Edgebanding EVA 6.3', summaryList: false, dl: false, noted: 1,
           kept: 'Cutting (minimum charge)', typedRefused: true, bomList: false });
+      /* 2026-12-16: Handgrab Installation never reached QT-W00000478 -- it had no quantity, and "Confirm
+         correct" cleared the only warning. One price up to 1 m, the excess per metre; nothing without a
+         quantity can be confirmed away. */
+      check('Cutting-list services always carry a quantity; handgrab = one price to 1 m, excess per metre',
+        () => {
+          const w = window, keep = w.SERVICES.slice(), pr = w.prodState.result, ps = w.prodState.summary, rp = w.renderProductionPage, b0 = w.prodSettings.hgBaseM;
+          try {
+            w.renderProductionPage = () => {}; w.prodSettings.hgBaseM = 1; w.SERVICES.length = 0;
+            const HG = 'Handgrab Intallation';
+            [[HG, 'piece', 50], ['Flush Handle Groove', '/pc', 50], ['Lipping', 'lm', 50], ['Drawer box Assembly', 'carcass', 300], ['Board Assembly', 'lm', 150], ['Handgrab Groove', '/lm', 25],
+             ['HPL Lamination (Plywood, 2 Face)', 'piece', 1790], ['Grooving (minimum charge)', 'min. charge', 400], ['Boring 35mm (Hinges)', 'hole', 10]].forEach(x => w.SERVICES.push({ name: x[0], unit: x[1], price: x[2] }));
+            const P = (o) => Object.assign({ group: 'Cabinet 1', part: 'Door', mat: 'Light Apple Tree MDF 4x8 2F (18mm, Stipple)', th: 18, emat: 'Tape 1mm', ebt: '2L 1S', remark: 'HANDGRAB ON 1S', qty: 2, L: 600, W: 376, svcs: [HG] }, o);
+            const run = (ps) => { const a = w._cutListToAnalysis({ panels: ps }, null); a.components = a.components.map(c => w._prodNormalizeComponent(c)); w.prodState.result = a;
+              const q = n => (w.prodComputeServices(a.components, a.holeSchedule, a.extraServices).extraServicesByName.find(x => x.service === n) || {}).qty || 0;
+              return { q, a, miss: a.components.flatMap(c => (c.svcMissing || []).map(m => m.kind)).join() }; };
+            // QT-W00000478's own five door rows: 9 pieces, all under 1 m.
+            const w478 = run([P({}), P({ qty: 1, L: 700, W: 600 }), P({ L: 700, W: 453 }), P({ L: 660, W: 398 }), P({ L: 660, W: 396 })]);
+            const one = (o) => { const r = run([P(o)]); return [r.q(HG), r.miss]; };
+            const S = (sv, o) => { const r = run([P(Object.assign({ svcs: [sv] }, o))]); return [r.q(sv.split(' \u00d7')[0]), r.miss]; };
+            const out = { w478: w478.q(HG), longRemark: one({ L: 1680, remark: 'HANDGRAB ON 1L' }), longShort: one({ L: 1680 }), unbanded: one({ L: 1680, W: 400, remark: '', ebt: '1L 2S' }),
+              unknownShort: one({ remark: '', ebt: '4S' }), unknownLong: one({ L: 1680, remark: '', ebt: '4S' }), picked: one({ L: 1500, svcs: [HG + ' \u00d7 1L'] }), website: one({ svcs: [HG + ' \u00d7 1 pcs'] }),
+              pc: S('Flush Handle Groove'), pc2: S('Flush Handle Groove \u00d7 2 pcs'), lm: S('Lipping'), lmN: S('Lipping \u00d7 3.5 lm'), box: S('Drawer box Assembly \u00d7 4 total'), boxZero: S('Drawer box Assembly \u00d7 0 total'),
+              glued: S('Board Assembly', { th: 36, L: 1000, W: 500 }), min: S('Grooving (minimum charge)'), hole: S('Boring 35mm (Hinges)'), groove: S('Handgrab Groove') };
+            // Confirm cannot skip it; typing the figure does it.
+            const m = run([P({ svcs: ['Lipping', 'Boring 35mm (Hinges)'] })]), c = m.a.components[0];
+            w._prodConfirmComponentReview(0); const held = c.needsReview; w._prodComponentFieldCorrected(0, 'ebt', '4s'); const held2 = c.needsReview;
+            w._prodSvcMissingSet(0, 0, '3.5'); w._prodSvcMissingSet(0, 0, '2');
+            out.confirm = [held, held2, c.needsReview, m.q('Lipping'), w.prodState.result._services.holeCount];
+            const l = run([P({ L: 1680, remark: '', ebt: '4S' })]); w._prodSvcMissingSet(0, 0, 'L'); out.edgeAsked = [l.q(HG), l.a.components[0].needsReview];
+            out.rule = w._svcRuleText(HG, 50); w.prodSettings.hgBaseM = 1.2; out.setting = one({ L: 1700, remark: 'HANDGRAB ON 1L' });
+            return out;
+          } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.prodState.result = pr; w.prodState.summary = ps; w.renderProductionPage = rp; w.prodSettings.hgBaseM = b0; }
+        },
+        { w478: 9, longRemark: [3.36, ''], longShort: [2, ''], unbanded: [3.36, ''], unknownShort: [2, ''], unknownLong: [0, 'hg'], picked: [3, ''], website: [2, ''],
+          pc: [2, ''], pc2: [4, ''], lm: [0, 'lm'], lmN: [3.5, ''], box: [4, ''], boxZero: [0, ''], glued: [6, ''], min: [0, ''], hole: [0, 'hole'], groove: [0, 'lm'],
+          confirm: [true, true, false, 3.5, 4], edgeAsked: [3.36, false],
+          rule: 'Handgrab Intallation: \u20b150.00 covers one handgrab up to 1 m long. Over 1 m, the excess is charged at \u20b150.00 per metre. Example: 1.5 m = \u20b150.00 + 0.5 m \u00d7 \u20b150.00 = \u20b175.00.',
+          setting: [3, ''] });
       /* 2026-12-16: cutting and edge banding are computed from the row, so they are not offered as an
          additional service, and one left on an older list never asks to be added by hand. */
       check('Cutting list: Cutting/Edgebanding not offered as additional services, and an old chip is not asked for twice',
@@ -9154,7 +9192,7 @@ const PROFILES = {
               th: 18, qty: 2, L: 2300, W: 680, ebt: ebt, emat: 'White 1mm x 22mm Edgeband', svcs }] }, null).components[0];
             const c1 = row(['Cutting  MDF/PB/Plywood (4\' x 8\')', 'Edgebanding EVA'], '4S'), c2 = row(['Edgebanding EVA'], ''), c3 = row(['Sanding'], '4S');
             return { offered: offered.join('|'), oldChipFlagged: !!c1.needsReview, noEdgeCodeFlagged: /no edge code/.test(c2.reviewNote || ''),
-              otherStillFlagged: /add it by hand/.test(c3.reviewNote || '') };
+              otherStillFlagged: !!c3.needsReview && (c3.svcMissing || []).map(x => x.service + ':' + x.kind).join() === 'Sanding:total' };
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); if (p) p.innerHTML = html; }
         },
         { offered: 'Manual Edgebanding EVA|Cutting List Preparation|EBT Cutting|Boring 35mm (Hinges)', oldChipFlagged: false, noEdgeCodeFlagged: true, otherStillFlagged: true });
