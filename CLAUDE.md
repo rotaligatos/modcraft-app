@@ -15357,3 +15357,13 @@ got a warning that **Confirm correct** cleared without adding anything.
 - Quotations already made are NOT changed. Handgrab Installation unbilled: W478 (9 pcs, ₱450), W422 (90, ₱4,500), W448 (2, ₱100), all Final approved; W463 (11, ₱550), awaiting client. Before contingency, assuming
   one handgrab per piece under 1 m; W422, W448 and W463 sizes not checked against the 1 m rule. Rommel to decide.
 - Also look unbilled, amounts unknown: Drawer box Assembly (W451, W462, W463, W495, W500), Board Assembly (M253, W485, W490, W492, W495), Lipping (W401).
+
+## What was changed on 2026-12-16 (session 7 — manual edge banding: curves per piece, a second one for a curve)
+Rommel asked what "Curved" meant and why only one Manual Edgebanding could be added (a second was refused without a word).
+- The choice is now **Curved or rounded edge**; its length is typed for ONE piece and multiplied by the quantity. Chip text `… × 1.2 lm/pc`. An older list's `… × 6 lm` is still the
+  row total ("Typed total for the row"). ⚠ Never read `lm/pc` as a total: a plain `lm\b` pattern matches both.
+- A row can hold one for straight edges and one for a curve, never two for the same edges (`addSvc`; the converter also flags a second straight one). Adding any other service twice says so.
+- A curve alone on an ordinary piece is on top of the machine banding (`manualPart:'add'`, EBB>MEB), tape included; `manualCurveLm` on the component. On a special cut the length is the whole banded outline.
+- `_mebCurveHigh` warns when the typed curve is much longer than one piece's outline. Read drawing fills the per-piece figure. PMES "By hand" lists every part ("1S + curve").
+- **Grooving: proposal given, Rommel has not reviewed it. Do NOT change grooving until he says so.** Proposal: pick the side (1L, 1S, 2L…), computed × quantity, or "Not full length" typed for one
+  piece; no default; Job Order and PMES name the side. Evidence: W404 "2 lm" on all 21 rows, W445 and W493 typed for one piece. Then tapering, then special cut, one by one.
