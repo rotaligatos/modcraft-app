@@ -9668,6 +9668,15 @@ const PROFILES = {
             finds: (_svcByExactName('CURVE') || {}).name, clash: Object.keys(SVC_RENAMES).length === before };
         } finally { dbTemplates = keep.t; SERVICES = keep.sv; dbServices = keep.ds; SERVICE_CAPACITY = keep.c; SVC_RENAMES = keep.r; MIN_CHARGE_EXCL = keep.m; _tplRenamePending = keep.p; window.logActivity = keep.log; window.showToast = keep.toast; TPL_ACCEPTED = keep.acc; }
       }, { lines: 'Extra Special,Extra Special', cost: 7, old: true, excl: true, finds: 'Extra Special', clash: true });
+      if (typeof window._noPriceRows === 'function') check('An item with no price is named, unless it is free, has no quantity, or the account is not charged for it', () => {
+        const keep = { sv: SERVICES, fm: qFabMode, ch: qChargeMatHw };
+        try {
+          SERVICES = [{ name: 'Cut', unit: 'lm', price: 10 }, { name: 'New', unit: 'pc', price: 0 }]; qFabMode = 'services';
+          const a = [{ name: 'K', matItems: [{ name: 'Board', qty: 2, price: 0 }, { name: 'Ok', qty: 1, price: 5 }, { name: 'None', qty: 0, price: 0 }], hwItems: [{ name: 'Hinge', qty: 1, price: 0, free: 'Hinge' }, { name: 'Other', qty: 1, price: 0, free: 'Hinge' }], svcItems: [{ svcIdx: 0, qty: 1 }, { svcIdx: 1, qty: 1 }], outsourceMaterials: [{ name: 'Ply', qty: 1, price: 0 }] }];
+          qChargeMatHw = true; const on = _noPriceRows(a).join('|'); qChargeMatHw = false; const off = _noPriceRows(a).join('|');
+          return { on, off };
+        } finally { SERVICES = keep.sv; qFabMode = keep.fm; qChargeMatHw = keep.ch; }
+      }, { on: 'Board (K)|Other (K)|New (K)|Ply (K)', off: 'New (K)|Ply (K)' });
       return out;
     }
   },

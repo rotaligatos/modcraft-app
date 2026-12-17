@@ -15495,4 +15495,11 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - Renamed in the Google Sheet: cannot be told from a new item. Its template line shows "Not in the price list"; picking the new name asks once (`_tplAskRenamed`) and updates everything. Materials can only be renamed this way.
 - `SVC_RENAMES` (was `_SVC_RENAMED`; CONFIG `svcRenames`) maps old service names to the current one for saved lists, Excel templates, website orders and older BOM lines. Use `_svcByExactName` / `_svcNowName`. The website still shows its own fixed names; its orders resolve here.
 - A name already used by another item is not treated as a rename. Issued documents keep the name they were made with.
-- Part three (clear "no price yet" instead of P0) is NOT built.
+- Part three is in session 13.
+
+## What was changed on 2026-12-17 (session 13 — "No price yet" instead of a silent P0: part three, the plan is complete)
+- A line with no price says so (`_npState`, `_npBox`, filled by `_npRefresh` after each recalculation), on both stages and all modes. The bottom bar counts them, the Lock question and the Final's Lock window list them
+  (`_noPriceOf(fq)`), and locking with any left writes them in the activity log. Never blocked.
+- `row.free` = the item's own name when staff click "It is free or client-supplied"; picking another item asks again. Materials and hardware the account is not charged for, and lines with quantity 0, are not counted.
+- Settings: template lines read "No price yet" (issue kind `noprice`) and are counted; Carcass pricing says it for a type with no price. The price list had no P0 service or hardware and 92 P0 materials when checked.
+- Found while checking, NOT changed: QT-M00000266 (Black 2mm edgeband x9, Bologna Walnut MDF 6x8, Raw 6mm MDF 6x8) and QT-C00000072 (Warm White MDF x9) are client-approved with those lines at P0, while the price list has prices for them.
