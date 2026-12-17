@@ -1985,7 +1985,7 @@ function simUndoRpc(fn, a){
         SIM.job_events.push({ id: newId(), job_id: j.id, event_type: 'undo', notes: `↩ ${lbl('delivery', r.from_status)} undone — back to ${lbl('delivery', r.back_to)}. Asked by ${r.requested_name}: ${r.reason}. Approved by ${who}`, created_at: now, actor_name: who, actor_role: me.role });
       } else { const v = SIM.pk_visits.find(x => x.id === r.visit_id);
         if (r.from_status === 'notified') Object.assign(v, { status: 'waiting', notified_at: null, notified_name: null });
-        if (r.from_status === 'accepted') Object.assign(v, { status: 'notified', accepted_at: null, accepted_name: null });
+        if (r.from_status === 'accepted') Object.assign(v, { status: 'notified', accepted_at: null, accepted_name: null, review: null, back_lines: null, back_at: null, back_name: null, fixed_at: null, fixed_name: null });
         if (r.from_status === 'ready') Object.assign(v, { status: 'accepted', ready_at: null, ready_name: null });
         if (r.from_status === 'done' && r.lines){
           v.short_note = [v.short_note, `Put back: ${r.lines_text || '—'} — ${r.reason}`].filter(Boolean).join('; ').slice(0, 1000);
@@ -3411,12 +3411,26 @@ function simPickupRpc(fn, a){
       const vos = SIM.pk_visit_orders.filter(x => x.visit_id === v.id), s = a.p_step;
       if (s === 'notify'){ if (!can('sales_support')) return fail('Only Sales Support can notify the warehouse.'); if (vos.some(x => !x.si_no)) return fail('Enter the SI number for every SO first.');
         Object.assign(v, { status: 'notified', notified_at: v.notified_at || now, notified_name: who }); }
-      else if (s === 'accept'){ if (!can('warehouse')) return fail('Only the warehouse can accept the SI.'); if (!v.notified_at) return fail('Sales Support hasn’t sent the SI yet.');
+      else if (s === 'accept'){ if (!can('warehouse')) return fail('Only the warehouse can accept the SI.'); if (!v.notified_at) return fail('Sales Support hasn’t entered the SI yet.');
         Object.assign(v, { status: 'accepted', accepted_at: v.accepted_at || now, accepted_name: who }); }
-      else if (s === 'ready'){ if (!can('warehouse')) return fail('Only the warehouse can mark the order ready.'); if (!v.accepted_at) return fail('Accept the SI first.');
-        Object.assign(v, { status: 'ready', ready_at: v.ready_at || now, ready_name: who }); }
+      else if (['ready', 'send_back', 'fixed'].includes(s)){   // same rules as pk_review_step
+        const rl = vos.flatMap(vo => { const o = O(vo.order_id); return (o.lines || []).filter(l => l.want && pkLeft(l) > 0).map(l => ({ o, l })); }), inp = a.p_taken || {};
+        if (s === 'ready'){ if (!can('logistics')) return fail('Only Logistics can confirm it is ready for loading — they check the items at dispatch.'); if (!v.accepted_at) return fail('The warehouse hasn’t received the SI yet.');
+          if (v.status !== 'accepted') return fail(`${v.label} is already ready for loading.`); if (v.back_lines) return fail('Sent back to the warehouse — wait until they mark it fixed.');
+          const miss = rl.find(r => !(inp[r.o.id] && inp[r.o.id][r.l.i])); if (miss) return fail(`Tick “${miss.l.desc}” (${miss.o.so_no}) after you see it at dispatch — or send it back.`);
+          Object.assign(v, { status: 'ready', ready_at: v.ready_at || now, ready_name: who, review: inp }); }
+        else if (s === 'send_back'){ if (!can('logistics')) return fail('Only Logistics can send items back to the warehouse.'); if (v.status !== 'accepted') return fail('Only an order the warehouse has received can be sent back.');
+          if (v.back_lines) return fail('Already sent back — wait until the warehouse marks it fixed.');
+          const okm = JSON.parse(JSON.stringify(inp.ok || {})), back = [];
+          for (const b of inp.back || []){ const r = rl.find(x => x.o.id === b.o && Number(x.l.i) === Number(b.i)); if (!r) return fail('That item is not on this queue number.');
+            if (!['short','wrong','damaged'].includes(b.kind)) return fail(`Pick short, wrong or damaged for “${r.l.desc}”.`); if (!String(b.why || '').trim()) return fail(`Say what is wrong with “${r.l.desc}”.`);
+            back.push({ o: r.o.id, so: r.o.so_no, i: r.l.i, desc: r.l.desc, qty: pkPlan(r.l), kind: b.kind, why: String(b.why).trim() }); if (okm[r.o.id]) delete okm[r.o.id][r.l.i]; }
+          if (!back.length) return fail('Pick at least one item to send back.');
+          Object.assign(v, { review: okm, back_lines: back, back_at: now, back_name: who, back_count: (v.back_count || 0) + 1, fixed_at: null, fixed_name: null }); }
+        else { if (!can('warehouse')) return fail('Only the warehouse can mark it fixed.'); if (!v.back_lines) return fail(`Nothing was sent back on ${v.label}.`);
+          Object.assign(v, { back_lines: null, fixed_at: now, fixed_name: who }); } }
       else if (s === 'loaded'){
-        if (!can('logistics')) return fail('Only Logistics can release the items.'); if (!v.ready_at) return fail('The warehouse hasn’t marked it ready yet.');
+        if (!can('logistics')) return fail('Only Logistics can release the items.'); if (!v.ready_at) return fail('Logistics hasn’t confirmed it ready for loading yet.');
         const HD = (a.p_taken || {})._hold || {}, WD = (a.p_taken || {})._why || {}, only = Object.keys(HD).length + Object.keys(WD).length > 0 && !Object.entries(a.p_taken).some(([k, x]) => k[0] !== '_' && Object.values(x).some(q => q > 0));
         if (!((a.p_photos || []).length >= 3 && a.p_photos.length <= 5) && !(only && !(a.p_photos || []).length)) return fail('Take 3 to 5 photos of the loaded items.');
         const short = [];
@@ -3529,7 +3543,7 @@ const PKS = {
     { id: 'pk-wh', as: 'pwh', el: () => document.querySelector(`#pkm-body [data-pkm=allprep][data-id="${prPk(so)?.id}"]`)?.closest('.pkm-row'), free: true, done: () => !!prPk(so)?.prepared_at,
       say: T('You are the **Warehouse**. Under **To prepare**, get the items out and tap **✓ All prepared** (or **Tick items** for part).',
              'Ikaw ang **Warehouse**. Sa **To prepare**, ilabas ang items at i-tap ang **✓ All prepared** (o **Tick items** kung iilan lang).'),
-      why: T('Prepared before the client arrives = one tap later (“Accept & ready”), and the client waits less.', 'Kapag prepared na bago dumating ang client, isang tap na lang mamaya (“Accept & ready”), at mas maikli ang hintay.') },
+      why: T('Prepared before the client arrives = the items go to dispatch right after the SI, and the client waits less.', 'Kapag prepared na bago dumating ang client, diretso sa dispatch ang items pagdating ng SI, at mas maikli ang hintay.') },
   ],
   arrive: so => [
     { id: 'pk-tick', as: 'pss', el: () => document.querySelector(`.pk-sel[value="${prPk(so)?.id}"]`)?.closest('.pkm-row'), done: () => !!document.querySelector(`.pk-sel[value="${prPk(so)?.id}"]:checked`),
@@ -3542,9 +3556,16 @@ const PKS = {
     { id: 'pk-si2', el: '#overlay .modal', free: true, done: () => prPkV(so)?.status === 'notified',
       say: T('Type the SI number from Odoo (practice: any, e.g. **SI 1001**), then **Save SI & notify warehouse**.', 'I-type ang SI number galing Odoo (practice: kahit ano, hal. **SI 1001**), tapos **Save SI & notify warehouse**.') },
   ],
-  whAccept: so => ({ id: 'pk-acc', as: 'pwh', el: () => document.querySelector(`#pkm-body [data-pkm=acceptready][data-id="${prPkV(so)?.id}"], #pkm-body [data-pkm=accept][data-id="${prPkV(so)?.id}"]`), done: () => prPkV(so)?.status === 'ready',
-    say: T('Back as the **Warehouse**: the SI arrived. It’s all prepared, so tap **✓ Accept & ready** — one tap.', 'Balik bilang **Warehouse**: dumating na ang SI. Prepared na lahat kaya i-tap ang **✓ Accept & ready** — isang tap lang.'),
-    why: T('Not all prepared? Tap **Accept SI**, get the rest out, then **Ready for loading**. Logistics is told when it’s ready.', 'Hindi pa prepared lahat? I-tap ang **Accept SI**, ilabas ang natira, tapos **Ready for loading**. Sasabihan ang Logistics kapag ready na.') }),
+  whAccept: so => ({ id: 'pk-acc', as: 'pwh', el: () => document.querySelector(`#pkm-body [data-pkm=accept][data-id="${prPkV(so)?.id}"]`), done: () => prPkV(so)?.status === 'accepted',
+    say: T('Back as the **Warehouse**: the SI reached you. Tap **✓ SI received**, then bring the items to dispatch.', 'Balik bilang **Warehouse**: natanggap mo na ang SI. I-tap ang **✓ SI received**, tapos dalhin ang items sa dispatch.'),
+    why: T('Sales Support’s time stops here and yours starts. Yours runs until Logistics confirms the items at dispatch.', 'Dito titigil ang oras ng Sales Support at magsisimula ang sa iyo. Tatakbo ito hanggang i-confirm ng Logistics ang items sa dispatch.') }),
+  review: so => [
+    { id: 'pk-rv', as: 'plg', el: () => document.querySelector(`#pkm-body [data-pkm=review][data-id="${prPkV(so)?.id}"]`), done: () => !!$('pkr-t'),
+      say: T('You are **Logistics**. Under **To review at dispatch**, tap **Check items**.', 'Ikaw ang **Logistics**. Sa **To review at dispatch**, i-tap ang **Check items**.') },
+    { id: 'pk-rv2', el: '#overlay .modal', free: true, done: () => prPkV(so)?.status === 'ready',
+      say: T('Look at each item at dispatch and tick **✓ OK** on every line. When all are ticked, tap **✓ Prepared – ready for loading**.', 'Tingnan ang bawat item sa dispatch at i-tick ang **✓ OK** sa bawat linya. Kapag naka-tick na lahat, i-tap ang **✓ Prepared – ready for loading**.'),
+      why: T('There is no “tick all”: each item is really seen. The warehouse’s time stops here.', 'Walang “tick all”: talagang nakikita ang bawat item. Dito titigil ang oras ng warehouse.') },
+  ],
   load: so => [
     { id: 'pk-lg', as: 'plg', el: () => document.querySelector(`#pkm-body [data-pkm=load][data-id="${prPkV(so)?.id}"]`), done: () => !!$('pkl-go'),
       say: T('You are **Logistics**. Under **Ready to load**, tap **Load & photos**.', 'Ikaw ang **Logistics**. Sa **Ready to load**, i-tap ang **Load & photos**.') },
@@ -3557,7 +3578,7 @@ PR_SC.push(
   { id: 'p-e2e', mode: 'pickup', who: ['pss','pwh','plg'], mins: 8,
     title: T('Full pick-up, start to finish', 'Buong pick-up, simula hanggang dulo'), desc: T('Sales Support → Warehouse → Sales Support → Warehouse → Logistics.', 'Sales Support → Warehouse → Sales Support → Warehouse → Logistics.'),
     seed: () => { PR.tk = { so: 'S80001', client: 'Sample: Mendoza Cabinets', items: prItems(['board','edge','hinge']) }; },
-    steps: () => [...PKS.ssPaste(PR.tk), ...PKS.whPrep('S80001'), ...PKS.arrive('S80001'), PKS.whAccept('S80001'), ...PKS.load('S80001'),
+    steps: () => [...PKS.ssPaste(PR.tk), ...PKS.whPrep('S80001'), ...PKS.arrive('S80001'), PKS.whAccept('S80001'), ...PKS.review('S80001'), ...PKS.load('S80001'),
       { id: 'pk-end', next: true, el: () => [...document.querySelectorAll('#pkm-body .pkm-row')].find(r => r.textContent.includes(prPkV('S80001')?.label || '§')),
         say: () => T(`Released in **${prPkV('S80001')?.per_so ?? '—'} min**. **Dashboard → Report** shows how many were served within the target.`, `Na-release sa loob ng **${prPkV('S80001')?.per_so ?? '—'} min**. Makikita sa **Dashboard → Report** kung ilan ang pasok sa target.`) }] },
   { id: 'p-ss-partial', mode: 'pickup', who: ['pss'], mins: 3,
@@ -3615,15 +3636,16 @@ PR_SC.push(
       { id: 'pm-done', el: () => [...document.querySelectorAll('#pkm-body .pkm-row')].find(r => r.textContent.includes('S80005') && /rebooked/.test(r.textContent)), next: true,
         say: T('It now shows **rebooked** — still listed until the client actually picks it up.', 'Naka-**rebooked** na — nakalista pa rin hangga’t hindi talaga nakukuha ng client.') }] },
   { id: 'p-wh', mode: 'pickup', who: ['pwh'], mins: 3,
-    title: T('Warehouse: prepare and accept the SI', 'Warehouse: maghanda at tanggapin ang SI'), desc: T('Prepare ahead; accept & ready in one tap.', 'Maghanda nang maaga; accept & ready sa isang tap.'),
+    title: T('Warehouse: prepare and receive the SI', 'Warehouse: maghanda at tanggapin ang SI'), desc: T('Prepare ahead; tap SI received when the SI reaches you.', 'Maghanda nang maaga; i-tap ang SI received pagdating ng SI.'),
     seed: () => { const a = prPkOrder({ so: 'S80006', client: 'Sample: Cruz Kitchens' }), b = prPkOrder({ so: 'S80007', client: 'Sample: Del Rosario', items: prItems(['edge','handle']) });
       b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
       const v = { id: newId(), site: 'plant1', company: PR.ctx.co, series: 'C', queue_day: PR.ctx.today, queue_no: 1, label: 'P1-001', client_name: b.client_name, courier: false, is_balance: false, counted: true, walkin: false,
         status: 'notified', arrived_at: new Date(Date.now() - 4 * 60000).toISOString(), arrived_name: 'Sales Support (sample)', notified_at: new Date(Date.now() - 2 * 60000).toISOString(), so_count: 1, photo_urls: [] };
       SIM.pk_orders = [a, b]; SIM.pk_visits = [v]; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 2001', taken: [], counted: true }]; },
     steps: () => [
-      { id: 'pw-acc', as: 'pwh', el: () => document.querySelector('#pkm-body [data-pkm=acceptready]'), done: () => prPkV('S80007')?.status === 'ready',
-        say: T('You are the **Warehouse**. **P1-001** is at the counter and its SI arrived. Everything was prepared ahead, so tap **✓ Accept & ready**.', 'Ikaw ang **Warehouse**. Nasa counter ang **P1-001** at dumating na ang SI. Prepared na lahat kaya i-tap ang **✓ Accept & ready**.') },
+      { id: 'pw-acc', as: 'pwh', el: () => document.querySelector('#pkm-body [data-pkm=accept]'), done: () => prPkV('S80007')?.status === 'accepted',
+        say: T('You are the **Warehouse**. **P1-001** is at the counter and its SI reached you. Tap **✓ SI received**, then bring the items to dispatch.', 'Ikaw ang **Warehouse**. Nasa counter ang **P1-001** at natanggap mo na ang SI. I-tap ang **✓ SI received**, tapos dalhin ang items sa dispatch.'),
+        why: T('Sales Support’s time stops here and yours starts. It runs until Logistics checks the items at dispatch and confirms them ready.', 'Dito titigil ang oras ng Sales Support at magsisimula ang sa iyo. Tatakbo ito hanggang i-check ng Logistics ang items sa dispatch at i-confirm na ready.') },
       { id: 'pw-prep', el: () => document.querySelector(`#pkm-body [data-pkm=prep][data-id="${prPk('S80006')?.id}"]`), done: () => !!document.querySelector('#overlay .pk-p'),
         say: T('Next client: S80006 comes later today. Tap **Tick items** to prepare it line by line.', 'Susunod na client: mamaya pa ang S80006. I-tap ang **Tick items** para ihanda isa-isa.') },
       { id: 'pw-prep2', el: '#overlay .modal', free: true, done: () => !!prPk('S80006')?.prepared_at,
@@ -3637,6 +3659,24 @@ PR_SC.push(
       SIM.pk_orders = [b]; SIM.pk_visits = [v]; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 2002', taken: [], counted: true }]; },
     steps: () => [...PKS.load('S80008').map((s, i) => i === 0 ? { ...s, say: T('You are **Logistics**. **P1-002** is ready. Tap **Load & photos**.', 'Ikaw ang **Logistics**. Ready na ang **P1-002**. I-tap ang **Load & photos**.') } : s),
       { id: 'pl-end', next: true, say: T('Released. If anything wasn’t loaded, the SO now shows as a **balance**.', 'Na-release na. Kung may hindi naisakay, **balance** na ang SO.') }] },
+  { id: 'p-sendback', mode: 'pickup', who: ['plg','pwh'], mins: 3,
+    title: T('Logistics sends an item back to the warehouse', 'Ibinalik ng Logistics ang item sa warehouse'), desc: T('Check at dispatch, send back a short line, warehouse fixes it, Logistics confirms.', 'I-check sa dispatch, ibalik ang kulang, aayusin ng warehouse, ico-confirm ng Logistics.'),
+    seed: () => { const b = prPkOrder({ so: 'S80051', client: 'Sample: Bautista Builders', items: prItems(['board','edge']) }); b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
+      const v = { id: newId(), site: 'plant1', company: PR.ctx.co, series: 'C', queue_day: PR.ctx.today, queue_no: 5, label: 'P1-005', client_name: b.client_name, courier: false, is_balance: false, counted: true, walkin: false,
+        status: 'accepted', arrived_at: new Date(Date.now() - 8 * 60000).toISOString(), arrived_name: 'Sales Support (sample)', notified_at: new Date(Date.now() - 6 * 60000).toISOString(), accepted_at: new Date(Date.now() - 4 * 60000).toISOString(), accepted_name: 'Warehouse (sample)', so_count: 1, photo_urls: [] };
+      SIM.pk_orders = [b]; SIM.pk_visits = [v]; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 2005', taken: [], counted: true }]; },
+    steps: () => [
+      { ...PKS.review('S80051')[0], say: T('You are **Logistics**. The warehouse received the SI for **P1-005**. Under **To review at dispatch**, tap **Check items**.', 'Ikaw ang **Logistics**. Natanggap na ng warehouse ang SI ng **P1-005**. Sa **To review at dispatch**, i-tap ang **Check items**.') },
+      { id: 'psb-back', el: '#overlay .modal', free: true, done: () => !!prPkV('S80051')?.back_lines,
+        say: T('The edge band is short. Tick **✓ OK** on the boards. On the edge band pick **Short**, type why (e.g. **only 2 rolls**), then **↩ Send back to warehouse**.', 'Kulang ang edge band. I-tick ang **✓ OK** sa boards. Sa edge band piliin ang **Short**, i-type ang dahilan (hal. **2 rolls lang**), tapos **↩ Send back to warehouse**.'),
+        why: T('The clock goes back to the warehouse. The boards you ticked stay ticked.', 'Babalik sa warehouse ang oras. Mananatiling naka-tick ang boards.') },
+      { id: 'psb-fix', as: 'pwh', el: () => document.querySelector(`#pkm-body [data-pkm=fixed][data-id="${prPkV('S80051')?.id}"]`), done: () => !prPkV('S80051')?.back_lines,
+        say: T('You are the **Warehouse**. Under **Sent back by Logistics** you see what is short. Bring the rest to dispatch, then tap **Fixed – back to Logistics**.', 'Ikaw ang **Warehouse**. Sa **Sent back by Logistics** makikita ang kulang. Dalhin ang natira sa dispatch, tapos i-tap ang **Fixed – back to Logistics**.') },
+      { id: 'psb-rv', as: 'plg', el: () => document.querySelector(`#pkm-body [data-pkm=review][data-id="${prPkV('S80051')?.id}"]`), done: () => !!$('pkr-t'),
+        say: T('Back as **Logistics**: tap **Check items** again.', 'Balik bilang **Logistics**: i-tap ulit ang **Check items**.') },
+      { id: 'psb-ok', el: '#overlay .modal', free: true, done: () => prPkV('S80051')?.status === 'ready',
+        say: T('The boards are still ticked. Tick the edge band, then **✓ Prepared – ready for loading**.', 'Naka-tick pa ang boards. I-tick ang edge band, tapos **✓ Prepared – ready for loading**.') },
+      { id: 'psb-end', next: true, say: T('Ready for loading. The warehouse’s time ran until now; Logistics’ time starts.', 'Ready for loading na. Hanggang ngayon ang oras ng warehouse; magsisimula na ang sa Logistics.') }] },
   { id: 'p-hold', mode: 'pickup', who: ['plg'], mins: 4,
     title: T('Slab at Steintek, component being inspected', 'Slab sa Steintek, component na ini-inspect'), desc: T('Stop the clock, keep the SO open, close it when the item is really loaded.', 'Itigil ang oras, bukas pa ang SO, isara kapag naisakay na talaga.'),
     seed: () => { const b = prPkOrder({ so: 'S80041', client: 'Sample: Villanueva Homes', items: prItems(['board','slab','mssi']) }); b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
@@ -3654,18 +3694,19 @@ PR_SC.push(
       { id: 'ph-insp2', el: '#overlay .modal', free: true, done: () => prPk('S80041')?.status === 'done', say: T('Add 3 photos, then **Loaded**.', 'Maglagay ng 3 photo, tapos **Loaded**.') },
       { id: 'ph-end', next: true, say: T('Nothing is left, so **S80041** is now closed. The waiting time is in the Report, apart from the promptness minutes.', 'Wala nang natira, kaya **sarado na ang S80041**. Nasa Report ang tagal ng paghihintay, hiwalay sa promptness.') }] },
   { id: 'p-annex', mode: 'pickup', who: ['pwl'], mins: 3,
-    title: T('Annex: Warehouse and Logistics in one person', 'Annex: Warehouse at Logistics sa iisang tao'), desc: T('Accept & ready as Warehouse, then load and release as Logistics.', 'Accept & ready bilang Warehouse, tapos magkarga at mag-release bilang Logistics.'),
+    title: T('Annex: Warehouse and Logistics in one person', 'Annex: Warehouse at Logistics sa iisang tao'), desc: T('Receive the SI as Warehouse, then check, load and release as Logistics.', 'Tanggapin ang SI bilang Warehouse, tapos i-check, ikarga at i-release bilang Logistics.'),
     seed: () => { const b = prPkOrder({ so: 'S80031', client: 'Sample: Aquino Interiors', items: prItems(['board','edge']), x: { site: 'annex' } }); b.lines.forEach(l => { l.prep = true; }); b.prepared_at = new Date().toISOString(); b.status = 'in_queue';
       const v = { id: newId(), site: 'annex', company: PR.ctx.co, series: 'C', queue_day: PR.ctx.today, queue_no: 1, label: 'AX-001', client_name: b.client_name, courier: false, is_balance: false, counted: true, walkin: false,
         status: 'notified', arrived_at: new Date(Date.now() - 4 * 60000).toISOString(), arrived_name: 'Sales Support (sample)', notified_at: new Date(Date.now() - 2 * 60000).toISOString(), so_count: 1, photo_urls: [] };
       SIM.pk_orders = [b]; SIM.pk_visits = [v]; SIM.pk_visit_orders = [{ visit_id: v.id, order_id: b.id, si_no: 'SI 3001', taken: [], counted: true }]; },
     steps: () => [
-      { id: 'pa-acc', as: 'pwl', el: () => document.querySelector('#pkm-body [data-pkm=acceptready]'), done: () => prPkV('S80031')?.status === 'ready',
-        say: T('You do **both** jobs at the Annex: **Warehouse** and **Logistics**. **AX-001** is at the counter and its SI arrived. On the **Warehouse** tab, tap **✓ Accept & ready**.',
-               'Ikaw ang gumagawa ng **dalawang** trabaho sa Annex: **Warehouse** at **Logistics**. Nasa counter ang **AX-001** at dumating na ang SI. Sa **Warehouse** tab, i-tap ang **✓ Accept & ready**.'),
+      { id: 'pa-acc', as: 'pwl', el: () => document.querySelector('#pkm-body [data-pkm=accept]'), done: () => prPkV('S80031')?.status === 'accepted',
+        say: T('You do **both** jobs at the Annex: **Warehouse** and **Logistics**. **AX-001** is at the counter and its SI reached you. On the **Warehouse** tab, tap **✓ SI received**.',
+               'Ikaw ang gumagawa ng **dalawang** trabaho sa Annex: **Warehouse** at **Logistics**. Nasa counter ang **AX-001** at natanggap mo na ang SI. Sa **Warehouse** tab, i-tap ang **✓ SI received**.'),
         why: T('With two jobs you see both tabs and get both kinds of alerts. Each step is still timed on its own.', 'Dahil dalawa ang trabaho mo, kita mo ang dalawang tab at ang alerts ng pareho. May sariling oras pa rin ang bawat step.') },
       { id: 'pa-tab', el: '.pk-tab[data-view="pk-lg"]', done: () => state.view === 'pk-lg',
-        say: T('Now you load it yourself. Open the **🚛 Logistics** tab.', 'Ikaw na rin ang magkakarga. Buksan ang **🚛 Logistics** tab.') },
+        say: T('Now you check and load it yourself. Open the **🚛 Logistics** tab.', 'Ikaw na rin ang magche-check at magkakarga. Buksan ang **🚛 Logistics** tab.') },
+      ...PKS.review('S80031').map((s, i) => i === 0 ? { ...s, as: undefined, say: T('Under **To review at dispatch**, tap **Check items** for **AX-001**.', 'Sa **To review at dispatch**, i-tap ang **Check items** ng **AX-001**.') } : s),
       ...PKS.load('S80031').map((s, i) => i === 0 ? { ...s, as: undefined, say: T('Under **Ready to load**, tap **Load & photos** for **AX-001**.', 'Sa **Ready to load**, i-tap ang **Load & photos** ng **AX-001**.') } : s),
       { id: 'pa-end', next: true, say: T('Released. Reports show you on both steps — prepared and released.', 'Na-release na. Sa reports, ikaw ang nasa dalawang step — prepared at released.') }] },
   { id: 'p-undo', mode: 'pickup', who: ['plg','pwm'], mins: 2,
@@ -7348,7 +7389,7 @@ const PK_OVER = { or_si:'SI entered late', or_prep:'Items not yet prepared', or_
   or_system:'System / Odoo down', or_other:'Other' };
 const pkOverSel = (id, cur = '') => `<select class="i" id="${id}" aria-label="Reason it went over target"><option value="">Pick the reason…</option>${Object.entries(PK_OVER).map(([k, t]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
 const pkOverTxt = v => v.over_reason ? esc(PK_OVER[v.over_reason] || v.over_reason) + (v.over_note ? ' — ' + esc(v.over_note) : '') : '';
-const PK_ST = { waiting:'Waiting for SI', notified:'SI sent — warehouse to accept', accepted:'Being prepared', ready:'Ready for loading', done:'Released', cancelled:'Cancelled' };
+const PK_ST = { waiting:'Waiting for SI', notified:'SI entered — warehouse to receive', accepted:'Warehouse received — Logistics checking at dispatch', ready:'Ready for loading', done:'Released', cancelled:'Cancelled' };
 const PK_OST = { open:'Expected', in_queue:'In the queue', balance:'Balance to pick up', done:'Released', no_show:'No-show', cancelled:'Cancelled' };
 /* Items on hold (Rommel 2026-12-10): a slab the client picks up at Steintek, or an MSSI / CWLI component being inspected. Once everything else is
    loaded the clock stops, but the SO stays open until Logistics marks the held item loaded (pk_holds). l.hold = quantity on hold on that line. */
@@ -7377,7 +7418,7 @@ const pkWhySet = (box, w) => { if (!box || !w) return; const s = box.querySelect
   const hit = PK_WHY.short.find(x => w === x || w.startsWith(x + ' — ')); if (hit){ s.value = hit; n.value = w.slice(hit.length + 3); } else { s.value = 'other'; n.value = w; } };
 const pkShortTag = v => v?.short_note ? `<span class="tag warn" title="Not everything planned went out: ${esc(v.short_note)}">Released — partial</span>` : '';
 const pkFullSaid = o => /full/i.test(String(o?.fulfillment || '')) && !/partial/i.test(String(o?.fulfillment || ''));
-const PK_LANES = [['waiting', 'Waiting for SI', 'Sales Support'], ['notified', 'SI sent', 'Warehouse to accept'], ['accepted', 'Being prepared', 'Warehouse'], ['ready', 'Ready for loading', 'Logistics']];
+const PK_LANES = [['waiting', 'Waiting for SI', 'Sales Support'], ['notified', 'SI entered', 'Warehouse to receive'], ['accepted', 'At dispatch', 'Logistics checking'], ['ready', 'Ready for loading', 'Logistics']];
 const TV_SITE = new URLSearchParams(location.search).get('tv');
 function hasPickup(){ const m = state.me; return !!m && (['admin','manager','dispatcher'].includes(m.role) || !!m.pickup_role || m.role === 'pickup'); }
 function pkOnly(){ return state.me?.role === 'pickup'; }
@@ -8086,8 +8127,9 @@ async function loadPkRole(view){
     return `<details class="card pad pkm-sec pkm-info"><summary style="cursor:pointer"><b>Released — last 7 days</b> <span class="pk-n">${rs.length}</span>${rs.filter(v => v.short_note).length ? ` <span class="tag warn">${rs.filter(v => v.short_note).length} partial</span>` : ''}
       <span class="ft"> — open one to see what went out, report a concern, or ask to undo a release</span></summary>
       ${rs.map(v => vRow(v, '', [fmtDay(v.queue_day), (v.pk_visit_orders || []).filter(x => !oBy[x.order_id]).map(x => recentSo[x.order_id]).filter(Boolean).join(', '), v.loaded_name ? 'released by ' + esc(v.loaded_name) : ''].filter(Boolean).join(' · '))).join('') || '<div class="ft pkm-none">None</div>'}</details>`; };
-  const STAGE = { notified: 'SI sent — warehouse to accept', accepted: 'warehouse getting it out', ready: 'ready — Logistics loading' };
-  const stageOf = v => STAGE[v.status] + (v.status === 'notified' ? (pkVisitPrepared(v, oBy) ? ' · all prepared' : ' · not all prepared yet') : '');
+  const STAGE = { notified: 'SI entered — warehouse to receive it', accepted: 'Logistics checking the items at dispatch', ready: 'ready — Logistics loading' };
+  const stageOf = v => (v.status === 'accepted' && v.back_lines ? 'sent back to the warehouse' : STAGE[v.status]) + (v.status === 'notified' ? (pkVisitPrepared(v, oBy) ? ' · all prepared' : ' · not all prepared yet') : '');
+  const backTxt = v => (v.back_lines || []).map(b => `${esc(b.desc)} — ${esc(PK_BACK[b.kind] || b.kind)}: ${esc(b.why)}`).join('; ');
   const holdSec = () => holds.length || view === 'pk-lg' ? sec('Waiting: slab at Steintek / component inspection', 'The clock has stopped. These SOs stay open until the item is loaded. No new queue number is needed.' + (view === 'pk-lg' ? ' Tap <b>Loaded</b> once Steintek sends its photos, or once the inspected component is loaded, even if only part of it. Tap <b>Not available</b> if it is damaged or there is none to load.' : ''),
     holds.map(h => { const o = oBy[h.order_id]; return `<div class="pkm-row" data-pko="${esc(h.order_id)}"><span class="pkm-d"><b>${esc(o?.so_no || '—')}</b> ${esc(o?.client_name || '')}<span class="ft">${esc(pkHoldItems(h))}${h.lines.some(l => Number(l.loaded) > 0) ? ' · part already loaded' : ''}${h.note ? ' · ' + esc(h.note) : ''}</span></span>
       <span class="pkm-tags"><span class="tag ${h.kind === 'slab' ? 'warn' : 'info'}">${PK_HOLD[h.kind]}</span> <span class="ft">waiting ${esc(pkWait(h.held_at))}</span></span>${can ? `<span class="pkm-btns">${view === 'pk-lg' ? B('primary', 'holdok', h.id, 'Loaded') : ''}${B('', 'holdback', h.id, 'Not available')}</span>` : ''}</div>`; }), { empty: 'Nothing on hold' }) : '';
@@ -8118,23 +8160,28 @@ async function loadPkRole(view){
     const mgr = pkCan('wh_manager') && (pkBoss() || pkHas('wh_manager'));
     const late = state.pkOrders.filter(o => o.status === 'open' && pkLate(o) && !o.late_allowed_at);
     html = (mgr ? sec('Late tickets — your OK', 'Past the cut-off. Allow to let them queue (recorded, not counted in promptness).', late.map(o => oRow(o, `<button class="btn primary sm" data-pkm="allow" data-id="${esc(o.id)}">Allow</button>`)), { todo: 1, empty: 'No late tickets 👍' }) : '')
-      + sec('SI to accept', 'Sales Support sent the SI. Already prepared? One tap: <b>Accept &amp; ready</b>. Otherwise Accept, then mark ready when it’s out. Work in queue-number order.',
-          V('notified').map(v => pkVisitPrepared(v, oBy) ? vRow(v, B('primary', 'acceptready', v.id, '✓ Accept &amp; ready'), 'all prepared') : vRow(v, B('primary', 'accept', v.id, 'Accept SI'), 'not all prepared yet')), { todo: 1, empty: 'No SI waiting 👍' })
-      + sec('Getting it out — mark ready', 'When everything is out and checked, mark it ready; Logistics is told.', V('accepted').map(v => vRow(v, B('primary', 'ready', v.id, 'Ready for loading'))), { todo: 1, empty: 'Nothing being prepared' })
+      + sec('SI to receive', 'Sales Support entered the SI. Tap <b>SI received</b> when it reaches you, then bring the items to dispatch. Your time starts here; Logistics checks each item at dispatch. Work in queue-number order.',
+          V('notified').map(v => vRow(v, B('primary', 'accept', v.id, '✓ SI received'), pkVisitPrepared(v, oBy) ? 'all prepared' : 'not all prepared yet')), { todo: 1, empty: 'No SI waiting 👍' })
+      + sec('Sent back by Logistics', 'Logistics found these at dispatch. Fix them, then tap <b>Fixed – back to Logistics</b>. Your time keeps running until Logistics confirms it ready.',
+          V('accepted').filter(v => v.back_lines).map(v => vRow(v, B('primary', 'fixed', v.id, 'Fixed – back to Logistics'), `<span style="color:var(--bad)">${backTxt(v)}</span>`)), { todo: 1, empty: 'Nothing sent back 👍' })
+      + sec('At dispatch — Logistics checking', 'Logistics is checking the items. Your time runs until they confirm it ready for loading.', V('accepted').filter(v => !v.back_lines).map(v => vRow(v, '', 'received ' + fmtTime(v.accepted_at) + (v.fixed_at ? ' · fixed, checking again' : ''))), { empty: 'None' })
       + sec('To prepare — today and tomorrow', 'Tick each item as it’s prepared, before the client comes. Overdue dates are in red.', prep.map(o => oRow(o, B('', 'prep', o.id, 'Tick items') + B('primary', 'allprep', o.id, '✓ All prepared'))), { todo: 1, empty: 'Everything is prepared 👍' })
       + sec('Prepared — waiting for the client', '', done.map(o => oRow(o)), { empty: 'None' })
       + sec('With Logistics', '', V('ready').map(v => vRow(v, '', 'ready for loading')), { empty: 'None' })
       + recentSec();
-    sub = 'Prepare items, accept the SI, mark ready.';
+    sub = 'Prepare items, receive the SI, fix what Logistics sends back.';
   } else {
     const rel = V('done').reverse();
-    html = sec('Ready to load', 'Record what was loaded and take 3–5 photos — this stops the clock.', V('ready').map(v => vRow(v, B('primary', 'load', v.id, 'Load &amp; photos'))), { todo: 1, empty: 'Nothing ready 👍' })
-      + sec('Coming up — for logistics confirmation', 'SI is with the warehouse; these come to you next. Get the truck / area ready.', V('accepted', 'notified').map(v => vRow(v, '', stageOf(v))), { empty: 'Nothing coming up' })
+    html = sec('To review at dispatch', 'The warehouse received the SI. Tick each item as you see it at dispatch. All ticked = <b>Prepared – ready for loading</b>. Short, wrong or damaged = send it back with a reason.',
+          V('accepted').filter(v => !v.back_lines).map(v => vRow(v, B('primary', 'review', v.id, 'Check items'), v.fixed_at ? 'fixed by the warehouse — check the returned items again' : '')), { todo: 1, empty: 'Nothing to check 👍' })
+      + sec('Ready to load', 'Record what was loaded and take 3–5 photos — this stops the clock.', V('ready').map(v => vRow(v, B('primary', 'load', v.id, 'Load &amp; photos'))), { todo: 1, empty: 'Nothing ready 👍' })
+      + sec('Sent back — waiting for the warehouse', '', V('accepted').filter(v => v.back_lines).map(v => vRow(v, '', `<span style="color:var(--bad)">${backTxt(v)}</span>`)), { empty: 'None' })
+      + sec('Coming up', 'SI entered; the warehouse hasn’t received it yet. These come to you next. Get the truck / area ready.', V('notified').map(v => vRow(v, '', stageOf(v))), { empty: 'Nothing coming up' })
       + holdSec()
       + sec('Released today', rel.some(pkOverMissing) ? '<b style="color:var(--bad)">Over target with no reason yet — add it.</b>' : '', rel.map(v => vRow(v, pkOverMissing(v) ? B('primary', 'overwhy', v.id, 'Why over target?') : v.over_reason && can ? B('', 'overwhy', v.id, 'Change reason') : '',
           [v.loaded_at ? 'released ' + new Date(v.loaded_at).toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' }) : '', v.loaded_name ? 'by ' + esc(v.loaded_name) : '', v.over_reason ? '· over target: ' + pkOverTxt(v) : ''].filter(Boolean).join(' '))), { todo: rel.some(pkOverMissing) ? 1 : 0, todoN: rel.filter(pkOverMissing).length, empty: 'Nothing released yet' });
     html += recentSec();
-    sub = 'Load, take photos, release.';
+    sub = 'Check the items at dispatch, load, take photos, release.';
   }
   const live = state.pkVisits.filter(v => !['done','cancelled'].includes(v.status));
   const over = live.filter(v => v.counted && pkLivePerSo(v) >= pkTarget(v.company));
@@ -8165,7 +8212,8 @@ async function loadPkRole(view){
     if (a === 'allprep'){ const o = state.pkOrders.find(x => x.id === id); const vals = {};
       (o?.lines || []).filter(l => l.want && pkLeft(l) > 0).forEach(l => { vals[l.i] = true; });
       b.disabled = true; try { await pkRpc('Saving', 'pk_set_lines', { p_order: id, p_field: 'prep', p_vals: vals }); toast(`${o.so_no}: all items prepared`, 'ok'); loadPk(state.view); } catch { b.disabled = false; } return; }
-    if (a === 'accept' || a === 'ready' || a === 'acceptready') return pkAction(a, id);
+    if (a === 'review') return openPkReview(id);
+    if (a === 'accept' || a === 'fixed') return pkAction(a, id);
     if (a === 'allow'){ b.disabled = true; try { await pkRpc('Allowing', 'pk_allow_late', { p_order: id }); toast('Allowed — it can be queued now', 'ok'); loadPk(state.view); } catch { b.disabled = false; } } }));
   document.querySelectorAll('#pkm-body .pkm-row').forEach(r => r.addEventListener('click', e => { if (e.target.closest('button,input')) return; r.dataset.pkv ? openPkVisit(r.dataset.pkv) : openPkOrder(r.dataset.pko, { prep: view === 'pk-wh' }); }));
 }
@@ -8225,19 +8273,64 @@ function pkCard(v, oBy){   // Queue board is view-only (Rommel 2026-10-01): acti
     <div class="ft">${v.courier ? esc(pkRiderTag(v)) + (v.rider_plate ? ' ' + esc(v.rider_plate) : '') + ' · ' : ''}${v.series === 'M' ? 'MSSI quotation · ' : ''}${v.walkin ? 'Walk-in · ' : ''}${v.is_balance ? 'Balance · ' : ''}${esc(sos.join(', '))}</div>
     ${btn ? `<div style="margin-top:6px">${btn}</div>` : ''}</div>`;
 }
-/* Warehouse: when every item on the queue number is already prepared, Accept + Ready is one tap (both times recorded) */
+/* Warehouse: are all items on the queue number already prepared? (shown as a note; Logistics confirms ready at dispatch since 2026-12-17) */
 function pkVisitPrepared(v, oBy){ const os = (v.pk_visit_orders || []).map(x => oBy[x.order_id]).filter(Boolean);
   return os.length > 0 && os.every(o => { const p = pkLinesDone(o); return p.n > 0 && p.prep === p.n; }); }
-async function pkAcceptReady(id){
-  try { await pkRpc('Accepting the SI', 'pk_step', { p_visit: id, p_step: 'accept' }); await pkRpc('Marking ready', 'pk_step', { p_visit: id, p_step: 'ready' });
-    toast('Accepted and ready — Logistics has been told', 'ok'); loadPk(state.view); } catch { loadPk(state.view); }
-}
 async function pkAction(act, id){
-  if (act === 'acceptready') return pkAcceptReady(id);
   if (act === 'si') return openPkVisit(id);
   if (act === 'load') return openPkLoad(id);
-  try { await pkRpc(act === 'accept' ? 'Accepting the SI' : 'Marking ready', 'pk_step', { p_visit: id, p_step: act });
-    toast(act === 'accept' ? 'SI accepted' : 'Logistics has been told it’s ready', 'ok'); loadPk(state.view); } catch {}
+  if (act === 'review') return openPkReview(id);
+  const L = { accept: ['Receiving the SI', 'SI received — Logistics will check the items at dispatch'], fixed: ['Saving', 'Logistics has been told to check it again'] }[act];
+  if (!L) return;
+  try { await pkRpc(L[0], 'pk_step', { p_visit: id, p_step: act }); toast(L[1], 'ok'); loadPk(state.view); } catch {}
+}
+
+/* Logistics checks each item at dispatch (Rommel 2026-12-17). All ticked = ready for loading; a problem = send back to the warehouse.
+   Lines ticked before a send-back stay ticked (pk_visits.review), so only the returned ones are checked again. */
+const PK_BACK = { short: 'short', wrong: 'wrong item', damaged: 'damaged' };
+async function openPkReview(id){
+  openOverlay(`<div class="scrim" data-close></div><div class="modal wide" role="dialog" aria-modal="true"><span class="spin"></span></div>`); bindClose();
+  let v, orders;
+  try {
+    ({ data: v } = await withRetry('Loading', () => sb.from('pk_visits').select('*, pk_visit_orders(order_id, si_no)').eq('id', id).single()));
+    ({ data: orders } = await withRetry('Loading', () => sb.from('pk_orders').select('*').in('id', v.pk_visit_orders.map(x => x.order_id))));
+  } catch { closeOverlay(); return; }
+  const m = document.querySelector('#overlay .modal'); if (!m) return;
+  if (v.status !== 'accepted' || v.back_lines){ m.innerHTML = `<h2>${esc(v.label)}</h2><p>${v.back_lines ? 'Sent back to the warehouse — wait until they mark it fixed.' : esc(PK_ST[v.status] || v.status)}</p><div class="row-btns"><button class="btn" data-close>Close</button></div>`; bindClose(); return; }
+  const rev = v.review || {}, rows = [];
+  for (const o of orders) for (const l of o.lines || []){ if (!l.want || !(pkLeft(l) > 0)) continue;
+    rows.push({ o, l, q: pkPlan(l), was: !!(rev[o.id] && rev[o.id][l.i]) }); }
+  const many = orders.length > 1;
+  m.innerHTML = `<div class="chart-h" style="margin:0 0 6px"><h2 style="margin:0">Check at dispatch · ${esc(v.label)}</h2><span data-pk-timer="${esc(v.id)}">${pkTimer(v)}</span></div>
+    <div class="ft">${esc(v.client_name || '')} · ${esc(orders.map(o => o.so_no).join(', '))}. Tick each item when you see it at dispatch, in the right quantity and condition. There is no “tick all”.${v.fixed_at ? ` <b>Fixed by the warehouse ${esc(fmtTime(v.fixed_at))}</b> — check the items that were sent back.` : ''}</div>
+    <div class="tbl-wrap" style="margin-top:8px"><table class="rt ut" id="pkr-t"><thead><tr><th>Item</th><th style="text-align:right">Qty</th><th>Seen at dispatch</th><th>Problem</th></tr></thead><tbody>
+    ${rows.map((r, k) => `<tr data-k="${k}"><td>${many ? `<span class="ft">${esc(r.o.so_no)}</span> ` : ''}${esc(r.l.desc || '')}${r.was ? ' <span class="ft">· checked earlier</span>' : ''}</td><td style="text-align:right"><b>${esc(fmtQty(r.q))}</b> ${esc(r.l.unit || '')}</td>
+      <td><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" class="pkr-ok"${r.was ? ' checked' : ''} aria-label="Seen: ${esc(r.l.desc || '')}"> ✓ OK</label></td>
+      <td><select class="i pkr-kind" aria-label="Problem with ${esc(r.l.desc || '')}"><option value="">—</option><option value="short">Short</option><option value="wrong">Wrong item</option><option value="damaged">Damaged</option></select>
+        <input class="i pkr-why hidden" placeholder="What is wrong? (required)" maxlength="300" style="margin-top:4px;width:100%"></td></tr>`).join('') || '<tr><td colspan="4" class="muted">No items to load on this queue number.</td></tr>'}
+    </tbody></table></div>
+    <div class="ft" id="pkr-msg" style="margin-top:6px"></div>
+    <div class="row-btns" style="justify-content:flex-end;flex-wrap:wrap"><button class="btn" data-close>Close</button>
+      <button class="btn hidden" id="pkr-back" style="color:var(--bad)">↩ Send back to warehouse</button><button class="btn primary" id="pkr-ready" disabled>✓ Prepared – ready for loading</button></div>`;
+  bindClose();
+  const tr = k => m.querySelector(`#pkr-t tr[data-k="${k}"]`);
+  const sync = () => { let ok = 0, bad = 0;
+    rows.forEach((r, k) => { const t = tr(k), kind = t.querySelector('.pkr-kind'), why = t.querySelector('.pkr-why'), c = t.querySelector('.pkr-ok');
+      if (kind.value){ c.checked = false; c.disabled = true; why.classList.remove('hidden'); bad++; } else { c.disabled = false; why.classList.add('hidden'); if (c.checked) ok++; } });
+    $('pkr-ready').disabled = !rows.length || bad > 0 || ok < rows.length; $('pkr-back').classList.toggle('hidden', !bad);
+    $('pkr-msg').textContent = bad ? `${bad} item${bad === 1 ? '' : 's'} to send back. The other ticks are kept.` : `${ok} of ${rows.length} checked.`; };
+  m.querySelectorAll('.pkr-ok, .pkr-kind').forEach(x => x.addEventListener('change', sync)); sync();
+  const okMap = () => { const out = {}; rows.forEach((r, k) => { if (tr(k).querySelector('.pkr-ok').checked) (out[r.o.id] = out[r.o.id] || {})[r.l.i] = true; }); return out; };
+  $('pkr-ready').addEventListener('click', async e => { e.target.disabled = true;
+    try { await pkRpc('Confirming', 'pk_step', { p_visit: v.id, p_step: 'ready', p_taken: okMap() }); toast(`${v.label} ready for loading`, 'ok'); closeOverlay(); openPkLoad(v.id); }
+    catch { e.target.disabled = false; } });
+  $('pkr-back').addEventListener('click', async e => { const back = [];
+    for (const [k, r] of rows.entries()){ const t = tr(k), kind = t.querySelector('.pkr-kind').value, w = t.querySelector('.pkr-why');
+      if (!kind) continue; if (!w.value.trim()){ w.focus(); return toast(`Say what is wrong with “${r.l.desc}”`, 'error'); }
+      back.push({ o: r.o.id, i: r.l.i, kind, why: w.value.trim() }); }
+    e.target.disabled = true;
+    try { await pkRpc('Sending back', 'pk_step', { p_visit: v.id, p_step: 'send_back', p_taken: { ok: okMap(), back } }); toast('Sent back — the warehouse has been told', 'ok'); closeOverlay(); loadPk(state.view); }
+    catch { e.target.disabled = false; } });
 }
 
 /* Queue number — shown big after an arrival or walk-in */
@@ -8420,8 +8513,8 @@ async function openPkVisit(id){
     if (v.grp_id) try { const { data } = await sb.from('pk_visits').select('id, label, so_count, arrived_at, loaded_at, first_loaded_at, own_per_so, per_so, status').eq('grp_id', v.grp_id).order('arrived_at'); v._grp = data || []; } catch {}
   } catch { closeOverlay(); return; }
   await pkSettings();
-  const steps = [['Arrived', v.arrived_at, v.arrived_name], ['SI sent to warehouse', v.notified_at, v.notified_name], ['Warehouse accepted', v.accepted_at, v.accepted_name],
-                 ['Ready for loading', v.ready_at, v.ready_name], ['Loaded & released', v.loaded_at, v.loaded_name]];
+  const steps = [['Arrived', v.arrived_at, v.arrived_name], ['SI entered', v.notified_at, v.notified_name], ['SI received by the warehouse', v.accepted_at, v.accepted_name],
+                 ['Ready for loading (checked at dispatch)', v.ready_at, v.ready_name], ['Loaded & released', v.loaded_at, v.loaded_name]];
   let prev = null;
   const tl = steps.map(([t, at, who]) => { const d = at && prev ? pkMins(prev, at) : null; if (at) prev = at;
     return `<li class="${at ? 'done' : ''}"><b>${t}</b> ${at ? `${fmtTime(at)}${who ? ' · ' + esc(who) : ''}${d != null ? ` <span class="ft">+${fmtN1(d)} min</span>` : ''}` : '<span class="ft">—</span>'}</li>`; }).join('');
@@ -8436,6 +8529,8 @@ async function openPkVisit(id){
     ${v.status === 'done' && v.counted && v.within === false ? `<div class="pk-alarm" style="margin:8px 0">⏱ <b>Over target.</b> Why: ${v.over_reason ? pkOverTxt(v) : '<span style="color:var(--bad)">not given yet</span>'}</div>` : ''}
     ${v.status === 'done' && v.short_note ? `<div class="warnbox" style="margin:8px 0">🟠 <b>Released — partial.</b> Not everything planned went out: ${esc(v.short_note)}. It stays on the SO as a balance.</div>` : ''}
     <ol class="pk-tl">${tl}</ol>
+    ${v.back_lines ? `<div class="warnbox" style="margin:8px 0">↩ <b>Sent back to the warehouse</b> by ${esc(v.back_name || 'Logistics')} at ${esc(fmtTime(v.back_at))}: ${esc(v.back_lines.map(b => `${b.desc} — ${PK_BACK[b.kind] || b.kind}: ${b.why}`).join('; '))}</div>`
+      : v.back_count ? `<div class="ft" style="margin:4px 0">Sent back ${v.back_count}× at dispatch${v.fixed_at ? ` · last fixed ${esc(fmtTime(v.fixed_at))} by ${esc(v.fixed_name || '')}` : ''} — see History.</div>` : ''}
     ${orders.map(o => { const vo = v.pk_visit_orders.find(x => x.order_id === o.id);
       return `<div class="card pad" style="margin:8px 0"><div class="chart-h" style="margin:0"><b>${esc(o.so_no)}</b> ${pkCutTag(o)}
         <label class="f" style="flex-direction:row;align-items:center;gap:6px">SI no. ${siEdit ? `<input class="i pk-si" data-o="${esc(o.id)}" value="${esc(vo?.si_no || '')}" style="width:130px" placeholder="SI number">` : `<b>${esc(vo?.si_no || '—')}</b>`}</label></div>
@@ -8452,8 +8547,9 @@ async function openPkVisit(id){
       ${pkCan('sales_support') && !['done','cancelled'].includes(v.status) ? '<button class="btn" id="pkv-site">📍 Change location</button>' : ''}
       <button class="btn" data-close>Close</button>
       ${siEdit ? `<button class="btn primary" id="pkv-notify">${v.status === 'notified' ? 'Save SI' : 'Save SI &amp; notify warehouse'}</button>` : ''}
-      ${v.status === 'notified' && pkCan('warehouse') ? (orders.every(o => { const p = pkLinesDone(o); return p.n > 0 && p.prep === p.n; }) ? '<button class="btn primary" id="pkv-acceptready">✓ Accept &amp; ready</button>' : '<button class="btn primary" id="pkv-accept">Accept SI</button>') : ''}
-      ${v.status === 'accepted' && pkCan('warehouse') ? '<button class="btn primary" id="pkv-ready">Ready for loading</button>' : ''}
+      ${v.status === 'notified' && pkCan('warehouse') ? '<button class="btn primary" id="pkv-accept">✓ SI received</button>' : ''}
+      ${v.status === 'accepted' && v.back_lines && pkCan('warehouse') ? '<button class="btn primary" id="pkv-fixed">Fixed – back to Logistics</button>' : ''}
+      ${v.status === 'accepted' && !v.back_lines && pkCan('logistics') ? '<button class="btn primary" id="pkv-review">Check items at dispatch</button>' : ''}
       ${v.status === 'ready' && pkCan('logistics') ? '<button class="btn primary" id="pkv-load">Load &amp; photos</button>' : ''}
     </div>`;
   bindClose();
@@ -8468,11 +8564,11 @@ async function openPkVisit(id){
     } catch { e.target.disabled = false; } });
   const stepBtn = (bid, step, msg) => $(bid)?.addEventListener('click', async e => { e.target.disabled = true;
     try { await pkRpc('Saving', 'pk_step', { p_visit: v.id, p_step: step }); toast(msg, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
-  stepBtn('pkv-accept', 'accept', 'SI accepted');
+  stepBtn('pkv-accept', 'accept', 'SI received — Logistics will check the items at dispatch'); stepBtn('pkv-fixed', 'fixed', 'Logistics has been told to check it again');
+  $('pkv-review')?.addEventListener('click', () => openPkReview(v.id));
   $('pkv-rider')?.addEventListener('click', () => openPkRider(v, () => openPkVisit(v.id)));
   $('pkv-ridercx')?.addEventListener('click', () => openPkRiderCancelled(v));
   $('pkv-site')?.addEventListener('click', () => openPkSite(orders[0], { ...v, _sos: orders.map(x => x.so_no).join(', ') }));
-  $('pkv-acceptready')?.addEventListener('click', e => { e.target.disabled = true; closeOverlay(); pkAcceptReady(v.id); }); stepBtn('pkv-ready', 'ready', 'Logistics has been told it’s ready');
   $('pkv-load')?.addEventListener('click', () => openPkLoad(v.id));
   $('pkv-photos')?.addEventListener('click', () => openPkPhotos(v));
   m.querySelectorAll('details [data-media]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openMedia(a.dataset.media); }));
@@ -9314,8 +9410,8 @@ async function loadPkReport(){
   const line = (label, rs) => [label, rs.length, rs.filter(r => r.ok).length, pct(rs.filter(r => r.ok).length, rs.length), av(rs.map(r => r.min))];
   const KL = { scheduled:'Scheduled', same_day:'Same-day', walkin:'Walk-in', courier:'Courier rider' };
   const avN = (xs) => { const a = xs.filter(x => x != null && !isNaN(x)); return a.length ? a.reduce((s, x) => s + x, 0) / a.length : null; };
-  const STEPS = [{ k: 'si', name: 'Arrival → SI sent', who: 'Sales Support', c: 'var(--series-1)', f: 'arrived_name' }, { k: 'acc', name: 'SI sent → accepted', who: 'Warehouse', c: 'var(--series-4)' },
-    { k: 'prep', name: 'Accepted → ready', who: 'Warehouse', c: 'var(--series-3)', f: 'ready_name' }, { k: 'load', name: 'Ready → loaded', who: 'Logistics', c: 'var(--series-2)', f: 'loaded_name' }];
+  const STEPS = [{ k: 'si', name: 'Arrival → SI entered', who: 'Sales Support', c: 'var(--series-1)', f: 'arrived_name' }, { k: 'acc', name: 'SI entered → warehouse received', who: 'Sales Support', c: 'var(--series-4)', f: 'notified_name' },
+    { k: 'prep', name: 'Received → Logistics confirmed ready', who: 'Warehouse', c: 'var(--series-3)', f: 'accepted_name' }, { k: 'load', name: 'Ready → loaded', who: 'Logistics', c: 'var(--series-2)', f: 'loaded_name' }];
   const peopleN = (field, step) => grp(r => r.v[field] || '—').map(([k, rs]) => ({ name: k, v: avN(rs.map(r => r[step])) || 0, n: rs.length, note: rs.length + ' SO' + (rs.length === 1 ? '' : 's') })).sort((a, b) => b.n - a.n);
   const okBar = (name, rs) => { const w = rs.filter(r => r.ok).length; return { name, v: Math.round(w / rs.length * 100), c: 'var(--series-3)', note: `${w} of ${rs.length} · avg ${av(rs.map(r => r.min))} min` }; };
   const days = grp(r => r.v.queue_day).sort((a, b) => a[0] < b[0] ? -1 : 1);
@@ -9333,8 +9429,8 @@ async function loadPkReport(){
       notTimed: vs.filter(v => !v.counted || v.is_balance).length, noshow: nsBy[k] || 0 }; });
   const cmpHead = ['', ...cmp.map(c => c.label)];
   const cmpTable = [['Visits served', ...cmp.map(c => c.visits)], ['SOs timed', ...cmp.map(c => c.n)], ['Within target', ...cmp.map(c => `${c.pct} (${c.ok} of ${c.n})`)],
-    ['Average minutes per SO', ...cmp.map(c => c.avg)], ['Arrival → SI sent', ...cmp.map(c => c.si)], ['SI sent → accepted', ...cmp.map(c => c.acc)],
-    ['Accepted → ready', ...cmp.map(c => c.prep)], ['Ready → loaded', ...cmp.map(c => c.load)], ['Picked up by courier rider', ...cmp.map(c => c.courier)],
+    ['Average minutes per SO', ...cmp.map(c => c.avg)], ['Arrival → SI entered', ...cmp.map(c => c.si)], ['SI entered → warehouse received', ...cmp.map(c => c.acc)],
+    ['Received → confirmed ready', ...cmp.map(c => c.prep)], ['Ready → loaded', ...cmp.map(c => c.load)], ['Picked up by courier rider', ...cmp.map(c => c.courier)],
     ['Not timed (late / balance)', ...cmp.map(c => c.notTimed)], ['No-shows', ...cmp.map(c => c.noshow)]];
   state.pkRep = { holdRows, from, to, co, site, type: T, cmp, typeLabel: TL[T] || T, cmpHead, cmpTable, rows, balances, days: days.map(([k, rs]) => { const l = line(k, rs); return l; }),
     kpis: [['Served within target', pct(ok, n), `${ok} of ${n} SOs`], ['Over target', n - ok], ['Average minutes per SO', av(rows.map(r => r.min))],
@@ -9512,7 +9608,7 @@ async function loadPkDash(){
       <div class="card pad viz"><div class="chart-h"><div><h3>Arrivals and releases by hour</h3><div class="ft">clients today</div></div>${legendHtml([['Arrived', 's1'], ['Released', 's2']])}</div>
         <div class="chart" id="pkdb-c-hour"></div></div>
       <div class="card pad viz"><div class="chart-h"><div><h3>Queue now, by stage</h3><div class="ft">clients in each step right now · ${done.length} released today</div></div></div>
-        ${live.length ? hbarsHtml(PK_LANES.map(([k, t, w]) => ({ name: { waiting: 'Waiting for SI', notified: 'SI sent', accepted: 'Being prepared', ready: 'Ready for loading' }[k] || t, v: live.filter(v => v.status === k).length, c: stageColor[k], note: w })), { fmt: v => String(v) }) : '<div class="muted">Nobody in the queue right now.</div>'}
+        ${live.length ? hbarsHtml(PK_LANES.map(([k, t, w]) => ({ name: { waiting: 'Waiting for SI', notified: 'SI entered', accepted: 'At dispatch', ready: 'Ready for loading' }[k] || t, v: live.filter(v => v.status === k).length, c: stageColor[k], note: w })), { fmt: v => String(v) }) : '<div class="muted">Nobody in the queue right now.</div>'}
         <details class="tblview"><summary>By site</summary><div class="tbl-wrap"><table class="rt ut"><thead><tr><th>Site</th>${PK_LANES.map(([k, t, w]) => `<th style="text-align:center" title="${esc(t + ' — ' + w)}">${esc({ waiting: 'Waiting SI', notified: 'SI sent', accepted: 'Preparing', ready: 'Ready' }[k] || t)}</th>`).join('')}<th style="text-align:center">Released</th></tr></thead><tbody>${strip}</tbody></table></div></details></div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start">
@@ -9727,22 +9823,22 @@ async function exportPkReport(){
     rows: [...R.kpis.map(k => [k[0], k[1], k[2] || '']), ['Target minutes per SO', R.target, R.co ? '' : 'WCLI target']] });
   if (!R.type && R.cmp){ const C = R.cmp, P = (h, f) => [h, ...C.map(f)];
     add({ name: 'Scheduled vs same-day', title: 'Scheduled vs same-day pick-ups', filter: false, cols: [{ h: 'Measure', max: 40, min: 30 }, ...C.map(c => ({ h: c.label, t: 'val', min: 14 }))],
-      rows: [P('Visits served', c => c.visits), P('SOs timed', c => c.n), P('SOs within target', c => c.ok), P('% within target', c => c.pct), P('Average minutes per SO', c => c.avg), P('Arrival → SI sent (min)', c => c.si),
-        P('SI sent → accepted (min)', c => c.acc), P('Accepted → ready (min)', c => c.prep), P('Ready → loaded (min)', c => c.load), P('Picked up by courier rider', c => c.courier),
+      rows: [P('Visits served', c => c.visits), P('SOs timed', c => c.n), P('SOs within target', c => c.ok), P('% within target', c => c.pct), P('Average minutes per SO', c => c.avg), P('Arrival → SI entered (min)', c => c.si),
+        P('SI entered → warehouse received (min)', c => c.acc), P('Received → confirmed ready (min)', c => c.prep), P('Ready → loaded (min)', c => c.load), P('Picked up by courier rider', c => c.courier),
         P('Not timed (late / balance)', c => c.notTimed), P('No-shows', c => c.noshow)] }); }
   const avg = xs => xs.length ? r1(xs.reduce((a, x) => a + x, 0) / xs.length) : null;
   const grpRow = (label, vf, sf) => { const vs = R.visitRows.filter(vf), ss = R.rows.filter(r => sf(r.has)), w = ss.filter(r => r.ok).length;
     return [label, vs.length, vs.reduce((a, v) => a + v.slabs, 0), ss.length, w, ss.length - w, ss.length ? Math.round(w / ss.length * 100) + '%' : null, avg(ss.map(r => r.min)), avg(ss.map(r => r.prep).filter(x => x != null && !isNaN(x))), avg(ss.map(r => r.load).filter(x => x != null && !isNaN(x)))]; };
   add({ name: 'Slab and services', title: 'Pick-ups with slabs or services', sub: ctx + '  ·  A pick-up with both is in both rows', filter: false,
-    cols: [{ h: 'Pick-ups', min: 26 }, ...['Visits', 'Slabs', 'SOs timed', 'Within target', 'Over target'].map(h => ({ h, t: 'int' })), { h: '% within', t: 'pct' }, ...['Avg min per SO', 'Accepted → ready', 'Ready → loaded'].map(h => ({ h, t: 'n1' }))],
+    cols: [{ h: 'Pick-ups', min: 26 }, ...['Visits', 'Slabs', 'SOs timed', 'Within target', 'Over target'].map(h => ({ h, t: 'int' })), { h: '% within', t: 'pct' }, ...['Avg min per SO', 'Received → confirmed ready', 'Ready → loaded'].map(h => ({ h, t: 'n1' }))],
     rows: [grpRow('With slab', v => v.slab, h => h.slab), grpRow('With MSSI service', v => v.mssi, h => h.mssi), grpRow('With CWLI service', v => v.cwli, h => h.cwli), grpRow('No slab or service', v => !v.slab && !v.mssi && !v.cwli, h => !h.slab && !h.mssi && !h.cwli), grpRow('All pick-ups', () => true, () => true)] });
   const KIND = { scheduled: 'Scheduled', same_day: 'Same-day', walkin: 'Walk-in' };
   const own = (a, day) => Object.assign(a, { day });
   add({ name: 'SOs', title: 'SOs served and timed', sub: ctx + '  ·  One row per SO',
     cols: [{ h: 'Date', t: 'date' }, { h: 'Queue no.' }, { h: 'Client', max: 38 }, { h: 'SO', bold: true }, { h: 'Slab / service', t: 'tag' }, { h: 'Slab\nqty', t: 'int' }, { h: 'Slab / service items', max: 52 }, { h: 'Type' }, { h: 'Courier\nrider', t: 'yes' }, { h: 'Site' }, { h: 'Min\nper SO', t: 'n1' }, { h: 'Result', t: 'result' },
-      { h: 'Arrival\n→ SI', t: 'n1' }, { h: 'SI →\naccepted', t: 'n1' }, { h: 'Accepted\n→ ready', t: 'n1' }, { h: 'Ready →\nloaded', t: 'n1' }, { h: 'Sales Support', max: 24 }, { h: 'Warehouse', max: 24 }, { h: 'Logistics', max: 24 }, { h: 'Why over target', max: 48 }],
+      { h: 'Arrival\n→ SI', t: 'n1' }, { h: 'SI →\nwarehouse\nreceived', t: 'n1' }, { h: 'Received\n→ ready', t: 'n1' }, { h: 'Ready →\nloaded', t: 'n1' }, { h: 'Sales Support', max: 24 }, { h: 'Warehouse', max: 24 }, { h: 'Logistics', max: 24 }, { h: 'Why over target', max: 48 }],
     rows: R.rows.map(r => [xjDay(r.v.queue_day), r.v.label, r.v.client_name, r.o.so_no, pkHasLbl(r.has), r.has.slabs || null, r.has.what.join('; '), KIND[r.base] || r.base, !!r.v.courier, siteL(r.v.site), r1(r.min), r.ok ? 'Within' : 'Over',
-      ...[r.si, r.acc, r.prep, r.load].map(r1), r.v.arrived_name, r.v.ready_name, r.v.loaded_name, r.ok ? '' : (r.why || 'not given')]) });
+      ...[r.si, r.acc, r.prep, r.load].map(r1), r.v.arrived_name, r.v.accepted_name, r.v.loaded_name, r.ok ? '' : (r.why || 'not given')]) });
   const det = pkrDetailRows(), f = state.pkrF || {}, flt = [f.q && `search “${f.q}”`, f.res, f.reason && (f.reason === '_none' ? 'No reason given' : PK_OVER[f.reason] || f.reason), f.has && PKR_HAS[f.has]].filter(Boolean);
   add({ name: 'Pick-ups in detail', title: 'Pick-ups in detail', sub: ctx + '  ·  One row per client visit' + (flt.length ? '  ·  Filtered as on screen: ' + flt.join(', ') : ''), empty: 'No pick-ups match.',
     cols: [{ h: 'Date', t: 'date' }, { h: 'Client', max: 38 }, { h: 'Type', max: 24 }, { h: 'Courier\nrider', t: 'yes' }, { h: 'Site' }, { h: 'Company' }, { h: 'Queue no.', max: 22 }, { h: 'Numbers\ntogether', t: 'int' }, { h: 'SO', max: 26, bold: true }, { h: 'Slab / service', t: 'tag' }, { h: 'Slab\nqty', t: 'int' }, { h: 'Slab / service items', max: 52 }, { h: 'Odoo ticket', t: 'id', max: 22 }, { h: 'SO\ncount', t: 'int' },
@@ -16244,7 +16340,7 @@ function openReasonModal(title, message, onSubmit, back){
    Database: ticket_undo_request / ticket_undo_decide / ticket_undo_withdraw / ticket_undo_for / ticket_undo_mine.
    An undone release keeps its first loaded time for promptness, and a message already sent gets a correction. */
 const UNDO_LBL = { delivery: { scheduled: 'Scheduled', dispatched: 'Departed', in_progress: 'On site', issue: 'Problem reported', completed: 'Delivered' },
-  pickup: { waiting: 'Waiting', notified: 'SI sent', accepted: 'SI accepted', ready: 'Ready for loading', done: 'Released' } };
+  pickup: { waiting: 'Waiting', notified: 'SI entered', accepted: 'SI received by the warehouse', ready: 'Ready for loading (checked by Logistics)', done: 'Released' } };
 const undoLbl = (k, st) => UNDO_LBL[k]?.[st] || st || '—';
 /* "Released → back to Ready" for a whole undo; for part of a release, what goes back and that it stays Released */
 const undoIsFix = (kind, r) => kind === 'delivery' && !!(r && (r.lines || r.lines_text));
@@ -16619,7 +16715,7 @@ function ppicIssues(d){
   const add = x => out.push({ sev: 2, who: [], ...x, key: x.key || (x.cat + ':' + (x.ref?.visit || x.ref?.order || x.ref?.job || x.so)) });
   const left = l => Number(l.qty) - Number(l.taken || 0) - Number(l.hold || 0);
   const sosOf = v => (v.pk_visit_orders || []).map(x => oBy[x.order_id]?.so_no).filter(Boolean);
-  const STEP = { waiting: ['Sales Support has not entered the SI', 'arrived_name'], notified: ['Warehouse has not accepted', 'notified_name'], accepted: ['Warehouse is still preparing', 'accepted_name'], ready: ['Logistics has not loaded', 'ready_name'] };
+  const STEP = { waiting: ['Sales Support has not entered the SI', 'arrived_name'], notified: ['Warehouse has not received the SI', 'notified_name'], accepted: ['Waiting for Logistics to check it at dispatch', 'accepted_name'], ready: ['Logistics has not loaded', 'ready_name'] };
   for (const v of d.visits){
     const so = sosOf(v).join(', '), base = { kind: 'pickup', company: v.company, so, label: v.label + (v.client_name ? ' · ' + v.client_name : ''), ref: { visit: v.id } };
     if (!['done', 'cancelled'].includes(v.status) && v.arrived_at){
@@ -16937,6 +17033,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-17-dispatch-review', date: '17 Dec 2026', items: [
+    { icon: '🧾', title: 'Pick-up: the warehouse taps “SI received”, Logistics checks each item at dispatch', show: 'pickup',
+      text: 'Sales Support enters the SI as before. The warehouse taps ✓ SI received when the SI reaches them — Sales Support’s time stops and the warehouse’s starts. Logistics opens To review at dispatch › Check items and ticks every line as they see it (no tick-all), then taps ✓ Prepared – ready for loading — the warehouse’s time stops. A line short, wrong or damaged: pick the problem, say why, ↩ Send back to warehouse (wrong or damaged items also go to QA). The warehouse taps Fixed – back to Logistics and only the returned lines are checked again. The warehouse no longer has Ready for loading or Accept & ready. Try it in Practice › “Logistics sends an item back to the warehouse”.' }] },
   { id: '2026-12-17-correct-result', date: '17 Dec 2026', items: [
     { icon: '✎', title: 'Fix a wrong delivery result without undoing the delivery', show: 'office',
       text: 'If the driver tapped “all received” but something actually came back (or the other way round), open the delivery and tap ✎ Wrong delivery result? Ask to correct it. Enter what the client really accepted, why each short item came back, and why you’re correcting. The warehouse manager (or their delegate) or an admin approves, the same as an undo. The delivery stays Delivered: trip, photos and times are kept and no message is sent. Then use “Create redelivery” for what came back. Only dispatch, managers and admins can ask.' }] },
