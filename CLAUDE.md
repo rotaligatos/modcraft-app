@@ -15503,3 +15503,23 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - `row.free` = the item's own name when staff click "It is free or client-supplied"; picking another item asks again. Materials and hardware the account is not charged for, and lines with quantity 0, are not counted.
 - Settings: template lines read "No price yet" (issue kind `noprice`) and are counted; Carcass pricing says it for a type with no price. The price list had no P0 service or hardware and 92 P0 materials when checked.
 - Found while checking, NOT changed: QT-M00000266 (Black 2mm edgeband x9, Bologna Walnut MDF 6x8, Raw 6mm MDF 6x8) and QT-C00000072 (Warm White MDF x9) are client-approved with those lines at P0, while the price list has prices for them.
+
+### 2026-12-17 — HATID: correct a delivery result with approval (S81015 case)
+- **Why:** S81015 — the driver tapped "all received", but 1 pc Triplestar 18mm was rejected (blister) and came back. The existing undo sends a
+  completed delivery back to "On site", clears the result, reopens the trip and sends corrections, so the whole result has to be redone.
+  (S81015 itself was fixed by hand in SQL the same day: outcome partial, received items [49,1], reason i0 damaged, note event, plus a
+  redelivery job 4c79367c… `redelivery_of` the original, status proposed, 1 pc / 39 kg, no agent.)
+- **Database** (`supabase_hatid_correct_result.sql`, migration `hatid_correct_result`, HATID project nssviuuagtlvxjvvvagt):
+  `ticket_undo_request_result(p_id, p_reason, p_received, p_outcome, p_received_by)` — dispatcher/manager/admin, completed deliveries only,
+  same blocks as undo (redelivery / balance job exists, one pending request per job). Stored on `ticket_undo_requests` as kind delivery,
+  from_status = back_to = 'completed', `lines` = {fix:'result', outcome, received, received_by, before}, `lines_text` = "new (was: old)".
+  `ticket_undo_decide` routes `kind='delivery' and lines is not null` to `ticket_undo_apply_result` (only delivery_outcome / received /
+  received_by_name change; a 'note' event — NOT 'completed' — so job_event_fanout sends nothing). Same approvers + 7-day admin rule as undo.
+  `ticket_undo_for` returns `can_correct`. Helpers `job_outcome_lines` (mirrors outcomeLines/boardRemainder — change both together),
+  `job_outcome_text`, `job_outcome_label`, `job_ret_reason_label`.
+- **hatid.html:** "✎ Wrong delivery result? Ask to correct it" in the delivery drawer's undo box (`undoBoxHtml`), `openCorrectResult`,
+  `corrNormalize` / `corrText` (mirror the DB check), `undoIsFix` for wording ("Correction asked", "Approve correction", "Corrected").
+  Practice twin in `simUndoRpc` + scenario **d-correct** (Dispatch asks → Warehouse Manager approves). What's new `2026-12-17-correct-result`.
+- Test `tools/sim_hatid_correct_result.mjs` (18 checks). DB checked in a rolled-back transaction on S81236 (request → Michael approves →
+  partial, still completed, 0 new job_outbox rows). verify gates pass (gates 2–3 need a Chromium; run with a system Chrome if the
+  bundled one can't download). `sim_hatid_pk_two_jobs` "released as Logistics" fails before and after — pre-existing.

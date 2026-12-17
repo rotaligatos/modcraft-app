@@ -1907,6 +1907,7 @@ function simUndoRpc(fn, a){
       return ok({ request: r || null, can_decide: !!r && canDecide(r) && (r.requested_by !== me.id || isAdmin()), decide_for: r ? (canFor(r) || null) : null, can_forward: !!r && isAppr(),
         can_withdraw: !!r && (r.requested_by === me.id || isAdmin()),
         can_ask: !r && !pl.blocked && (a.p_kind === 'delivery' ? ['admin','manager','dispatcher','field'].includes(me.role) : (['admin','manager'].includes(me.role) || !!me.pickup_role)),
+        can_correct: !r && !pl.blocked && a.p_kind === 'delivery' && pl.from_status === 'completed' && ['admin','manager','dispatcher'].includes(me.role),
         from_status: pl.from_status, back_to: pl.back_to, from_label: lbl(a.p_kind, pl.from_status), back_label: lbl(a.p_kind, pl.back_to), blocked: pl.blocked || null }); }
     case 'ticket_undo_request': {
       if (!(a.p_reason || '').trim()) return fail('Say what was processed by mistake.');
@@ -1917,6 +1918,20 @@ function simUndoRpc(fn, a){
       R.push(r);
       if (a.p_kind === 'delivery') SIM.job_events.push({ id: newId(), job_id: a.p_id, event_type: 'note', notes: `↩ Undo asked: ${lbl('delivery', r.from_status)} → ${lbl('delivery', r.back_to)}. Reason: ${r.reason}`, created_at: now, actor_name: who, actor_role: me.role });
       else SIM.pk_events.push({ id: newId(), visit_id: a.p_id, kind: 'undo_request', notes: `${lbl('pickup', r.from_status)} → ${lbl('pickup', r.back_to)} — ${r.reason}`, actor_name: who, created_at: now });
+      return ok({ ...r }); }
+    case 'ticket_undo_request_result': {   // practice twin of the DB function (supabase_hatid_correct_result.sql)
+      if (!['admin','manager','dispatcher'].includes(me.role)) return fail('Only dispatch, a manager or an admin can ask to correct a delivery result.');
+      if (!(a.p_reason || '').trim()) return fail('Say why the result is being corrected.');
+      const pl = plan('delivery', a.p_id); if (pl.blocked) return fail(pl.blocked);
+      if (pl.from_status !== 'completed') return fail('Only a delivered (completed) delivery can have its result corrected.');
+      if (open(a.p_id)) return fail('An undo or correction is already waiting for approval on this delivery.');
+      const j = SIM.jobs.find(x => x.id === a.p_id), fx = corrNormalize(j, a.p_received || {}, a.p_outcome); if (fx.error) return fail(fx.error);
+      const now0 = corrText(j, j.delivery_outcome || 'full', j.received || {}), next = corrText(j, fx.outcome, fx.received);
+      if (next === now0 && !(a.p_received_by || '').trim()) return fail('That is the same result as now — change a quantity or the result first.');
+      const r = { id: newId(), kind: 'delivery', job_id: a.p_id, visit_id: null, company: pl.company, label: pl.label, from_status: 'completed', back_to: 'completed', reason: a.p_reason.trim(),
+        requested_by: me.id, requested_name: who, created_at: now, status: 'pending', lines_text: `${next} (was: ${now0})`,
+        lines: { fix: 'result', outcome: fx.outcome, received: fx.received, received_by: (a.p_received_by || '').trim() || null, before: { outcome: j.delivery_outcome, received: j.received, received_by: j.received_by_name } } };
+      R.push(r); SIM.job_events.push({ id: newId(), job_id: a.p_id, event_type: 'note', notes: `✎ Correction of the delivery result asked: ${r.lines_text}. Reason: ${r.reason}`, created_at: now, actor_name: who, actor_role: me.role });
       return ok({ ...r }); }
     case 'ticket_undo_release_lines': {
       const v = (SIM.pk_visits || []).find(x => x.id === a.p_visit); if (!v || v.status !== 'done') return ok([]);
@@ -1954,7 +1969,11 @@ function simUndoRpc(fn, a){
       const pl = plan(r.kind, r.job_id || r.visit_id); if (pl.blocked) return fail(pl.blocked);
       if (pl.from_status !== r.from_status) return fail(`The ticket has moved on since the request (now ${lbl(r.kind, pl.from_status)}) — ask again.`);
       let fx = {};
-      if (r.kind === 'delivery'){ const j = SIM.jobs.find(x => x.id === r.job_id);
+      if (r.kind === 'delivery' && r.lines){ const j = SIM.jobs.find(x => x.id === r.job_id);
+        Object.assign(j, { delivery_outcome: r.lines.outcome, received: r.lines.received, received_by_name: r.lines.received_by || j.received_by_name });
+        SIM.job_events.push({ id: newId(), job_id: j.id, event_type: 'note', notes: `✎ Delivery result corrected: ${r.lines_text}. Asked by ${r.requested_name}: ${r.reason}. Approved by ${who}. No messages sent.`, created_at: now, actor_name: who, actor_role: me.role });
+        fx = { corrected: true, outcome: r.lines.outcome, corrections: 0 };
+      } else if (r.kind === 'delivery'){ const j = SIM.jobs.find(x => x.id === r.job_id);
         if (r.from_status === 'completed') Object.assign(j, { delivery_outcome: null, received: null, received_by_name: null, balance_items: [] });
         j.status = r.back_to;
         SIM.job_events.push({ id: newId(), job_id: j.id, event_type: 'undo', notes: `↩ ${lbl('delivery', r.from_status)} undone — back to ${lbl('delivery', r.back_to)}. Asked by ${r.requested_name}: ${r.reason}. Approved by ${who}`, created_at: now, actor_name: who, actor_role: me.role });
@@ -2949,6 +2968,30 @@ const PR_SC = [
       { id: 'an-done', next: true,
         say: T('You see who hasn’t read it yet and who has, with the time. **Email a reminder** goes only to those who haven’t; **End announcement** stops asking the rest.',
                'Makikita kung sino pa ang hindi nakakabasa at sino na, kasama ang oras. Ang **Email a reminder** ay sa mga hindi pa nakakabasa lang; ang **End announcement** ay titigil nang magtanong sa iba.') }] },
+  { id: 'd-correct', mode: 'delivery', who: ['disp','pwm'], mins: 2,
+    title: T('Driver marked “all received” but 1 came back — correct it', 'Na-mark ng driver na “all received” pero may 1 na bumalik — itama'),
+    desc: T('Dispatch asks to correct the delivery result; the Warehouse Manager approves. The delivery stays Delivered.', 'Hihingi ang Dispatch na itama ang delivery result; aaprubahan ng Warehouse Manager. Mananatiling Delivered ang delivery.'),
+    seed: () => { const c = PR.ctx, j = prPrepAll(prOnTruck(prJob({ so: 'S90095', client: 'Sample: Reyes Builders' }), c.tA, 1)), t = m => new Date(Date.now() - m * 60000).toISOString();
+      const rec = { items: j.items.map(it => Number(it.qty)), boards: {}, reasons: {} };
+      Object.assign(j, { status: 'completed', delivery_outcome: 'full', received: rec, received_by_name: 'Mr. Reyes' });
+      SIM.jobs.push(j); SIM.ticket_undo_requests = []; PR.corrJ = j.id;
+      SIM.job_events.push({ id: newId(), job_id: j.id, event_type: 'dispatched', notes: 'Trip 1 departed', created_at: t(120), actor_name: 'Dispatch (practice)' },
+        { id: newId(), job_id: j.id, event_type: 'arrived', created_at: t(40), actor_name: 'Driver (practice)' },
+        { id: newId(), job_id: j.id, event_type: 'completed', notes: 'Delivered — all received', created_at: t(35), actor_name: 'Driver (practice)' }); },
+    steps: () => [
+      { id: 'cr-open', as: 'disp', go: () => openJob(PR.corrJ), el: '#overlay [data-correct-ask]', done: () => !!$('cr-go'),
+        say: T('You are **Dispatch**. The driver tapped **all received** for **S90095**, but the client rejected **1 board** (blister) and it came back on the truck. Tap **✎ Wrong delivery result? Ask to correct it**.',
+               'Ikaw ang **Dispatch**. Na-tap ng driver ang **all received** para sa **S90095**, pero tinanggihan ng client ang **1 board** (blister) at bumalik ito sa truck. I-tap ang **✎ Wrong delivery result? Ask to correct it**.'),
+        why: T('Undo would send the delivery back to “On site” and someone would have to redo the whole result. A correction only fixes the numbers.', 'Ibabalik ng undo sa “On site” ang delivery at kailangang ulitin ang buong result. Ang correction ay inaayos lang ang mga bilang.') },
+      { id: 'cr-ask', el: '#overlay .modal', free: true, done: () => (SIM.ticket_undo_requests || []).some(r => r.status === 'pending' && r.lines),
+        say: T('Lower the board to **9 of 10**, pick **Damaged** as the reason, say why you are correcting (e.g. “1 pc rejected — blister”), then tap **Ask to correct**.',
+               'Gawing **9 of 10** ang board, piliin ang **Damaged** bilang dahilan, sabihin kung bakit itinatama (hal. “1 pc tinanggihan — blister”), tapos i-tap ang **Ask to correct**.') },
+      { id: 'cr-ok', as: 'pwm', go: () => openUndoList(), el: '#overlay [data-undo-ok]', done: () => SIM.jobs.find(j => j.id === PR.corrJ)?.delivery_outcome === 'partial',
+        say: T('Now you are the **Warehouse Manager**. The request shows the new result and what it was. Tap **Approve correction**, then **OK**.',
+               'Ngayon ikaw ang **Warehouse Manager**. Makikita sa request ang bagong result at ang dati. I-tap ang **Approve correction**, tapos **OK**.'),
+        why: T('You can also **Decline** with a reason. An admin can approve too.', 'Puwede ring **Decline** na may dahilan. Puwede ring mag-approve ang admin.') },
+      { id: 'cr-end', next: true, say: T('Corrected: S90095 is now **Partial — some returned** (1 board, Damaged). It stays Delivered with its photos and times, and no message was sent. Dispatch then opens the delivery and taps **Create redelivery** for the board that came back.',
+               'Naitama na: **Partial — some returned** na ang S90095 (1 board, Damaged). Delivered pa rin ito kasama ang mga photo at oras, at walang mensaheng naipadala. Bubuksan ng Dispatch ang delivery at i-tap ang **Create redelivery** para sa board na bumalik.') }] },
 ];
 
 /* ----- the guide card + highlight ----- */
@@ -16197,7 +16240,10 @@ const UNDO_LBL = { delivery: { scheduled: 'Scheduled', dispatched: 'Departed', i
   pickup: { waiting: 'Waiting', notified: 'SI sent', accepted: 'SI accepted', ready: 'Ready for loading', done: 'Released' } };
 const undoLbl = (k, st) => UNDO_LBL[k]?.[st] || st || '—';
 /* "Released → back to Ready" for a whole undo; for part of a release, what goes back and that it stays Released */
-const undoWhatHtml = (kind, r) => r.lines_text
+const undoIsFix = (kind, r) => kind === 'delivery' && !!(r && (r.lines || r.lines_text));
+const undoWhatHtml = (kind, r) => undoIsFix(kind, r)
+  ? `<b>✎ Correct the delivery result</b> → ${esc(r.lines_text || '')} <span class="ft">· stays Delivered; trip, photos and times are kept; no message is sent</span>`
+  : r.lines_text
   ? `<b>Part of the release</b> — put back: ${esc(r.lines_text)} <span class="ft">· the rest stays released; the put-back items stay on the order as balance for another day</span>`
   : `<b>${esc(undoLbl(kind, r.from_status))}</b> → back to <b>${esc(undoLbl(kind, r.back_to))}</b>`;
 let undoAfter = null;
@@ -16207,20 +16253,21 @@ async function undoFor(kind, id){
 function undoBoxHtml(kind, id, u){
   if (!u) return '';
   const r = u.request;
-  if (r) return `<div class="warnbox" style="margin:8px 0"><b>↩ Undo asked</b> by ${esc(r.requested_name || '—')} · ${esc(fmtTime(r.created_at))}${r.assigned_name ? ` · <span class="ft">passed to ${esc(r.assigned_name)} by ${esc(r.forwarded_by_name || '—')}</span>` : ''}
+  if (r) return `<div class="warnbox" style="margin:8px 0"><b>${undoIsFix(kind, r) ? '✎ Correction asked' : '↩ Undo asked'}</b> by ${esc(r.requested_name || '—')} · ${esc(fmtTime(r.created_at))}${r.assigned_name ? ` · <span class="ft">passed to ${esc(r.assigned_name)} by ${esc(r.forwarded_by_name || '—')}</span>` : ''}
     <div style="margin-top:4px">${undoWhatHtml(kind, r)}</div>
     <div class="ft">Reason: ${esc(r.reason)}</div>
     <div class="row-btns" style="margin-top:8px">
-      ${u.can_decide ? `<button class="btn ok" data-undo-ok="${esc(r.id)}" data-kind="${kind}" data-from="${esc(r.from_status)}" data-part="${esc(r.lines_text || '')}">Approve undo${u.decide_for ? ' (for ' + esc(u.decide_for) + ')' : ''}</button><button class="btn" data-undo-no="${esc(r.id)}">Decline</button>` : ''}
+      ${u.can_decide ? `<button class="btn ok" data-undo-ok="${esc(r.id)}" data-kind="${kind}" data-from="${esc(r.from_status)}" data-part="${esc(r.lines_text || '')}">Approve ${undoIsFix(kind, r) ? 'correction' : 'undo'}${u.decide_for ? ' (for ' + esc(u.decide_for) + ')' : ''}</button><button class="btn" data-undo-no="${esc(r.id)}">Decline</button>` : ''}
       ${u.can_forward ? '<button class="btn" data-undo-list>Pass to someone…</button>' : ''}
       ${u.can_withdraw ? `<button class="btn" data-undo-wd="${esc(r.id)}">Withdraw</button>` : ''}
       ${!u.can_decide ? `<span class="ft">Waiting for ${r.assigned_name ? esc(r.assigned_name) : 'the warehouse manager or an admin'}.</span>` : ''}</div></div>`;
-  if (u.can_ask) return `<div style="margin:6px 0"><button class="lnk" data-undo-ask="${kind}" data-id="${esc(id)}" data-from="${esc(u.from_status)}" data-back="${esc(u.back_to)}">↩ Processed by mistake? Ask to undo “${esc(undoLbl(kind, u.from_status))}”</button></div>`;
+  if (u.can_ask || u.can_correct) return `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 16px">${u.can_correct ? `<button class="lnk" data-correct-ask="${esc(id)}">✎ Wrong delivery result? Ask to correct it</button>` : ''}${u.can_ask ? `<button class="lnk" data-undo-ask="${kind}" data-id="${esc(id)}" data-from="${esc(u.from_status)}" data-back="${esc(u.back_to)}">↩ Processed by mistake? Ask to undo “${esc(undoLbl(kind, u.from_status))}”</button>` : ''}</div>`;
   if (u.blocked && !/^Only /.test(u.blocked) && u.from_status && !['proposed','scheduled','rejected','waiting','cancelled'].includes(u.from_status))
     return `<div class="ft" style="margin:6px 0">↩ Can’t undo yet: ${esc(u.blocked)}</div>`;
   return '';
 }
 function undoConfirmText(kind, from, back, part){
+  if (part && kind === 'delivery') return `Correct the delivery result: ${part}.\n\nOnly the result changes. The delivery stays “Delivered”; the trip, photos, GPS and times are kept, and no message goes to the client, the agent, the Chat spaces or QA. A note goes on the delivery’s history.`;
   if (part) return `Put back part of the release: ${part}.\n\nThose items go back to the order as balance, to be picked up another day. Everything else stays released, with its photos and time. Anyone already told gets a correction, then the corrected release message.`;
   const bits = [`Undo “${undoLbl(kind, from)}” — the ticket goes back to “${undoLbl(kind, back)}”.`];
   if (kind === 'pickup' && from === 'done') bits.push('The items go back to the order, the release photos are cleared (they stay in Drive), and promptness keeps the first release time.');
@@ -16231,6 +16278,7 @@ function undoConfirmText(kind, from, back, part){
 async function undoAfterDone(){ try { undoAfter && undoAfter(); } catch {} refreshBell && refreshBell(); }
 document.addEventListener('click', async e => {
   if (e.target.closest && e.target.closest('[data-undo-list]')){ e.preventDefault(); openUndoList(); return; }
+  const cb = e.target.closest && e.target.closest('[data-correct-ask]'); if (cb){ e.preventDefault(); openCorrectResult(cb.dataset.correctAsk); return; }
   const b = e.target.closest && e.target.closest('[data-undo-ask],[data-undo-ok],[data-undo-no],[data-undo-wd],[data-undo-fw],[data-undo-dg]'); if (!b) return;
   e.preventDefault();
   try {
@@ -16247,7 +16295,7 @@ document.addEventListener('click', async e => {
       b.disabled = true;
       const { data } = await withRetry('Undoing', () => sb.rpc('ticket_undo_decide', { p_req: b.dataset.undoOk, p_approve: true, p_note: null }), 1);
       const n = data?.effects?.corrections || 0;
-      toast(`Undone${n ? ` — correction sent (${n})` : ''}`, 'ok');
+      toast(data?.effects?.corrected ? 'Delivery result corrected' : `Undone${n ? ` — correction sent (${n})` : ''}`, 'ok');
     } else if (b.dataset.undoNo){
       const note = prompt('Why is the undo declined? (the person who asked sees this)', ''); if (note === null) return;
       if (!note.trim()) return toast('Say why', 'error');
@@ -16275,6 +16323,75 @@ document.addEventListener('click', async e => {
     if ($('ul-list')) openUndoList(); else undoAfterDone();
   } catch { b.disabled = false; }
 });
+/* ----- Correct a delivery result (Rommel 2026-12-17) -----
+   S81015: the driver tapped “all received” but 1 pc came back (blister). Undo would send the delivery back to “On site” and make
+   someone redo the whole result. This only fixes the quantities: dispatch / manager / admin enter what the client really accepted,
+   why each short line came back and why it's being corrected; the undo approvers (warehouse manager / delegate / admin) approve.
+   Status, trip, photos, GPS and times stay; no message goes out. DB: ticket_undo_request_result (supabase_hatid_correct_result.sql),
+   applied by ticket_undo_decide → ticket_undo_apply_result. corrNormalize/corrText mirror the DB check — change both together. */
+function corrNormalize(job, rec, outcome){
+  const lines = outcomeLines(job), out = { items: [], boards: {}, reasons: {} }; let short = 0, zero = 0;
+  for (const x of lines){
+    const raw = x.g != null ? rec.boards?.[x.g] : rec.items?.[x.i], q = raw == null || raw === '' ? x.qty : Number(raw);
+    if (!Number.isInteger(q) || q < 0 || q > x.qty) return { error: `Enter a whole number from 0 to ${x.qty} for “${x.label}”.` };
+    if (x.g != null) out.boards[x.g] = q; else out.items[x.i] = q;
+    if (q < x.qty){ short++; if (q === 0) zero++; const r = rec.reasons?.[x.k]; if (!r || !RET_REASON[r]) return { error: `Pick why not all of “${x.label}” was delivered.` }; out.reasons[x.k] = r; }
+  }
+  if (lines.length) return { outcome: !short ? 'full' : zero === lines.length ? 'returned' : 'partial', received: out };
+  if (!OUTCOME_LABEL[outcome]) return { error: 'Choose the delivery result: all received, partial, or refused.' };
+  if (outcome !== 'full'){ const r = rec.reasons?.all; if (!r || !RET_REASON[r]) return { error: 'Pick why not everything was delivered.' }; out.reasons.all = r; }
+  return { outcome, received: out };
+}
+function corrText(job, outcome, received){
+  const back = returnedList({ ...job, delivery_outcome: outcome, received: received || {} });
+  const short = RET_REASON; return OUTCOME_LABEL[outcome || 'full'] + (back.length ? ' · coming back: ' + back.map(x => `${x.back} × ${x.label}${x.why ? ' — ' + (x.why === 'short_loaded' ? 'Short-loaded' : x.why === 'other' ? 'Other' : short[x.why] || x.why) : ''}`).join(', ') : '');
+}
+async function openCorrectResult(jobId){
+  openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true"><span class="spin"></span></div>`); bindClose();
+  let job; try { ({ data: job } = await withRetry('Loading the delivery', () => sb.from('jobs').select('id, quotation_serial, client_name, status, items, board_pcs, delivery_outcome, received, received_by_name').eq('id', jobId).single())); } catch { closeOverlay(); return; }
+  if (!job || job.status !== 'completed'){ closeOverlay(); return toast('Only a delivered (completed) delivery can have its result corrected', 'error'); }
+  const lines = outcomeLines(job), cur = job.delivery_outcome || 'full', rec = job.received || {};
+  const got = x => { const v = x.g != null ? rec.boards?.[x.g] : rec.items?.[x.i]; return cur === 'returned' ? 0 : v == null ? x.qty : Number(v); };
+  const why = k => rec.reasons?.[k] || rec.reasons?.all || '';
+  const reasonSel = (k, v = '') => `<select class="i" data-cr-r="${k}"><option value="">— why not delivered? —</option>${Object.entries(RET_REASON).map(([rk, rv]) => `<option value="${rk}" ${rk === v ? 'selected' : ''}>${esc(rv)}</option>`).join('')}</select>`;
+  const m = document.querySelector('#overlay .modal');
+  m.innerHTML = `<h2>✎ Correct the delivery result — <span class="mono">${esc(job.quotation_serial)}</span></h2>
+    <div class="ft" style="margin-bottom:8px">Now: <b>${esc(corrText(job, cur, rec))}</b>${job.received_by_name ? ` · received by ${esc(job.received_by_name)}` : ''}.<br>
+      Enter what the client <b>really accepted</b>. The delivery stays “Delivered” (trip, photos and times are kept) and no message is sent. The warehouse manager or an admin approves.</div>
+    ${lines.length ? `<div class="dv-lines">${lines.map(x => `<div class="dv-row" data-ck="${x.k}"><div class="dv-l">${esc(x.label)} <span class="ft">of ${x.qty}</span></div>
+        <input class="i" type="number" min="0" max="${x.qty}" step="1" inputmode="numeric" data-cr-q="${x.k}" value="${got(x)}" aria-label="${esc(x.label)} accepted">
+        <div class="dv-r${got(x) < x.qty ? '' : ' hidden'}">${reasonSel(x.k, why(x.k))}</div></div>`).join('')}</div>`
+    : `<div class="oc">${Object.entries(OUTCOME_LABEL).map(([k, l]) => `<label class="opt"><input type="radio" name="cr-oc" value="${k}" ${k === cur ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <div class="dv-r${cur === 'full' ? ' hidden' : ''}" id="cr-r-all" style="margin-top:6px">${reasonSel('all', why('all'))}</div>`}
+    <div id="cr-sum" class="ft" style="margin:8px 0"></div>
+    <label class="f">Received by <span class="ft">— only if it was wrong too</span><input class="i" id="cr-rby" placeholder="${esc(job.received_by_name || 'Name of the person who received')}"></label>
+    <label class="f" style="margin-top:8px">Why is the result being corrected? *<textarea class="i" id="cr-why" rows="2" placeholder="e.g. Driver tapped “all received”, but 1 pc was rejected by the client (blister) and came back"></textarea></label>
+    <div class="row-btns" style="justify-content:flex-end;margin-top:8px"><button class="btn" data-close>Cancel</button><button class="btn ok" id="cr-go">Ask to correct</button></div>`;
+  bindClose();
+  const read = () => { const r = { items: [], boards: {}, reasons: {} };
+    lines.forEach(x => { const v = m.querySelector(`[data-cr-q="${x.k}"]`).value; if (x.g != null) r.boards[x.g] = v === '' ? x.qty : Number(v); else r.items[x.i] = v === '' ? x.qty : Number(v);
+      const s = m.querySelector(`[data-cr-r="${x.k}"]`).value; if (s) r.reasons[x.k] = s; });
+    if (!lines.length){ const s = m.querySelector('[data-cr-r="all"]').value; if (s) r.reasons.all = s; }
+    return { rec: r, outcome: m.querySelector('[name="cr-oc"]:checked')?.value || null }; };
+  const sync = () => {
+    lines.forEach(x => { const row = m.querySelector(`[data-ck="${x.k}"]`), q = Number(m.querySelector(`[data-cr-q="${x.k}"]`).value); row.querySelector('.dv-r').classList.toggle('hidden', !(q < x.qty)); row.classList.toggle('short', q < x.qty); });
+    if (!lines.length) $('cr-r-all').classList.toggle('hidden', (m.querySelector('[name="cr-oc"]:checked')?.value || 'full') === 'full');
+    const { rec: r, outcome } = read(), fx = corrNormalize(job, r, outcome);
+    $('cr-sum').innerHTML = fx.error ? '' : `Will become: <b>${esc(corrText(job, fx.outcome, fx.received))}</b>${fx.outcome !== 'full' ? '<br>Afterwards, open the delivery and tap “Create redelivery” for what came back.' : ''}`;
+  };
+  m.querySelectorAll('input,select').forEach(el => el.addEventListener('input', sync)); m.querySelectorAll('select,[name="cr-oc"]').forEach(el => el.addEventListener('change', sync)); sync();
+  $('cr-go').addEventListener('click', async () => {
+    const { rec: r, outcome } = read(), fx = corrNormalize(job, r, outcome), reason = $('cr-why').value.trim(), rby = $('cr-rby').value.trim();
+    if (fx.error) return toast(fx.error, 'error');
+    if (corrText(job, fx.outcome, fx.received) === corrText(job, cur, rec) && !rby) return toast('That is the same result as now — change a quantity first', 'error');
+    if (!reason){ $('cr-why').focus(); return toast('Say why the result is being corrected', 'error'); }
+    $('cr-go').disabled = true;
+    try {
+      await withRetry('Asking to correct', () => sb.rpc('ticket_undo_request_result', { p_id: job.id, p_reason: reason, p_received: fx.received, p_outcome: lines.length ? null : fx.outcome, p_received_by: rby || null }), 1);
+      toast('Correction asked — the warehouse manager or an admin will approve it', 'ok'); closeOverlay(); undoAfterDone(); try { openJob(job.id); } catch {}
+    } catch { $('cr-go').disabled = false; }
+  });
+}
 /* Undo a release: tick which items (and how many) were released by mistake. All ticked = the whole release goes back (queue number back to Ready);
    some = only those go back as the order's balance and the queue number stays Released. Items never move to another order. */
 async function openUndoReleaseAsk(visitId){
@@ -16334,14 +16451,15 @@ async function openUndoList(){
     <div class="ft" style="margin-bottom:8px">A step processed by mistake is undone once the warehouse manager or an admin approves. Ask from the ticket itself.</div>
     ${dgCard}
     <div id="ul-list">${rows.length ? rows.map(r => { const st = ST[r.status] || ['', r.status];
-      return `<div class="card pad" style="margin:8px 0"><div class="chart-h" style="margin:0"><b>${r.kind === 'pickup' ? '📦' : '🚚'} ${esc(r.label || '')}</b> <span class="tag ${st[0]}">${esc(st[1])}</span></div>
+      const stl = r.status === 'approved' && undoIsFix(r.kind, r) ? 'Corrected' : st[1];
+      return `<div class="card pad" style="margin:8px 0"><div class="chart-h" style="margin:0"><b>${r.kind === 'pickup' ? '📦' : '🚚'} ${esc(r.label || '')}</b> <span class="tag ${st[0]}">${esc(stl)}</span></div>
         <div style="margin-top:4px">${undoWhatHtml(r.kind, r)} · <span class="ft">asked by ${esc(r.requested_name || '—')} · ${esc(fmtTime(r.created_at))}</span></div>
         <div class="ft">Reason: ${esc(r.reason)}</div>
         ${r.assigned_name && r.status === 'pending' ? `<div class="ft">Passed to ${esc(r.assigned_name)} by ${esc(r.forwarded_by_name || '—')}</div>` : ''}
-        ${r.decided_name ? `<div class="ft">${esc(st[1])} by ${esc(r.decided_name)} · ${esc(fmtTime(r.decided_at))}${r.decide_note ? ' — ' + esc(r.decide_note) : ''}</div>` : ''}
+        ${r.decided_name ? `<div class="ft">${esc(stl)} by ${esc(r.decided_name)} · ${esc(fmtTime(r.decided_at))}${r.decide_note ? ' — ' + esc(r.decide_note) : ''}</div>` : ''}
         <div class="row-btns" style="margin-top:6px">
           <button class="btn" data-ul-open="${esc(r.kind)}" data-id="${esc(r.job_id || r.visit_id)}">Open the ticket</button>
-          ${r.can_decide ? `<button class="btn ok" data-undo-ok="${esc(r.id)}" data-kind="${esc(r.kind)}" data-from="${esc(r.from_status)}" data-part="${esc(r.lines_text || '')}">Approve undo${r.decide_for ? ' (for ' + esc(r.decide_for) + ')' : ''}</button><button class="btn" data-undo-no="${esc(r.id)}">Decline</button>` : ''}
+          ${r.can_decide ? `<button class="btn ok" data-undo-ok="${esc(r.id)}" data-kind="${esc(r.kind)}" data-from="${esc(r.from_status)}" data-part="${esc(r.lines_text || '')}">Approve ${undoIsFix(r.kind, r) ? 'correction' : 'undo'}${r.decide_for ? ' (for ' + esc(r.decide_for) + ')' : ''}</button><button class="btn" data-undo-no="${esc(r.id)}">Decline</button>` : ''}
           ${r.can_forward ? `<select class="i" data-undo-fwsel="${esc(r.id)}" style="max-width:200px">${pplOpts(r.assigned_to, r.requested_by)}</select><button class="btn" data-undo-fw="${esc(r.id)}">Pass to</button>` : ''}
           ${r.status === 'pending' && r.mine ? `<button class="btn" data-undo-wd="${esc(r.id)}">Withdraw</button>` : ''}</div></div>`; }).join('')
       : '<div class="muted" style="padding:14px 0">Nothing waiting. To undo a step, open the ticket and tap “Processed by mistake? Ask to undo”.</div>'}</div>
@@ -16812,6 +16930,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-17-correct-result', date: '17 Dec 2026', items: [
+    { icon: '✎', title: 'Fix a wrong delivery result without undoing the delivery', show: 'office',
+      text: 'If the driver tapped “all received” but something actually came back (or the other way round), open the delivery and tap ✎ Wrong delivery result? Ask to correct it. Enter what the client really accepted, why each short item came back, and why you’re correcting. The warehouse manager (or their delegate) or an admin approves, the same as an undo. The delivery stays Delivered: trip, photos and times are kept and no message is sent. Then use “Create redelivery” for what came back. Only dispatch, managers and admins can ask.' }] },
   { id: '2026-12-17-undo-waiting', date: '17 Dec 2026', items: [
     { icon: '↩', title: 'Undo requests waiting for you are always in sight', show: 'undo',
       text: 'When someone asks to undo a step and you can approve it, an orange strip appears under the header on every tab, and a ↩ To approve button with the count sits beside the 🔔. Tap either one to open the list and Approve or Decline right there — no need to go through the notifications. Both disappear once nothing is waiting. Try it in Practice › “Released by mistake — undo it”.' }] },
