@@ -15523,3 +15523,11 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - Test `tools/sim_hatid_correct_result.mjs` (18 checks). DB checked in a rolled-back transaction on S81236 (request → Michael approves →
   partial, still completed, 0 new job_outbox rows). verify gates pass (gates 2–3 need a Chromium; run with a system Chrome if the
   bundled one can't download). `sim_hatid_pk_two_jobs` "released as Logistics" fails before and after — pre-existing.
+- **Same day, Rommel: who may ask / approve a correction.** Ask: the Logistics Supervisor (position supervisor), dispatch, manager, admin
+  (`job_result_can_ask`). Approve: the Supply Chain Manager or Logistics Manager (positions scm / log_manager, own or via My delegations,
+  covering the company), or an admin (`job_result_can`; legacy rows with no positions → role manager). Warehouse Manager no longer approves
+  corrections; corrections can't be passed on. Notified: `job_result_approvers` (admins only if nobody holds those positions). Undo requests
+  unchanged. SQL `supabase_hatid_correct_result_approvers.sql`. Practice d-correct = Logistics Supervisor asks, Manager approves.
+- **Cancelling a queue number or delivery closes its waiting undo/correction** (triggers `pk_visits_undo_close`, `jobs_undo_close`,
+  `supabase_hatid_undo_close_on_cancel.sql`). P1-004 / S81470: undo asked 16 Dec 12:53 PM, then the queue number was cancelled at
+  12:55 PM; the request stayed waiting and Approve failed. Closed as withdrawn.

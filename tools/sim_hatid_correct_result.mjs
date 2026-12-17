@@ -53,10 +53,10 @@ async function practice(page){
 
 let page = await open(ROY, null);
 await practice(page);
-ok(await page.evaluate(() => PR.persona === 'disp'), 'practice: starts as Dispatch');
+ok(await page.evaluate(() => PR.persona === 'sup'), 'practice: starts as the Logistics Supervisor');
 await page.waitForSelector('#overlay [data-correct-ask]', { timeout: 5000 }).catch(() => {});
 ok(await page.locator('#overlay [data-correct-ask]').count() === 1, 'delivered job shows “Wrong delivery result? Ask to correct it”');
-ok(await page.locator('#overlay [data-undo-ask]').count() === 1, 'the old “Ask to undo” is still there beside it');
+ok(await page.locator('#overlay [data-undo-ask]').count() === 0, 'the old “Ask to undo” is shown only to people who may ask for an undo');
 await page.click('#overlay [data-correct-ask]');
 await page.waitForSelector('#cr-go', { timeout: 5000 });
 ok(/Delivered — all received/.test(await page.locator('#overlay .modal').innerText()), 'form shows the current result');
@@ -76,7 +76,7 @@ const req = await page.evaluate(() => SIM.ticket_undo_requests[0]);
 ok(req && req.status === 'pending' && req.lines?.outcome === 'partial' && /was: Delivered — all received/.test(req.lines_text), 'request saved with new + old result');
 ok(await page.evaluate(() => SIM.jobs.find(j => j.id === PR.corrJ).delivery_outcome === 'full'), 'nothing changes before approval');
 await page.waitForTimeout(1500);
-ok(await page.evaluate(() => PR.persona === 'pwm'), 'practice moves on to the Warehouse Manager');
+ok(await page.evaluate(() => PR.persona === 'mgr'), 'practice moves on to the Logistics Manager');
 await page.waitForSelector('#overlay [data-undo-ok]', { timeout: 5000 }).catch(() => {});
 ok(/Approve correction/.test(await page.locator('#overlay [data-undo-ok]').first().innerText()), 'approver sees “Approve correction”');
 ok(/Correct the delivery result/.test(await page.locator('#overlay').innerText()), 'list says what is being corrected');

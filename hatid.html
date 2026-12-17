@@ -1881,7 +1881,11 @@ function simUndoRpc(fn, a){
   const R = SIM.ticket_undo_requests || (SIM.ticket_undo_requests = []);
   const isAppr = () => isAdmin() || !!me.can_approve_undo;
   const dgFrom = () => SIM.undoDelegate && SIM.undoDelegate.to === me.id ? SIM.undoDelegate.from_name : null;
-  const canFor = r => isAppr() ? '' : (r && r.assigned_to === me.id) ? (r.forwarded_by_name || 'the warehouse manager') : dgFrom();
+  const isFix = r => !!(r && r.kind === 'delivery' && r.lines);
+  const fixAppr = () => isAdmin() || (!Array.isArray(me.positions) ? me.role === 'manager'
+    : [...me.positions, ...(me._cover || []).map(x => ({ p: x.position }))].some(x => ['scm','log_manager'].includes(x.p)));
+  const canAskFix = () => ['admin','manager','dispatcher'].includes(me.role) || (me.positions || []).some(x => ['supervisor','log_manager','scm'].includes(x.p)) || (me.schedule_steps || []).includes('review');
+  const canFor = r => isFix(r) ? (fixAppr() ? '' : null) : isAppr() ? '' : (r && r.assigned_to === me.id) ? (r.forwarded_by_name || 'the warehouse manager') : dgFrom();
   const canDecide = r => canFor(r) != null;
   const plan = (kind, id) => {
     if (kind === 'delivery'){ const j = SIM.jobs.find(x => x.id === id); if (!j) return { blocked: 'Delivery not found.' };
@@ -1904,10 +1908,10 @@ function simUndoRpc(fn, a){
   const lbl = (k, st) => undoLbl(k, st);
   switch (fn){
     case 'ticket_undo_for': { const pl = plan(a.p_kind, a.p_id), r = open(a.p_id);
-      return ok({ request: r || null, can_decide: !!r && canDecide(r) && (r.requested_by !== me.id || isAdmin()), decide_for: r ? (canFor(r) || null) : null, can_forward: !!r && isAppr(),
+      return ok({ request: r || null, can_decide: !!r && canDecide(r) && (r.requested_by !== me.id || isAdmin()), decide_for: r ? (canFor(r) || null) : null, can_forward: !!r && !isFix(r) && isAppr(),
         can_withdraw: !!r && (r.requested_by === me.id || isAdmin()),
         can_ask: !r && !pl.blocked && (a.p_kind === 'delivery' ? ['admin','manager','dispatcher','field'].includes(me.role) : (['admin','manager'].includes(me.role) || !!me.pickup_role)),
-        can_correct: !r && !pl.blocked && a.p_kind === 'delivery' && pl.from_status === 'completed' && ['admin','manager','dispatcher'].includes(me.role),
+        can_correct: !r && !pl.blocked && a.p_kind === 'delivery' && pl.from_status === 'completed' && canAskFix(),
         from_status: pl.from_status, back_to: pl.back_to, from_label: lbl(a.p_kind, pl.from_status), back_label: lbl(a.p_kind, pl.back_to), blocked: pl.blocked || null }); }
     case 'ticket_undo_request': {
       if (!(a.p_reason || '').trim()) return fail('Say what was processed by mistake.');
@@ -1920,7 +1924,7 @@ function simUndoRpc(fn, a){
       else SIM.pk_events.push({ id: newId(), visit_id: a.p_id, kind: 'undo_request', notes: `${lbl('pickup', r.from_status)} → ${lbl('pickup', r.back_to)} — ${r.reason}`, actor_name: who, created_at: now });
       return ok({ ...r }); }
     case 'ticket_undo_request_result': {   // practice twin of the DB function (supabase_hatid_correct_result.sql)
-      if (!['admin','manager','dispatcher'].includes(me.role)) return fail('Only dispatch, a manager or an admin can ask to correct a delivery result.');
+      if (!canAskFix()) return fail('Only the logistics supervisor, dispatch, a manager or an admin can ask to correct a delivery result.');
       if (!(a.p_reason || '').trim()) return fail('Say why the result is being corrected.');
       const pl = plan('delivery', a.p_id); if (pl.blocked) return fail(pl.blocked);
       if (pl.from_status !== 'completed') return fail('Only a delivered (completed) delivery can have its result corrected.');
@@ -1961,6 +1965,8 @@ function simUndoRpc(fn, a){
       Object.assign(r, { status: 'withdrawn', decided_name: who, decided_at: now }); return ok({ ...r }); }
     case 'ticket_undo_decide': { const r = R.find(x => x.id === a.p_req);
       if (!r || r.status !== 'pending') return fail('This request was already decided.');
+      if (isFix(r) && !canDecide(r)) return fail('Only the Supply Chain Manager or the Logistics Manager (or someone they handed the job to) can approve a correction.');
+      if (isFix(r) && r.requested_by === me.id && !isAdmin()) return fail('You can’t approve your own correction — the Supply Chain Manager or the Logistics Manager has to.');
       if (!canDecide(r)) return fail('Only the warehouse manager (or someone they delegated) or an admin can approve an undo.');
       if (r.requested_by === me.id && !isAdmin()) return fail('You can’t approve your own request — the warehouse manager or an admin has to.');
       const by = canFor(r) ? `${who} for ${canFor(r)}` : who;
@@ -2003,6 +2009,7 @@ function simUndoRpc(fn, a){
       Object.assign(r, { status: 'approved', decided_name: by, decided_at: now, effects: fx }); return ok({ ...r }); }
     case 'ticket_undo_forward': { const r = R.find(x => x.id === a.p_req);
       if (!r || r.status !== 'pending') return fail('This request is no longer waiting.');
+      if (isFix(r)) return fail('A correction goes to the Supply Chain or Logistics Manager — it can’t be passed on.');
       if (!isAppr()) return fail('Only the warehouse manager or an admin can pass a request on.');
       if (a.p_to === r.requested_by) return fail('That person asked for it — they can’t approve it.');
       const p = simUndoPeople().find(x => x.id === a.p_to); if (!p) return fail('Pick another active user.');
@@ -2018,7 +2025,7 @@ function simUndoRpc(fn, a){
     case 'ticket_undo_mine':
       return ok(R.filter(r => (r.status === 'pending' && (r.requested_by === me.id || canDecide(r))) || r.requested_by === me.id || (r.decided_name || '').startsWith(who))
         .map(r => ({ ...r, from_label: lbl(r.kind, r.from_status), back_label: lbl(r.kind, r.back_to), mine: r.requested_by === me.id,
-          can_decide: r.status === 'pending' && canDecide(r) && (r.requested_by !== me.id || isAdmin()), decide_for: canFor(r) || null, can_forward: r.status === 'pending' && isAppr() }))
+          can_decide: r.status === 'pending' && canDecide(r) && (r.requested_by !== me.id || isAdmin()), decide_for: canFor(r) || null, can_forward: r.status === 'pending' && !isFix(r) && isAppr() }))
         .sort((x, y) => (y.status === 'pending') - (x.status === 'pending') || (y.created_at > x.created_at ? 1 : -1)));
   }
   return null;
@@ -2968,9 +2975,9 @@ const PR_SC = [
       { id: 'an-done', next: true,
         say: T('You see who hasn’t read it yet and who has, with the time. **Email a reminder** goes only to those who haven’t; **End announcement** stops asking the rest.',
                'Makikita kung sino pa ang hindi nakakabasa at sino na, kasama ang oras. Ang **Email a reminder** ay sa mga hindi pa nakakabasa lang; ang **End announcement** ay titigil nang magtanong sa iba.') }] },
-  { id: 'd-correct', mode: 'delivery', who: ['disp','pwm'], mins: 2,
+  { id: 'd-correct', mode: 'delivery', who: ['sup','mgr'], mins: 2,
     title: T('Driver marked “all received” but 1 came back — correct it', 'Na-mark ng driver na “all received” pero may 1 na bumalik — itama'),
-    desc: T('Dispatch asks to correct the delivery result; the Warehouse Manager approves. The delivery stays Delivered.', 'Hihingi ang Dispatch na itama ang delivery result; aaprubahan ng Warehouse Manager. Mananatiling Delivered ang delivery.'),
+    desc: T('The Logistics Supervisor asks to correct the delivery result; the Logistics Manager (or Supply Chain Manager) approves. The delivery stays Delivered.', 'Hihingi ang Logistics Supervisor na itama ang delivery result; aaprubahan ng Logistics Manager (o Supply Chain Manager). Mananatiling Delivered ang delivery.'),
     seed: () => { const c = PR.ctx, j = prPrepAll(prOnTruck(prJob({ so: 'S90095', client: 'Sample: Reyes Builders' }), c.tA, 1)), t = m => new Date(Date.now() - m * 60000).toISOString();
       const rec = { items: j.items.map(it => Number(it.qty)), boards: {}, reasons: {} };
       Object.assign(j, { status: 'completed', delivery_outcome: 'full', received: rec, received_by_name: 'Mr. Reyes' });
@@ -2979,17 +2986,17 @@ const PR_SC = [
         { id: newId(), job_id: j.id, event_type: 'arrived', created_at: t(40), actor_name: 'Driver (practice)' },
         { id: newId(), job_id: j.id, event_type: 'completed', notes: 'Delivered — all received', created_at: t(35), actor_name: 'Driver (practice)' }); },
     steps: () => [
-      { id: 'cr-open', as: 'disp', go: () => openJob(PR.corrJ), el: '#overlay [data-correct-ask]', done: () => !!$('cr-go'),
-        say: T('You are **Dispatch**. The driver tapped **all received** for **S90095**, but the client rejected **1 board** (blister) and it came back on the truck. Tap **✎ Wrong delivery result? Ask to correct it**.',
-               'Ikaw ang **Dispatch**. Na-tap ng driver ang **all received** para sa **S90095**, pero tinanggihan ng client ang **1 board** (blister) at bumalik ito sa truck. I-tap ang **✎ Wrong delivery result? Ask to correct it**.'),
+      { id: 'cr-open', as: 'sup', go: () => openJob(PR.corrJ), el: '#overlay [data-correct-ask]', done: () => !!$('cr-go'),
+        say: T('You are the **Logistics Supervisor**. The driver tapped **all received** for **S90095**, but the client rejected **1 board** (blister) and it came back on the truck. Tap **✎ Wrong delivery result? Ask to correct it**.',
+               'Ikaw ang **Logistics Supervisor**. Na-tap ng driver ang **all received** para sa **S90095**, pero tinanggihan ng client ang **1 board** (blister) at bumalik ito sa truck. I-tap ang **✎ Wrong delivery result? Ask to correct it**.'),
         why: T('Undo would send the delivery back to “On site” and someone would have to redo the whole result. A correction only fixes the numbers.', 'Ibabalik ng undo sa “On site” ang delivery at kailangang ulitin ang buong result. Ang correction ay inaayos lang ang mga bilang.') },
       { id: 'cr-ask', el: '#overlay .modal', free: true, done: () => (SIM.ticket_undo_requests || []).some(r => r.status === 'pending' && r.lines),
         say: T('Lower the board to **9 of 10**, pick **Damaged** as the reason, say why you are correcting (e.g. “1 pc rejected — blister”), then tap **Ask to correct**.',
                'Gawing **9 of 10** ang board, piliin ang **Damaged** bilang dahilan, sabihin kung bakit itinatama (hal. “1 pc tinanggihan — blister”), tapos i-tap ang **Ask to correct**.') },
-      { id: 'cr-ok', as: 'pwm', go: () => openUndoList(), el: '#overlay [data-undo-ok]', done: () => SIM.jobs.find(j => j.id === PR.corrJ)?.delivery_outcome === 'partial',
-        say: T('Now you are the **Warehouse Manager**. The request shows the new result and what it was. Tap **Approve correction**, then **OK**.',
-               'Ngayon ikaw ang **Warehouse Manager**. Makikita sa request ang bagong result at ang dati. I-tap ang **Approve correction**, tapos **OK**.'),
-        why: T('You can also **Decline** with a reason. An admin can approve too.', 'Puwede ring **Decline** na may dahilan. Puwede ring mag-approve ang admin.') },
+      { id: 'cr-ok', as: 'mgr', go: () => openUndoList(), el: '#overlay [data-undo-ok]', done: () => SIM.jobs.find(j => j.id === PR.corrJ)?.delivery_outcome === 'partial',
+        say: T('Now you are the **Logistics Manager**. The request shows the new result and what it was. Tap **Approve correction**, then **OK**.',
+               'Ngayon ikaw ang **Logistics Manager**. Makikita sa request ang bagong result at ang dati. I-tap ang **Approve correction**, tapos **OK**.'),
+        why: T('You can also **Decline** with a reason. The Supply Chain Manager, someone they handed the job to, or an admin can approve too.', 'Puwede ring **Decline** na may dahilan. Puwede ring mag-approve ang Supply Chain Manager, ang pinasahan nila, o ang admin.') },
       { id: 'cr-end', next: true, say: T('Corrected: S90095 is now **Partial — some returned** (1 board, Damaged). It stays Delivered with its photos and times, and no message was sent. Dispatch then opens the delivery and taps **Create redelivery** for the board that came back.',
                'Naitama na: **Partial — some returned** na ang S90095 (1 board, Damaged). Delivered pa rin ito kasama ang mga photo at oras, at walang mensaheng naipadala. Bubuksan ng Dispatch ang delivery at i-tap ang **Create redelivery** para sa board na bumalik.') }] },
 ];
@@ -16260,7 +16267,7 @@ function undoBoxHtml(kind, id, u){
       ${u.can_decide ? `<button class="btn ok" data-undo-ok="${esc(r.id)}" data-kind="${kind}" data-from="${esc(r.from_status)}" data-part="${esc(r.lines_text || '')}">Approve ${undoIsFix(kind, r) ? 'correction' : 'undo'}${u.decide_for ? ' (for ' + esc(u.decide_for) + ')' : ''}</button><button class="btn" data-undo-no="${esc(r.id)}">Decline</button>` : ''}
       ${u.can_forward ? '<button class="btn" data-undo-list>Pass to someone…</button>' : ''}
       ${u.can_withdraw ? `<button class="btn" data-undo-wd="${esc(r.id)}">Withdraw</button>` : ''}
-      ${!u.can_decide ? `<span class="ft">Waiting for ${r.assigned_name ? esc(r.assigned_name) : 'the warehouse manager or an admin'}.</span>` : ''}</div></div>`;
+      ${!u.can_decide ? `<span class="ft">Waiting for ${r.assigned_name ? esc(r.assigned_name) : undoIsFix(kind, r) ? 'the Supply Chain or Logistics Manager' : 'the warehouse manager or an admin'}.</span>` : ''}</div></div>`;
   if (u.can_ask || u.can_correct) return `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:4px 16px">${u.can_correct ? `<button class="lnk" data-correct-ask="${esc(id)}">✎ Wrong delivery result? Ask to correct it</button>` : ''}${u.can_ask ? `<button class="lnk" data-undo-ask="${kind}" data-id="${esc(id)}" data-from="${esc(u.from_status)}" data-back="${esc(u.back_to)}">↩ Processed by mistake? Ask to undo “${esc(undoLbl(kind, u.from_status))}”</button>` : ''}</div>`;
   if (u.blocked && !/^Only /.test(u.blocked) && u.from_status && !['proposed','scheduled','rejected','waiting','cancelled'].includes(u.from_status))
     return `<div class="ft" style="margin:6px 0">↩ Can’t undo yet: ${esc(u.blocked)}</div>`;
@@ -16357,7 +16364,7 @@ async function openCorrectResult(jobId){
   const m = document.querySelector('#overlay .modal');
   m.innerHTML = `<h2>✎ Correct the delivery result — <span class="mono">${esc(job.quotation_serial)}</span></h2>
     <div class="ft" style="margin-bottom:8px">Now: <b>${esc(corrText(job, cur, rec))}</b>${job.received_by_name ? ` · received by ${esc(job.received_by_name)}` : ''}.<br>
-      Enter what the client <b>really accepted</b>. The delivery stays “Delivered” (trip, photos and times are kept) and no message is sent. The warehouse manager or an admin approves.</div>
+      Enter what the client <b>really accepted</b>. The delivery stays “Delivered” (trip, photos and times are kept) and no message is sent. The Supply Chain Manager or the Logistics Manager approves.</div>
     ${lines.length ? `<div class="dv-lines">${lines.map(x => `<div class="dv-row" data-ck="${x.k}"><div class="dv-l">${esc(x.label)} <span class="ft">of ${x.qty}</span></div>
         <input class="i" type="number" min="0" max="${x.qty}" step="1" inputmode="numeric" data-cr-q="${x.k}" value="${got(x)}" aria-label="${esc(x.label)} accepted">
         <div class="dv-r${got(x) < x.qty ? '' : ' hidden'}">${reasonSel(x.k, why(x.k))}</div></div>`).join('')}</div>`
@@ -16388,7 +16395,7 @@ async function openCorrectResult(jobId){
     $('cr-go').disabled = true;
     try {
       await withRetry('Asking to correct', () => sb.rpc('ticket_undo_request_result', { p_id: job.id, p_reason: reason, p_received: fx.received, p_outcome: lines.length ? null : fx.outcome, p_received_by: rby || null }), 1);
-      toast('Correction asked — the warehouse manager or an admin will approve it', 'ok'); closeOverlay(); undoAfterDone(); try { openJob(job.id); } catch {}
+      toast('Correction asked — the Supply Chain or Logistics Manager will approve it', 'ok'); closeOverlay(); undoAfterDone(); try { openJob(job.id); } catch {}
     } catch { $('cr-go').disabled = false; }
   });
 }
