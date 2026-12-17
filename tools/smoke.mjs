@@ -1409,6 +1409,14 @@ const PROFILES = {
           };
         }, { grainLockedRefusesRotationSoOversized: true, grainFreePacksViaRotation: true,
              panelSawStillNeverRotates: true });
+      /* 2026-12-17: the Grain box's L and W gave the same layout. A W piece lies turned: its width along
+         the board's long side, where the grain runs. */
+      if (typeof window.guillotinePackBoards === 'function')
+        check('Grain W lays the piece turned; L keeps it; the size warning follows', () => {
+          const w = window, lay = (g) => { const q = w.guillotinePackBoards([{ length: 900, width: 400, grain: g, ref: 0 }, { length: 900, width: 400, grain: g, ref: 0 }], 1220, 2440, 3, true).layout.flat(); return q.map((x) => x.w + 'x' + x.h + (x.rotated ? 'T' : '')).join(); };
+          const fit = (L, W, g) => w._prodPieceFitIssue(L, W, g, 'PB');
+          return [lay('length'), lay('width'), fit(2000, 600, 'length'), /Set the Grain to L/.test(fit(2000, 600, 'width')), fit(600, 2000, 'width'), /set the Grain to W/.test(fit(600, 2000, 'length')), fit(600, 600, 'width')];
+        }, ['400x900,400x900', '900x400T,900x400T', '', true, '', true, '']);
       /* Same fix, the wiring: prodComputeBom groups components by material/color/texture/thickness/
          faces/HPL -- deliberately NOT by grain, since two pieces of the same physical board stock
          just get oriented differently on it, they don't need a separate board-count entry. This

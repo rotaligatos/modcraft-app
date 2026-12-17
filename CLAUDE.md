@@ -15453,3 +15453,10 @@ single free-standing cubicle (1 front + 2 sides = 3 sheets). Carcass mode cannot
 Left alone: Wall Cladding (MDF lamination rate and half a sheet on a plywood board) and the four types still at ₱0 (Full Height 6x8 and 6x6, Urinal, Fridge Enclosure).
 - **Partitions are By BOM only (Rommel):** `_carcassPickable(n)` hides every partition and any type with no carcass price from By furniture type, with a line saying which ones to quote in BOM. A saved line that
   already has one keeps it ("— use By BOM"). Proposed, not built: carcass price worked out from the template automatically, so there is one place to maintain.
+
+## What was changed on 2026-12-17 (session 8 — grain W now turns the piece on the board)
+The team found that the Grain box never changed the board layout. L and W both only stopped a piece from turning, so a W piece was cut with the grain along its length. Every layout before this had it.
+- A board's grain runs along its long side. Grain W (row, or Job grain "Along width") now lays the piece turned and fixed: `_gpackGrainW` around the packer. Same in PMES `packBest` / `fitRemakes`, and the size check on the
+  website (`rowFitIssue`). Change all three together. `_prodPieceFitIssue` says when a W piece cannot fit (its length must fit the 1220 side) and which Grain would.
+- Plain boards: L and "job default" still look the same; N, or a blank row on a plain board, may turn. The cut sheet now says which way the board's grain runs.
+- Existing Job Orders keep their layout until the list is analysed again. Many older lists have W on pieces 1.3 to 2.4 m long, which a 4x8 cannot give, so W was probably picked by mistake there. None had been released to PMES.
