@@ -9639,6 +9639,22 @@ const PROFILES = {
         return { grain: g && g.map(x => x.name + ':' + x.grain).join(), turned: prodComputeBom(g)[0].layout[0].filter(x => x.ref === 1).every(x => x.rotated),
           changed: _joGrainFrom(saved, bad), missing: _joGrainFrom(saved, open.slice(1)), says: /quantity changed/.test(_joListDiff(saved, bad)), noSave: !/gSaveQuotation|_thawRates/.test(up) };
       }, { grain: 'Top:length,Divider:width', turned: true, changed: null, missing: null, says: true, noSave: true });
+      if (typeof window._tplSyncPrices === 'function') check('One home for each price: templates and carcass prices follow the price list; own prices and locked quotations stay', () => {
+        const keep = { m: dbMaterials, h: dbHardware, s: dbServices, t: dbTemplates, o: dbOutsource, c: Object.assign({}, CARCASS_PRICES), own: CARCASS_OWN, f: qFabMode, ch: qChargeMatHw, lr: qLockedRates };
+        try {
+          const A = 'Kitchen Base Cabinet', line = (cab, cat, n, u, q, p, x) => Object.assign({ cabinet: cab, category: cat, name: n, unit: u, qty: q, price: p }, x || {});
+          dbMaterials = [{ name: 'Board A', unit: 'pc', price: 1000 }, { name: 'By sheet', unit: 'sqm', price: 9 }]; dbHardware = [{ name: 'Hinge', unit: 'pc', price: 50 }]; dbServices = [{ name: 'Cut', unit: '/lm', price: 10 }]; dbOutsource = [];
+          dbTemplates = [line(A, 'materials', 'Board A', 'pc', 2, 900), line(A, 'hardware', 'Hinge', 'pc', 4, 1), line(A, 'services', 'Cut', 'lm', 5, 3), line(A, 'materials', 'Board A', 'pc', 1, 900, { addon: 'Top' }),
+            line('Wall Cladding', 'materials', 'Board A', 'pc', 1, 900), line('Sink Cabinet', 'materials', 'Not listed', 'pc', 1, 0), line('Sink Cabinet', 'materials', 'By sheet', 'pc', 1, 77)];
+          CARCASS_OWN = { 'Wall Cladding': true }; CARCASS_PRICES['Wall Cladding'] = 1622.44; CARCASS_PRICES['Sink Cabinet'] = 500;
+          _tplSyncPrices(); const first = CARCASS_PRICES[A];
+          qFabMode = 'carcass'; qChargeMatHw = false; const ar = qAreas; qAreas = [{ name: 'x', items: [{ type: A, qty: 1 }], bomItems: [], svcItems: [], matItems: [], hwItems: [] }];
+          qLockedRates = _capturePricingRates(); const at = _withFrozenRates(() => _carcassUnitPrice(A));
+          dbMaterials = [{ name: 'Board A', unit: 'pc', price: 1500 }]; _tplSyncPrices();
+          const after = _withFrozenRates(() => _carcassUnitPrice(A)); qAreas = ar;
+          return { first, then: CARCASS_PRICES[A], own: CARCASS_PRICES['Wall Cladding'], unpriced: CARCASS_PRICES['Sink Cabinet'], otherUnit: dbTemplates[6].price, locked: at === 50 && after === 50 };
+        } finally { dbMaterials = keep.m; dbHardware = keep.h; dbServices = keep.s; dbTemplates = keep.t; dbOutsource = keep.o; Object.assign(CARCASS_PRICES, keep.c); CARCASS_OWN = keep.own; qFabMode = keep.f; qChargeMatHw = keep.ch; qLockedRates = keep.lr; }
+      }, { first: 2250, then: 3250, own: 1622.44, unpriced: 500, otherUnit: 77, locked: true });
       return out;
     }
   },

@@ -3872,7 +3872,7 @@ function _lockedTotalForStage(){
 function _capturePricingRates(){
   var cp=function(o){ try{ return JSON.parse(JSON.stringify(o)); }catch(e){ return null; } };
   return {at:new Date().toISOString(), by:(gUser&&(gUser.name||gUser.email))||'',
-          cf:cp(_pbCF()||CF), carcassVat:qNetVat&&qFabMode==='carcass'?_carcassVatShares():undefined, carcassPrices:cp(_pbCarcass()||(typeof CARCASS_PRICES!=='undefined'?CARCASS_PRICES:{})),
+          cf:cp(_pbCF()||CF), carcassVat:qNetVat&&qFabMode==='carcass'?_carcassVatShares():undefined, carcassMh:qFabMode==='carcass'?_carcassMhAll():undefined, carcassPrices:cp(_pbCarcass()||(typeof CARCASS_PRICES!=='undefined'?CARCASS_PRICES:{})),
           mobLocations:cp(typeof MOB_LOCATIONS!=='undefined'?MOB_LOCATIONS:[]),
           instCost:cp(_pbInst()||(typeof INST_COST!=='undefined'?INST_COST:{})),
           ppic:(function(){ var p=_pbPpic(); return p?cp(p):undefined; })()};
@@ -9540,6 +9540,8 @@ function _quotBillsMaterials(){
 // subtracted rather than estimated as a share. A type with no template contributes nothing to
 // subtract, and says so rather than silently leaving the full price in.
 function _carcassMatHwValue(type){
+  // Locked: the share as at lock, so a price-list change cannot move an issued price.
+  var fz=qLockedRates&&qLockedRates.carcassMh; if(fz&&fz[type]!=null) return fz[type];
   var src=(typeof dbTemplates!=='undefined'&&dbTemplates&&dbTemplates.length)?dbTemplates:(typeof INIT_TEMPLATES!=='undefined'?INIT_TEMPLATES:[]);
   var v=0, found=false;
   for(var i=0;i<src.length;i++){
@@ -9550,13 +9552,14 @@ function _carcassMatHwValue(type){
     var cab,cat,qty,price;
     if(Array.isArray(t)){ cab=t[0]; cat=t[1]; qty=t[4]; price=t[5]; }
     else { cab=t.cabinet; cat=t.category; qty=t.qty; price=t.price; }
-    if(cab!==type) continue;
+    if(cab!==type||(!Array.isArray(t)&&t.addon)) continue;
     if(cat==='materials'||cat==='hardware'){
       v+=(parseFloat(qty)||0)*(parseFloat(price)||0); found=true;
     }
   }
   return found?v:null;
 }
+function _carcassMhAll(){ var o={}; (qAreas||[]).concat(fqAreas||[]).forEach(function(a){ (a.items||[]).forEach(function(i){ if(i.type){ var v=_carcassMatHwValue(i.type); if(v!==null) o[i.type]=v; } }); }); return o; }
 // Drop the override and go back to whatever the account category dictates.
 function _clearChargeMatHwOverride(){
   var was=_chargeMatHw();
@@ -11667,6 +11670,7 @@ function _saveHardwareToPriceDb(){
     .then(function(){
       _hwCostsFollowRenames(HARDWARE_CAT);
       dbHardware=clean.slice();
+      _tplSyncPrices();
       HARDWARE_CAT=clean.slice();
       _hwCatDirty=false;
       supaReplaceTable('price_hardware',clean);
@@ -11723,7 +11727,7 @@ function loadCabinetTemplate(a,ci,silent) {
   var existing=(bItem.materials.length)+(bItem.hardware.length)+(bItem.services.length);
   if(!silent&&existing>0){_confirm('This will replace all existing rows for this cabinet with the template. Continue?',function(){loadCabinetTemplate(a,ci,true);});return false;}
   bItem.materials=[]; bItem.hardware=[]; bItem.services=[];
-  // Use the price stored in CabinetTemplates (not the live DB price).
+  // The template line's price is already the price list's (_tplSyncPrices).
   // When the user changes an item via the search field, onBOMItemSearch() will
   // then pull the current price from Materials/Hardware/Services sheet.
   if(!bItem.addons) bItem.addons={};
@@ -15799,6 +15803,7 @@ function importCarcassData(data) {
     CARCASS_PRICES[n]=p;
     if(CARCASS_NAMES.indexOf(n)<0) CARCASS_NAMES.push(n);
   }
+  _carcassSync();   // types computed from their template keep the computed price
   renderCarcassSettings();
 }
 function importCFData(data) {
@@ -27255,13 +27260,73 @@ function renderQAQCSettings() {
   }
   var wrap=el('qaqc-settings-wrap'); if(wrap) wrap.innerHTML=h;
 }
-// Sums a cabinet type's linked CabinetTemplates rows (materials+hardware+services,
+// ── One home for each price (Rommel, 2026-12-17) ─────────────────────────────────────────────
+// A cabinet template used to keep its own copy of every price, and the carcass price was typed a third
+// time, so each price-list change left them behind (Overhead, Vanity, Fridge...). Now the price list is
+// the only place a price is entered: template lines read it (_tplSyncPrices), and a carcass price is the
+// total of its template (_carcassSync). Runs after the price list loads and whenever it or a template
+// changes. A line keeps its own price only when the list has nothing to give: not in the list, no price
+// there, a different unit, marked Outsource with its own price, or "Keep as is".
+// Carcass types that keep a typed price: ticked "Own price" (CARCASS_OWN), or the template is incomplete.
+var CARCASS_OWN={'Wall Cladding':true,'Fridge Enclosure (full height)':true,'Urinal Partition':true,
+  'Toilet Partition – Full Height (6x8)':true,'Toilet Partition – Full Height (6x6 joined)':true};
+function _tplKey(n){ return String(n||'').trim().toLowerCase(); }
+// One pass over each list for just the names the templates use: building the full 153k-name index here
+// would hold the screen at login. Same choice among duplicates as lookupInSource.
+function _tplListHits(list,need){
+  var out={}, rank={};
+  for(var i=0;i<(list||[]).length;i++){
+    var it=list[i], k=_tplKey(it&&it.name); if(!need[k]) continue;
+    var r=(String(it.unit||'').trim()?2:0)+((parseFloat(it.price)||0)>0?1:0);
+    if(!(k in rank)||r>rank[k]){ rank[k]=r; out[k]=it; }
+  }
+  return out;
+}
+function _tplSyncPrices(){
+  if(!dbTemplates.length||!dbMaterials.length) return 0;
+  var need={}, n=0; dbTemplates.forEach(function(t){ var k=_tplKey(t.name); if(k) need[k]=1; });
+  var H={materials:_tplListHits(dbMaterials,need),hardware:_tplListHits(dbHardware,need),services:_tplListHits(dbServices,need)}, O=_tplListHits(dbOutsource,need);
+  dbTemplates.forEach(function(t){
+    var k=_tplKey(t.name), hit=null; t.fromList=false;
+    if(!k||_tplIsAccepted(t)) return;
+    if(t.outsource) hit=O[k];
+    else hit=(H[t.category]||{})[k]||(t.category!=='services'&&O[k])||H.materials[k]||H.hardware[k]||H.services[k];
+    if(!hit||!((parseFloat(hit.price)||0)>0)||_pdbNormUnit(hit.unit)!==_pdbNormUnit(t.unit)) return;
+    var p=parseFloat(hit.price)||0; t.fromList=true;
+    if(Math.abs((parseFloat(t.price)||0)-p)>0.00005){ t.price=p; n++; }
+  });
+  _carcassSync();
+  return n;
+}
+// True when the type's carcass price is computed: not "Own price", and every standard line is priced.
+function _carcassFollows(type){
+  if(CARCASS_OWN[type]||!dbTemplates.length) return false;
+  var rows=dbTemplates.filter(function(t){ return t.cabinet===type&&!t.addon; });
+  return rows.length>0&&rows.every(function(t){ return _tplKey(t.name)&&(parseFloat(t.price)||0)>0; });
+}
+// Until the price list has loaded, the last saved prices (Settings) are used.
+function _carcassSync(){
+  var moved=false;
+  Object.keys(CARCASS_PRICES).forEach(function(n){
+    if(!_carcassFollows(n)) return;
+    var v=Math.round(_carcassTemplateCost(n)*100+1e-6)/100;
+    if(Math.abs((+CARCASS_PRICES[n]||0)-v)>0.004) moved=true;
+    CARCASS_PRICES[n]=v; CABINET_BASE_COSTS[n]=v;
+  });
+  if(moved&&qFabMode==='carcass'&&(qSerial||qDraftKey)){ try{ renderItems(); recalc(); }catch(e){} }
+  return moved;
+}
+function _carcassSetOwn(type,on){
+  if(on) CARCASS_OWN[type]=true; else delete CARCASS_OWN[type];
+  _carcassSync(); renderCarcassSettings();
+}
+// Sums a cabinet type's standard CabinetTemplates rows, add-ons excluded (materials+hardware+services,
 // each row's price taken as-is, no opCost extraction — see Stage 3 for that nuance).
 // Returns null when the Price DB isn't loaded or has no rows for this type, so the
 // caller can show "—" instead of a misleading ₱0.
 function _carcassTemplateCost(cabinetName){
   if(!dbTemplates.length) return null;
-  var rows=dbTemplates.filter(function(t){return t.cabinet===cabinetName;});
+  var rows=dbTemplates.filter(function(t){return t.cabinet===cabinetName&&!t.addon;});
   if(!rows.length) return null;
   var total=0;
   for(var i=0;i<rows.length;i++){ total+=(parseFloat(rows[i].qty)||0)*(parseFloat(rows[i].price)||0); }
@@ -27308,10 +27373,10 @@ function _carcassTplDetailHtml(cabinetName){
       var idx=dbTemplates.indexOf(row);
       var lineTotal=(parseFloat(row.qty)||0)*(parseFloat(row.price)||0);
       h+='<div style="display:grid;grid-template-columns:2fr 55px 55px 75px 75px 20px;gap:4px;padding:2px 0;border-bottom:.5px solid var(--border);font-size:11px;align-items:center">'
-        +'<input value="'+escHtml(row.name||'')+'" oninput="_carcassSetTplField('+idx+',\'name\',this.value,\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px">'
+        +'<input value="'+escHtml(row.name||'')+'" oninput="_carcassSetTplField('+idx+',\'name\',this.value,\''+ni+'\')" onchange="_tplSyncPrices();_carcassRerenderTplDetail(\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px">'
         +'<input value="'+escHtml(row.unit||'')+'" oninput="_carcassSetTplField('+idx+',\'unit\',this.value,\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px;text-align:center">'
         +'<input type="number" value="'+row.qty+'" oninput="_carcassSetTplField('+idx+',\'qty\',this.value,\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px;text-align:right">'
-        +'<input type="number" value="'+row.price+'" oninput="_carcassSetTplField('+idx+',\'price\',this.value,\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px;text-align:right">'
+        +'<input type="number" value="'+row.price+'"'+(row.fromList?' disabled title="From the price list. Change it there."':'')+' oninput="_carcassSetTplField('+idx+',\'price\',this.value,\''+ni+'\')" style="font-size:11px;height:22px;padding:1px 4px;text-align:right">'
         +'<span id="tpl-line-'+domId+'-'+idx+'" style="text-align:right;font-weight:600">'+fmtMoney(lineTotal)+'</span>'
         +'<button onclick="_carcassRemoveTplRow('+idx+',\''+ni+'\')" title="Remove row" style="background:none;border:none;color:var(--coral);cursor:pointer;padding:0;display:flex;align-items:center"><i class="ti ti-x" style="font-size:12px"></i></button>'
         +'</div>';
@@ -27328,6 +27393,7 @@ function _carcassTplDetailHtml(cabinetName){
 function _carcassRerenderTplDetail(cabinetName){
   var domId=_carcassDomId(cabinetName);
   var wrap=el('carcass-detail-'+domId);
+  _carcassSync();
   if(wrap) wrap.innerHTML=_carcassTplDetailHtml(cabinetName);
   _refreshCarcassSyncLine(cabinetName);
 }
@@ -27348,7 +27414,7 @@ function _carcassSetTplField(idx,field,val,cabinetName){
     var domId=_carcassDomId(cabinetName);
     var lt=el('tpl-line-'+domId+'-'+idx);
     if(lt) lt.innerHTML=fmtMoney((parseFloat(row.qty)||0)*(parseFloat(row.price)||0));
-    _refreshCarcassSyncLine(cabinetName);
+    _carcassSync(); _refreshCarcassSyncLine(cabinetName);
   }
 }
 // Rewrites the WHOLE CabinetTemplates sheet (+ the cabinet_templates Supabase
@@ -27416,6 +27482,9 @@ function _carcassSyncLineHtml(cabinetName){
   if(tplCost==null) return '';
   var price=CARCASS_PRICES[cabinetName]||0;
   var ni=cabinetName.replace(/'/g,"\\'");
+  if(_carcassFollows(cabinetName)){ var _ci=el('carcass-price-'+_carcassDomId(cabinetName)); if(_ci) _ci.value=price;
+    return '<span style="color:var(--teal)"><span style="cursor:pointer;text-decoration:underline dotted" onclick="toggleCarcassDetail(\''+ni+'\')">Computed from its template <i class="ti ti-chevron-down" style="font-size:10px"></i></span></span>'; }
+  if(CARCASS_OWN[cabinetName]) return '<span style="color:var(--text2)"><span style="cursor:pointer;text-decoration:underline dotted" onclick="toggleCarcassDetail(\''+ni+'\')">Own price. Its template totals '+fmtMoney(tplCost)+' <i class="ti ti-chevron-down" style="font-size:10px"></i></span></span>';
   var diffPct=tplCost>0?((price-tplCost)/tplCost*100):null;
   var inSync=(diffPct!=null)&&(Math.abs(diffPct)<=2);
   var dColor=inSync?'var(--teal)':'var(--coral)';
@@ -27453,7 +27522,7 @@ function _refreshCarcassSyncLine(cabinetName){
 function renderCarcassSettings() {
   var names=CABINET_TYPES;
   var h='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
-    +'<span style="font-size:12px;color:var(--text2)">'+names.length+' types · base costs used in carcass & BOM fallback modes</span>'
+    +'<span style="font-size:12px;color:var(--text2)">'+names.length+' types · each price is the total of its cabinet template, from the price list. Tick <b>Own price</b> to type one instead.</span>'
     +'<div style="display:flex;gap:8px">'
     +'<button class="btn" onclick="downloadTemplate(\'carcass\')" style="font-size:12px;padding:5px 10px"><i class="ti ti-download"></i>Template</button>'
     +'<button class="btn" onclick="importExcel(\'carcass\')" style="font-size:12px;padding:5px 10px"><i class="ti ti-upload"></i>Import Excel</button>'
@@ -27480,8 +27549,9 @@ function renderCarcassSettings() {
     }
     h+='<div style="display:flex;justify-content:space-between;align-items:flex-start;padding:6px 0;border-bottom:.5px solid var(--border);font-size:14px;gap:8px">'
       +'<div style="flex:1"><span style="color:var(--text1)">'+n+'</span>'+costLine+'</div>'
-      +'<div style="display:flex;align-items:center;gap:6px"><span style="font-size:12px;color:var(--text2)">₱</span>'
-      +'<input id="carcass-price-'+domId+'" type="number" value="'+CABINET_BASE_COSTS[n]+'" oninput="CABINET_BASE_COSTS[\''+ni+'\']=parseFloat(this.value)||0;CARCASS_PRICES[\''+ni+'\']=parseFloat(this.value)||0;_refreshCarcassSyncLine(\''+ni+'\')" style="width:110px;height:28px;text-align:right;font-size:13px">'
+      +'<div style="display:flex;align-items:center;gap:6px">'
+      +'<label style="font-size:11px;color:var(--text2);display:flex;align-items:center;gap:4px;cursor:pointer;margin-right:8px"><input type="checkbox" '+(CARCASS_OWN[n]?'checked':'')+' onchange="_carcassSetOwn(\''+ni+'\',this.checked)">Own price</label><span style="font-size:12px;color:var(--text2)">₱</span>'
+      +'<input id="carcass-price-'+domId+'" type="number" value="'+CABINET_BASE_COSTS[n]+'"'+(_carcassFollows(n)?' disabled title="Computed from its cabinet template"':'')+' oninput="CABINET_BASE_COSTS[\''+ni+'\']=parseFloat(this.value)||0;CARCASS_PRICES[\''+ni+'\']=parseFloat(this.value)||0;_refreshCarcassSyncLine(\''+ni+'\')" style="width:110px;height:28px;text-align:right;font-size:13px'+(_carcassFollows(n)?';background:var(--card2);color:var(--text2)':'')+'">'
       +'<span style="font-size:11px;color:var(--text2)">/unit</span>'
       +'<span style="font-size:11px;color:var(--text2);margin-left:10px">components</span>'
       +'<input id="carcass-comp-'+domId+'" type="number" min="0" step="1" value="'+(CARCASS_COMPONENTS[n]||'')+'" placeholder="—" '
@@ -42021,6 +42091,7 @@ function _loadPriceDbFromMirror(showFeedback){
       _hwLoadCosts();
       _syncHardwareFromDb();
       dbLoaded=true;
+      _tplSyncPrices();
       _warmCatalogIndexes();
       renderPriceDbSettings();
       if(qFabMode==='bom') renderItems();
@@ -42052,6 +42123,7 @@ function _loadPriceDatabaseFromSheets(showFeedback) {
       _hwLoadCosts();
       _syncHardwareFromDb();
       dbLoaded=true;
+      _tplSyncPrices();
       _warmCatalogIndexes();
       priceDbFromSheet=true;   // read straight from the sheet — nothing can be "behind" in this session
       renderPriceDbSettings(); // always refresh settings panel counts
@@ -42396,7 +42468,7 @@ function renderTplCheck(){
     if(k==='unit'||k==='both') tally.unit++;
   });
   var cabs=_tplCabinets();
-  var h='<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Each cabinet type\'s recipe. A line\'s own price is what a new BOM cabinet starts with, so it should match the price list. '
+  var h='<div style="font-size:12px;color:var(--text2);margin-bottom:10px">Each cabinet type\'s recipe. Prices come from the price list: change a price there and every cabinet follows. Type a price here only for an item the list does not have. '
     +'<b style="color:var(--coral)">'+tally.missing+'</b> not in the price list · <b style="color:var(--amber)">'+tally.price+'</b> different price · <b style="color:var(--amber)">'+tally.unit+'</b> different unit.</div>';
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'
     +'<select onchange="_tplCheckCab=this.value;_tplTouched={};renderTplCheck()" style="height:30px;font-size:12px"><option value="">All cabinet types ('+cabs.length+')</option>'
@@ -42466,7 +42538,7 @@ function _tplRowHtml(t,idx,is){
     +'<input value="'+escHtml(t.name||'')+'"'+(dl?' list="tpl-dl-'+idx+'"':'')+' oninput="_tplNameInput('+idx+',this.value)" onchange="_tplSetField('+idx+',\'name\',this.value)" style="font-size:12px;height:26px;padding:1px 6px;'+(is.kind==='missing'?bad:'')+'">'+dl
     +'<input value="'+escHtml(t.unit||'')+'" onchange="_tplSetField('+idx+',\'unit\',this.value)" style="font-size:12px;height:26px;padding:1px 4px;text-align:center;'+(is.ud?amb:'')+'">'
     +'<input type="number" value="'+(t.qty||0)+'" onchange="_tplSetField('+idx+',\'qty\',this.value)" style="font-size:12px;height:26px;padding:1px 4px;text-align:right">'
-    +'<input type="number" value="'+(t.price||0)+'" onchange="_tplSetField('+idx+',\'price\',this.value)" style="font-size:12px;height:26px;padding:1px 4px;text-align:right;'+(is.pd?amb:'')+'">'
+    +'<input type="number" value="'+(t.price||0)+'"'+(t.fromList?' disabled title="From the price list. Change it there."':'')+' onchange="_tplSetField('+idx+',\'price\',this.value)" style="'+(t.fromList?'background:var(--card2);color:var(--text2);':'')+'font-size:12px;height:26px;padding:1px 4px;text-align:right;'+(is.pd?amb:'')+'">'
     +_tplScaleSelHtml(t,idx)
     +'<input value="'+escHtml(t.addon||'')+'" list="tpl-addon-dl" placeholder="standard" onchange="_tplSetField('+idx+',\'addon\',this.value)" title="Blank = always included. A name makes it an optional add-on ticked in the quotation." style="font-size:11px;height:26px;padding:1px 5px'+(t.addon?';color:var(--purple,#7c3aed);font-weight:600':'')+'">'
     +ref+'<span style="display:flex;gap:4px;flex-wrap:wrap;align-items:center">'+act+'</span>'
@@ -42617,11 +42689,11 @@ function _tplCreateType(){
     }
   } else if(src&&_cabRef(src)){ var r=_cabRef(src); CABINET_REF_SIZES[name]={w:r.w,h:r.h,d:r.d}; }
   if(!added) dbTemplates.push({cabinet:name,category:'materials',name:'',unit:'pc',qty:1,price:0,scaleBy:'',addon:''});
-  // Register the type so the quotation lists it (carcass price stays 0 — BOM prices come from the lines).
+  // Register the type so the quotation lists it. Its carcass price is the template total once every line is priced.
   if(typeof CARCASS_PRICES!=='undefined'&&!CARCASS_PRICES.hasOwnProperty(name)){
     CARCASS_PRICES[name]=0; if(typeof CABINET_BASE_COSTS!=='undefined') CABINET_BASE_COSTS[name]=0; CARCASS_NAMES.push(name);
   }
-  _tplAcceptDirty=true; _tplDirty=true; _tplCheckCab=name; _tplCheckOnlyIssues=false; _tplTouched={};
+  _tplSyncPrices(); _tplAcceptDirty=true; _tplDirty=true; _tplCheckCab=name; _tplCheckOnlyIssues=false; _tplTouched={};
   renderTplCheck(); _pdbRenderCountsOnly();
   showToast('"'+name+'" created with '+Math.max(added,1)+' line'+(added===1?'':'s')+'. Press Save changes to Price DB to keep it.');
 }
@@ -42931,7 +43003,7 @@ function _tplAddLine(cab){
 function _tplRemoveLine(idx){
   var t=dbTemplates[idx]; if(!t) return;
   _confirm('Remove this line from '+t.cabinet+'?\n\n'+(t.name||'(unnamed)')+'\n\nNothing is saved until you press Save changes to Price DB.',function(){
-    dbTemplates.splice(idx,1); _tplTouched={}; _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
+    dbTemplates.splice(idx,1); _tplTouched={}; _tplDirty=true; _tplSyncPrices(); renderTplCheck(); _pdbRenderCountsOnly();
   });
 }
 function _tplSetCategory(idx,v){
@@ -42939,6 +43011,7 @@ function _tplSetCategory(idx,v){
   _tplTouched[idx]=true;
   var out=v.indexOf('out-')===0;
   t.category=out?v.slice(4):v; t.outsource=out||undefined;
+  _tplSyncPrices();
   _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
 }
 var _tplAcceptDirty=false;
@@ -42956,20 +43029,23 @@ function _tplUndoKeep(idx){
   var t=dbTemplates[idx]; if(!t) return;
   _tplTouched[idx]=true;
   _tplAcceptDirty=true;
-  delete TPL_ACCEPTED[_tplAcceptKey(t)];
+  delete TPL_ACCEPTED[_tplAcceptKey(t)]; _tplSyncPrices();
   _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
 }
 function _tplSetField(idx,field,val){
   var t=dbTemplates[idx]; if(!t) return;
   _tplTouched[idx]=true;
   if(field==='qty'||field==='price') t[field]=parseFloat(val)||0; else t[field]=String(val||'').trim();
+  // A picked item brings its own unit as well as its price.
+  if(field==='name'){ var c=_tplCatalogFor(t); if(c&&c.item.unit&&!(t.outsource&&!c.outsource)) t.unit=c.item.unit; }
+  _tplSyncPrices();
   _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
 }
 function _tplUseCatalog(idx){
   var t=dbTemplates[idx]; if(!t) return;
   _tplTouched[idx]=true;
   var c=_tplCatalogFor(t); if(!c) return;
-  t.price=parseFloat(c.item.price)||0; t.unit=c.item.unit||t.unit;
+  t.price=parseFloat(c.item.price)||0; t.unit=c.item.unit||t.unit; _tplSyncPrices();
   _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
 }
 function _tplUseCatalogAll(){
@@ -42980,7 +43056,7 @@ function _tplUseCatalogAll(){
     if(is.kind==='price'||is.kind==='unit'||is.kind==='both'){ t.price=parseFloat(is.cat.item.price)||0; t.unit=is.cat.item.unit||t.unit; n++; }
   });
   if(!n){ showToast('Nothing to change — the shown lines already match, or are not in the price list.'); return; }
-  _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
+  _tplSyncPrices(); _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
   showToast(n+' line'+(n===1?'':'s')+' set to the price list. Press Save to keep them.');
 }
 // ── Outsource list: the "Outsource" tab of the Price DB sheet (Rommel, 2026-10-13) ───────────────
@@ -43006,6 +43082,7 @@ function _loadOutsourceList(){
       });
     });
   }).then(function(){
+    _tplSyncPrices();
     var e=el('pdb-out-list'); if(e) e.innerHTML=_pdbOutsourceHtml();
     if(pdbTab==='templates') renderTplCheck();
     if(typeof _pdbRenderCountsOnly==='function') _pdbRenderCountsOnly();
@@ -43043,6 +43120,7 @@ function _tplAddToPriceList(idx){
       if(sheet==='Hardware'){ dbHardware=dbHardware.concat([it]); if(typeof _syncHardwareFromDb==='function') _syncHardwareFromDb(); }
       else if(sheet==='Services'){ dbServices=dbServices.concat([it]); if(typeof _syncServicesFromDb==='function') _syncServicesFromDb(); }
       else dbMaterials=dbMaterials.concat([it]);
+      _tplSyncPrices();
       logActivity('Added to the '+sheet+' price list from Cabinet Templates: '+name+' ('+unit+', '+fmtMoney(price)+').','');
       showToast(name+' added to the '+sheet+' price list.');
       renderTplCheck(); _pdbRenderCountsOnly();
@@ -43462,6 +43540,7 @@ function _collectAppSettings(){
       msg:(el('s-msgtpl-msg')?el('s-msgtpl-msg').value:'')||MSG_TPL_DEFAULTS.msg
     },
     carcassPrices: (function(){ var o={}; for(var k in CARCASS_PRICES){ if(CARCASS_PRICES.hasOwnProperty(k)) o[k]=CARCASS_PRICES[k]; } return o; })(),
+    carcassOwn: Object.assign({},CARCASS_OWN),
     carcassComponents: (function(){ var o={}; for(var k in CARCASS_COMPONENTS){ if(CARCASS_COMPONENTS.hasOwnProperty(k)) o[k]=CARCASS_COMPONENTS[k]; } return o; })(),
     ordersSla: { defaultHours: ordersSlaSettings.defaultHours, webhookUrl: ordersSlaSettings.webhookUrl, companies: ordersSlaSettings.companies },
     logisticsDbId:(el('s-logistics-db-id')?el('s-logistics-db-id').value.trim():'')||LOGISTICS_DB_ID||'',
@@ -43537,6 +43616,9 @@ function _applyAppSettings(s){
       if(CARCASS_NAMES.indexOf(ck)<0) CARCASS_NAMES.push(ck);
     }
   }
+  if(s.carcassOwn) CARCASS_OWN=Object.assign({},s.carcassOwn);
+  // Saved prices are only the fallback until the price list is in; then each is worked out again.
+  if(typeof _tplSyncPrices==='function') _tplSyncPrices();
   // Shared Drive folder — propagates to all users at login
   if(s.sharedDriveFolderId){
     sharedDriveFolderId=s.sharedDriveFolderId;
@@ -43809,6 +43891,7 @@ function _saveServicesToPriceDb(){
     })
     .then(function(){
       dbServices=SERVICES.map(function(s){return {name:s.name,unit:s.unit,price:s.price};});
+      _tplSyncPrices();
       supaReplaceTable('price_services',SERVICES.map(function(s){return {
         name:s.name,unit:s.unit,price:s.price,svc_type:s.type||'production',
         teams:s.teams||1,shifts_per_day:s.shiftsPerDay||1,output_per_shift:s.outputPerShift||0,
@@ -57963,6 +58046,7 @@ var LAMI_APP_MANUAL=
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- NOTES ON A QUOTATION: the Notes card sits below the Quotation summary on both the Initial and the Final Quotation, in every fabrication mode. Note prints above Payment Terms (untick Show on printout to keep it off the client copy) and locks with the quotation; each option can have its own, and the Final follows the Initial until changed there. Internal note is staff only, NEVER printed, one per quotation, and stays editable after locking (it saves when you click out of the box). Cutting-list service lines also keep their own note under each service.\n'
+  +'- WHERE PRICES ARE ENTERED: only in the price list (Settings > Price Database; services in Cost Breakdown). Cabinet templates read it, and the carcass price of a cabinet type is the total of its template, so a price changed once reaches every NEW cabinet. Prices already on a quotation\'s lines do not change. In Settings > Carcass pricing, tick Own price on a type to type its price instead (Wall Cladding and the full-height partitions are like this now).\n'
   +'- SAME DESIGN, SEVERAL UNITS: for big projects with repeated rooms, each area in Scope of work has a tick "Same design, several units" and a box for the number. The quantities entered stay for ONE unit (10 base cabinets); with 30 units the price covers 300. It multiplies cabinets, materials, hardware, services, outsourced items, installation and project size, on the Initial and the Final Quotation separately. Mobilization, trips and site visits are not multiplied: set those for the whole project. Works for Furniture type and BOM only, not cutting lists. The printout shows the area as "Kitchen (30 units)" with the quantity and price per unit.\n'
   +'- GROOVING on the cutting list: never typed in metres. Add the grooving service, then pick where it runs: 1L = one along the long side, 1S = one along the short side, 1L 1S = one of each, 2L, 2S, 4S = all around. The app computes side x number of grooves x quantity. "Short groove, or 3 or more" = a groove that stops before the edge (300 mm in the middle of a door = 300 mm x 1), or three or more side by side (five 600 mm grooves on a panel = 600 mm x 5): type the length of ONE groove in mm and how many are on ONE piece. Nothing is picked by default, and the row is flagged until it is. It never changes Edges or the edge tape. Job Order and PMES show the side. Flush Handle Groove is per piece. An older list may show "Total for the row".\n'
   +'- HANDGRAB INSTALLATION: one price covers one handgrab up to 1 metre (the limit is set beside its price in Settings > Cost Breakdown > Services > Handgrab Installation); the excess over it is charged per metre at the same price, so at P50 a 1.5 m handgrab is P75. On the cutting list the app computes it from the edge the handgrab is on: picked in its box, else named in Remarks (HANDGRAB ON 1S), else the one edge left without banding. The info sign beside the service shows the rule.\n'
@@ -59147,6 +59231,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-17-one-price', date:'17 Dec 2026', items:[
+    {id:'one-price', icon:'ti-link', title:'Change a price once, every cabinet follows',
+     text:'Cabinet templates now take their prices from the price list, and the carcass price of each cabinet type is the total of its template. Change a price in the price list and new cabinets use it right away. Prices already on your quotations do not change. To type a carcass price yourself, tick Own price in Settings, Carcass pricing.',
+     show:'settings'}
+  ]},
   {id:'2026-12-17-jo-layout', date:'17 Dec 2026', items:[
     {id:'jo-layout', icon:'ti-layout-board-split', title:'Correct the cutting layout without unlocking',
      text:'When only the grain or the board layout is wrong on a locked quotation, do not unlock it. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then press Job Order and Update cutting layout. The parts, sizes, quantities, edges and boards must be the same. You get a new Job Order version to print; the price, signatures and approvals stay. Ask production first if they already started cutting.',

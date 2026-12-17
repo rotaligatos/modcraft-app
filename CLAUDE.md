@@ -15479,3 +15479,12 @@ A locked quotation could not take a corrected layout: Reflect is blocked, and "R
 - Refused when a piece does not fit, when the layout is the same, or when the Job Order was released to PMES.
 - W476: V1 has 14 dividers (10 of 370x202, 4 of 370x232) with the grain the wrong way; same 7 + 3 boards. Others to check: W501, W451, W411, W362, W380.
 - What's new, Lami guide, training scenario 25, `tools/sim_trn25.mjs`, smoke check.
+
+## What was changed on 2026-12-17 (session 11 — one home for each price: part one of the sustainability plan)
+Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a renamed item carries over to templates, costs, capacity and PMES; (3) "no price yet" warnings instead of P0. Parts 2 and 3 NOT built.
+- **Price list = the only place a price is entered.** Cabinet Templates hold items and quantities; `_tplSyncPrices` puts the list price on each line after the list loads and after any list or template change (`t.fromList`, price box greyed).
+  A line keeps its own price only if the list has none, the unit differs, it is Outsource with its own price, or Keep as is. `_tplListHits` does one pass per list; do not use `lookupInSource` there (it would build the 153k index at login).
+- **Carcass price = total of the template's standard lines** (`_carcassSync`, `_carcassFollows`), never typed, unless **Own price** is ticked in Settings > Carcass pricing (`CARCASS_OWN`, CONFIG `carcassOwn`) or a line has no price.
+  Own price now: Wall Cladding, Fridge Enclosure, Urinal, both Full Height partitions. Saved `carcassPrices` is only the fallback until the list loads.
+- No carcass price moved at launch. A list price change now reaches every unlocked carcass quotation and every new cabinet; prices already on BOM lines stay. Locked: `lockedRates.carcassMh` also freezes the not-billed share.
+- Fixed: add-on lines were counted in the not-billed share (Vanity).
