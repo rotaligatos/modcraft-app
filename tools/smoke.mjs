@@ -9631,6 +9631,14 @@ const PROFILES = {
           },
           { asIssued: 0, sizeGrowthGone: true, plannerBoth: 6600, plannerPdOnly: 3000 });
       }
+      if (typeof window._joGrainFrom === 'function') check('Update cutting layout: takes only the Grain of the same list, never a changed list', () => {
+        const c = (n, l, w, q, g) => ({ area: 'Cabinet 1', name: n, length: l, width: w, qty: q, ebt: '4s', edgeTape: 'T', thickness: 18, catalogName: 'Fabio Oak PB 4x8 2F (18mm, Crosscut)', grain: g || 'length' });
+        const saved = [c('Top', 1164, 382, 2), c('Divider', 370, 202, 3)], open = [Object.assign(c('Divider', 370, 202, 3, 'width'), { grainLock: true }), c('Top ', 1164, 382, 2)];
+        const g = _joGrainFrom(saved, open), bad = JSON.parse(JSON.stringify(open)); bad[0].qty = 4;
+        const up = String(_joUpdateLayout);
+        return { grain: g && g.map(x => x.name + ':' + x.grain).join(), turned: prodComputeBom(g)[0].layout[0].filter(x => x.ref === 1).every(x => x.rotated),
+          changed: _joGrainFrom(saved, bad), missing: _joGrainFrom(saved, open.slice(1)), says: /quantity changed/.test(_joListDiff(saved, bad)), noSave: !/gSaveQuotation|_thawRates/.test(up) };
+      }, { grain: 'Top:length,Divider:width', turned: true, changed: null, missing: null, says: true, noSave: true });
       return out;
     }
   },

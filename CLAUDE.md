@@ -15471,3 +15471,11 @@ The override was approved (16 Dec 18:38) while the quotation was LOCKED. A locke
   approved, voided/declined, a different option, or when the price already carries the approval (so a second browser applying it cannot unlock a re-locked quotation).
 - **QT-W00000506 corrected at Rommel's request (data only, 17 Dec 13:30):** Overhead services and 6mm back, TV Niche and Work Space Table boring, VAT out of material prices (`netVat`), `qtyMk` + `grooveMin` on. Computed in the app before and after:
   ₱1,188,024.95 → ₱990,784.61. Left unlocked (R5 owed) for Jose to check, lock and re-request signatures; Karen's pending request cancelled. Database state only; the Sheet's saved state follows at his next save.
+
+## What was changed on 2026-12-17 (session 10 — Update cutting layout on a locked quotation, QT-W00000476)
+A locked quotation could not take a corrected layout: Reflect is blocked, and "Reserve a new version" reuses the layout saved with the list. So the team's new layout stayed a Designers Support draft ("not for production").
+- Job Order window (Initial locked, a live Job Order exists): **Update cutting layout** (`_joUpdateLayout`). Takes only the Grain of the list open in Designers Support, and only when parts, sizes, quantities, edges, tape and boards match
+  (`_joPartKey`, `_joGrainFrom`); otherwise it names what differs (`_joListDiff`) and offers to lay the quotation's own list out again. New Job Order version, old one superseded. It never saves the quotation, so price, lock, signatures and approvals stay.
+- Refused when a piece does not fit, when the layout is the same, or when the Job Order was released to PMES.
+- W476: V1 has 14 dividers (10 of 370x202, 4 of 370x232) with the grain the wrong way; same 7 + 3 boards. Others to check: W501, W451, W411, W362, W380.
+- What's new, Lami guide, training scenario 25, `tools/sim_trn25.mjs`, smoke check.

@@ -450,6 +450,8 @@ input[type=checkbox],input[type=radio]{width:auto;height:auto}
 /* In dark mode --navy is a light blue, so white text on it is ~3:1 — use the dark card colour. */
 :root[data-theme="dark"] #pdb-tabs .tab.active,:root[data-theme="dark"] #pdb-tabs .tab.active .pdb-cnt span{color:var(--card)!important}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:10200;display:none;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto}
+/* A question is always on top of the window that asked it (it opened hidden behind Job Orders). */
+#ov-confirm{z-index:10260}
 .overlay.show{display:flex}
 .modal{background:var(--card);border-radius:14px;width:100%;max-width:500px;border:0.5px solid var(--border);margin:auto}
 .modal.wide{max-width:840px}
@@ -29681,7 +29683,7 @@ function submitAddUser(){
 
 function showToast(msg){
   var t=el('app-toast');
-  if(!t){t=document.createElement('div');t.id='app-toast';t.style.cssText='position:fixed;bottom:24px;right:24px;background:#1a3c5e;color:var(--on-accent);padding:10px 18px;border-radius:8px;font-size:13px;z-index:9999;opacity:0;transition:opacity .2s;pointer-events:none';document.body.appendChild(t);}
+  if(!t){t=document.createElement('div');t.id='app-toast';t.style.cssText='position:fixed;bottom:24px;right:24px;background:#1a3c5e;color:var(--on-accent);padding:10px 18px;border-radius:8px;font-size:13px;z-index:10300;opacity:0;transition:opacity .2s;pointer-events:none';document.body.appendChild(t);}
   t.textContent=msg; t.style.opacity='1';
   clearTimeout(t._to); t._to=setTimeout(function(){t.style.opacity='0';},2500);
 }
@@ -50352,7 +50354,7 @@ function openJobOrders(){
       // A lock whose reservation failed (or a quotation locked before Job Orders existed) can be
       // reserved by hand — only while the Initial Quotation is locked, the same moment it would
       // have happened automatically.
-      if(qLocked) el('ov-jo-foot').innerHTML=(fqLocked&&!fqDrawingAnalysis?'<button class="btn" onclick="_fqMaterialCheck(false)" title="Use this when a board or edge tape was changed on the Final Quotation"><i class="ti ti-replace"></i>Check Final Quotation materials</button>':'')+'<button class="btn" onclick="_joReserveNow()" title="Normally automatic at lock. Use this if the lock did not reserve one, or the cutting list changed."><i class="ti ti-plus"></i>'+(rows.length?'Reserve a new version':'Reserve the Job Order')+'</button>'
+      if(qLocked) el('ov-jo-foot').innerHTML=(fqLocked&&!fqDrawingAnalysis?'<button class="btn" onclick="_fqMaterialCheck(false)" title="Use this when a board or edge tape was changed on the Final Quotation"><i class="ti ti-replace"></i>Check Final Quotation materials</button>':'')+(rows.some(_joIsLive)&&!isViewOnly()?'<button class="btn" id="jo-upd-layout" onclick="_joUpdateLayout()" title="Same parts and price, only how the pieces lie on the boards. The quotation stays locked."><i class="ti ti-layout-board-split"></i>Update cutting layout</button>':'')+'<button class="btn" onclick="_joReserveNow()" title="Normally automatic at lock. Use this if the lock did not reserve one."><i class="ti ti-plus"></i>'+(rows.length?'Reserve a new version':'Reserve the Job Order')+'</button>'
         +'<button class="btn" onclick="closeModal(\'ov-jo\')">Close</button>';
     });
 }
@@ -50425,6 +50427,113 @@ function _joReserveNow(){
     if(hasFq&&!fqLocked){ showToast('Lock the Final Quotation — its Job Order is made from the Final Quotation cutting list when it is locked.'); return; }
     go(hasFq?'fq':'s1');
   });
+}
+// ── Update cutting layout (Rommel, 2026-12-17, QT-W00000476) ─────────────────────────────────
+// A locked quotation whose Job Order has the wrong layout (the Grain column did nothing before this
+// day) could only be corrected by unlocking it: today's rates, signatures gone. "Reserve a new
+// version" did not help — it reuses the layout saved with the list. This replaces ONLY how the pieces
+// lie on the boards. The quotation is not saved, so its price, lock, signatures and approvals stay.
+// Uses the Grain of the list open in Designers Support when it is the same list (same parts, sizes,
+// quantities, edges, tape, boards); otherwise the quotation's own list is laid out again.
+function _joPartKey(c){
+  var t=function(x){ return String(x||'').toLowerCase().replace(/\s+/g,' ').trim(); };
+  return [t(c.area),t(c.name),+c.length||0,+c.width||0,Math.max(1,+c.qty||1),t(c.ebt),t(c.edgeTape),+c.thickness||0,
+    t(c.hplName||c.catalogName||[c.material,c.color,c.colorB].join(' '))].join('|');
+}
+// The saved list with the open list's Grain on each matching part, or null when they are not the same list.
+function _joGrainFrom(saved,open){
+  var a=saved||[], b=(open||[]).slice(), out=[];
+  if(!a.length||a.length!==b.length) return null;
+  for(var i=0;i<a.length;i++){
+    var k=_joPartKey(a[i]), at=_joPartKey(b[0])===k?0:b.findIndex(function(x){ return _joPartKey(x)===k; });
+    if(at<0) return null;
+    var o=b.splice(at,1)[0];
+    out.push(Object.assign({},a[i],{grain:o.grain,grainLock:!!o.grainLock}));
+  }
+  return out;
+}
+// What makes the open list a different list, in words (first 4 parts).
+function _joListDiff(saved,open){
+  var b=(open||[]).slice(), miss=[], say=function(c){ return (String(c.name||'').trim()||'Part')+' '+(+c.width||0)+' × '+(+c.length||0)+' × '+Math.max(1,+c.qty||1)+' pcs'; };
+  (saved||[]).forEach(function(c){ var k=_joPartKey(c), at=b.findIndex(function(x){ return _joPartKey(x)===k; }); if(at>=0) b.splice(at,1); else miss.push(c); });
+  var fld=['area','part name','length','width','quantity','edges','edge tape','thickness','board'], out=[];
+  miss.forEach(function(c){
+    var kc=_joPartKey(c).split('|'), best=-1, bn=99;
+    b.forEach(function(x,i){ var kx=_joPartKey(x).split('|'), n=kc.filter(function(v,j){ return v!==kx[j]; }).length; if(n<bn){ bn=n; best=i; } });
+    if(best>=0&&bn<=3){ var kx=_joPartKey(b[best]).split('|'); out.push('• '+say(c)+': '+fld.filter(function(f,j){ return kc[j]!==kx[j]; }).join(', ')+' changed'); b.splice(best,1); }
+    else out.push('• '+say(c)+': not in the open list');
+  });
+  b.forEach(function(x){ out.push('• '+say(x)+': only in the open list'); });
+  return out.slice(0,4).join('\n')+(out.length>4?'\n• and '+(out.length-4)+' more':'');
+}
+function _joBoardText(bom){
+  return (bom||[]).map(function(b){ return (b.boardsNeeded||0)+' × '+(b.catalogName||[b.material,b.color,(b.thickness||'')+'mm'].filter(Boolean).join(' ')); }).join('\n');
+}
+function _joUpdateLayout(){
+  var base=qBaseSerial||qSerial, optId=qActiveOptionId||0, stage, an, rows;
+  if(!base||qDraftKey||!qLocked||isViewOnly()) return Promise.resolve(null);
+  if(!window._TRN&&!supaReady()){ showToast('Not connected to the database. Connect in Settings → Company & DB.'); return Promise.resolve(null); }
+  var same=function(){ return (qBaseSerial||qSerial)===base&&(qActiveOptionId||0)===optId; };
+  return _fqLoadSavedList(base).then(function(hasFq){
+    stage=hasFq?'fq':'s1';
+    if(hasFq&&!fqLocked){ showToast('The Final Quotation is not locked. Reflect the corrected list into it, then lock it.'); return null; }
+    return _joAnalysisForQuotation(base,stage);
+  }).then(function(x){
+    an=x; if(!an) return null;
+    return _joOptionRows(base,optId,'id,jo_number,status,data');
+  }).then(function(r){
+    if(!r){ if(!an&&stage) showToast('The cutting list of this quotation could not be read. Try again, or check the connection.'); return null; }
+    if(r.error) throw r.error;
+    if(!same()) return null;
+    rows=r.data||[];
+    if(rows.some(function(x){ return x.status==='released'; })){
+      _confirm('This Job Order was already released to production, so it cannot be replaced from here.\n\nAsk production to lay it out again in PMES (Boards & cutting).',function(){},function(){});
+      return null;
+    }
+    var live=rows.filter(_joIsLive)[0];
+    if(!live){ showToast('No Job Order to update. Press Reserve the Job Order.'); return null; }
+    var saved=an.result.components||[], opened=(window.prodState&&prodState.result&&prodState.result.components)||[];
+    var comps=_joGrainFrom(saved,opened), usedOpen=!!comps;
+    var nr=JSON.parse(JSON.stringify(an.result));
+    if(usedOpen) nr.components=JSON.parse(JSON.stringify(comps));
+    nr._bom=prodComputeBom(nr.components);
+    var over=nr._bom.reduce(function(n,b){ return n+(b.oversizedCount||0); },0);
+    if(over){
+      var why=[]; nr._bom.forEach(function(b){ (b.oversizedWhy||[]).forEach(function(w){ why.push('• '+(w.name||'Part')+': '+w.why); }); });
+      _confirm('The layout was not updated. '+over+' piece'+(over===1?' does':'s do')+' not fit the board:\n\n'+why.slice(0,6).join('\n')+'\n\nCorrect the Grain in the cutting list, then try again.',function(){},function(){});
+      return null;
+    }
+    var lay=function(bs){ return _canonicalJson((bs||[]).map(function(b){ return [b.material,b.color,b.thickness,b.boardsNeeded,b.layout]; })); };
+    var intro=usedOpen?'The Grain from the cutting list open in Designers Support will be used.'
+      :(opened.length?'The cutting list open in Designers Support is NOT the same as this quotation\'s list, so it will not be used:\n'+_joListDiff(saved,opened)+'\n\nThis quotation\'s own list will be laid out again with its own Grain.'
+        :'No cutting list is open in Designers Support, so this quotation\'s own list will be laid out again with its own Grain.');
+    if(lay(nr._bom)===lay(live.data&&live.data.boards)){
+      _confirm('Nothing to update: '+live.jo_number+' already has this layout.\n\n'+(usedOpen?'':intro+'\n\n')+'To change a direction, set the Grain in the cutting list, press Load into analysis, then come back here.',function(){},function(){});
+      return null;
+    }
+    var oldT=_joBoardText((live.data&&live.data.boards||[]).map(function(b,i){ return Object.assign({},b,{catalogName:(nr._bom[i]||{}).catalogName}); })), newT=_joBoardText(nr._bom);
+    var oldN=(live.data&&live.data.boardCount)||0, newN=nr._bom.reduce(function(n,b){ return n+(b.boardsNeeded||0); },0);
+    return new Promise(function(res){
+      _confirm('Replace the cutting layout of '+live.jo_number+'?\n\n'+intro+'\n\nBoards: '+oldN+' now → '+newN+' with the new layout\n'+newT
+        +(oldN!==newN?'\n\nThe quotation still has the old board quantity. It is not changed here.':'')
+        +'\n\nA new Job Order version replaces it. The price, lock, signatures and approvals do not change.\n\nIf production already started cutting '+live.jo_number+', talk to them first.',
+        function(){
+          if(!same()){ showToast('Another quotation is open now. Nothing was changed.'); return res(null); }
+          var cur=stage==='fq'?fqDrawingAnalysis:qDrawingAnalysis;
+          var da=Object.assign({fileName:an.fileName||'Cutting list',analyzedAt:new Date().toISOString(),parts:an.parts||[]},cur||{},{result:nr});
+          if(stage==='fq') fqDrawingAnalysis=da; else qDrawingAnalysis=da;
+          _daCache[da.analyzedAt]=da; delete _daKept[base+'|'+da.analyzedAt];
+          _reserveJobOrder(stage).then(function(jo){
+            if(!jo||jo===live.jo_number){ showToast('The Job Order was not replaced. See the activity log, then try again.'); return res(null); }
+            logActivity('Cutting layout updated without unlocking: '+live.jo_number+' → '+jo+' ('+oldN+' → '+newN+' boards, Grain from '+(usedOpen?'the list in Designers Support':'the quotation\'s own list')+'). Price unchanged.',base);
+            // The same list, saved again with its new Grain and layout, so a later version keeps it.
+            try{ _daKeepLists(); if(stage==='fq') _saveFQDrawingAnalysis(); else { _daPersistedSig=''; _persistDrawingAnalysisForJo(); } }catch(e){ console.warn('[jo] list not kept',e); }
+            showToast('✓ '+jo+' has the new layout. Print it and the labels again.');
+            openJobOrders(); res(jo);
+          });
+        },function(){ res(null); },{ok:'Replace the layout',cancel:'Cancel'});
+    });
+  }).catch(function(e){ console.warn('[jo] layout update failed',e); showToast('The layout was not updated — '+((e&&e.message)||e)); return null; });
 }
 // The Final Quotation's own cutting list: in memory, else the file saved when it was reflected.
 // Loaded into fqDrawingAnalysis so the Job Order and the next save both have it. True if one exists.
@@ -55925,11 +56034,11 @@ function _prodReflectPickOption(id){
 function _prodReflectStageBlock(stage){
   if(stage==='fq'){
     if(!qApproved) return 'Not open yet — the Final Quotation starts once the Initial Quotation is approved.';
-    if(fqLocked) return 'Locked — unlock the Final Quotation first.';
+    if(fqLocked) return 'Locked — unlock the Final Quotation first. Only the grain or layout changed? Keep it locked and use Job Order → Update cutting layout.';
     if(_qOrderPaused&&_qOrderPaused()) return 'The order is paused — resume it first.';
     return '';
   }
-  if(qLocked) return 'Locked — unlock the Initial Quotation first.';
+  if(qLocked) return 'Locked — unlock the Initial Quotation first. Only the grain or layout changed? Keep it locked and use Job Order → Update cutting layout.';
   if(_qOrderPaused&&_qOrderPaused()) return 'The order is paused — resume it first.';
   return '';
 }
@@ -57846,7 +57955,7 @@ var LAMI_APP_MANUAL=
   +'- DESIGNERS SUPPORT (Production AI): upload a shop drawing or cutting list (PDF/image/Excel) — AI extracts each cabinet component (material, color, texture, thickness, dimensions, qty, edge-banding code, grooving spec, faces) and FLAGS anything genuinely ambiguous instead of guessing. Materials/hardware match against the real Price Database catalog; unmatched items can be marked Outsource. Corrections are remembered so the same wording auto-resolves next time (tracked in the Mapping Audit Log, Admin-only). "Reflect to quotation" pushes the result into the open quotation. The Bill-of-Materials report simulates real board-cutting layout (Panel Saw or CNC-nesting, set in Settings → Designers Support) to compute actual sheets needed, not a flat area guess.\n'
   +'- CLIENTS: full directory (B2B: contractors/architects/developers/hotels; B2C: homeowners/condo owners), autocomplete + transaction history on the quotation form.\n'
   +'- SCHEDULE: Gantt (year) and Calendar (month) views, Philippine holidays highlighted.\n'
-  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board.\n'
+  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board.\n'
   +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only; it shows profit for the whole quotation and a Profit by company table (MSSI / WCLI / CWLI). Hardware margin uses each item\'s real discounted supplier cost from Settings › Price Database › Hardware › Supplier costs (private to Admin/Director/Manager); items with no cost count at the material margin %, normally 30%. Materials stay at that %. On a WCLI Subsidiary job with materials unticked, WCLI bills the materials and hardware in Odoo, so their margin is shown beside the profit, not in it.\n'
   +'- PROFILE: each person sets a photo and nickname in the account menu › My profile (Admin/Director can set anyone\'s in Settings → Users). Shown on screen everywhere a person is named; printouts and the activity log keep full names.\n'
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
@@ -59038,6 +59147,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-17-jo-layout', date:'17 Dec 2026', items:[
+    {id:'jo-layout', icon:'ti-layout-board-split', title:'Correct the cutting layout without unlocking',
+     text:'When only the grain or the board layout is wrong on a locked quotation, do not unlock it. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then press Job Order and Update cutting layout. The parts, sizes, quantities, edges and boards must be the same. You get a new Job Order version to print; the price, signatures and approvals stay. Ask production first if they already started cutting.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-17-auto-unlock', date:'17 Dec 2026', items:[
     {id:'auto-unlock', icon:'ti-lock-open', title:'An approved override or discount unlocks the quotation',
      text:'A locked price does not change, so an override or discount approved on a locked quotation used to have no effect until someone unlocked it. Now the approval unlocks it for you and you get a message. Check the new price, lock it again, then request the signatures again. If it was already sent, it becomes a new revision. A quotation the client has already approved is never unlocked this way.',
@@ -60554,7 +60668,27 @@ window.sendChat=function(){
       {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
        why:'Grooving is in the services with the full metres. The Job Order will say where it runs.',
        why_tl:'Nasa services na ang Grooving na kumpleto ang metro. Nakalagay sa Job Order kung saan ito.',
-       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return /groov/i.test(x.service)&&x.side&&x.qty>0; })); }}]}
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return /groov/i.test(x.service)&&x.side&&x.qty>0; })); }}]},
+
+   {id:'jolayout',title:'25. Wrong grain on a locked quotation → new cutting layout',title_tl:'25. Maling grain sa naka-lock na quotation → bagong cutting layout',
+    goal:'The quotation is locked and only the grain is wrong. Correct the layout without unlocking, so the price and signatures stay.',
+    goal_tl:'Naka-lock na ang quotation at grain lang ang mali. Itama ang layout nang hindi ina-unlock, para hindi magbago ang presyo at pirma.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
+       why:'The cutting list decides how the pieces lie on the boards.',why_tl:'Ang cutting list ang nagsasabi kung paano ilalagay ang mga piraso sa board.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ return !!(window.prodState&&prodState.result); }},
+      {t:'Reflect to quotation, enter the client and lock the quotation',t_tl:'I-reflect sa quotation, ilagay ang client at i-lock ang quotation',
+       why:'The lock makes the first Job Order, with the layout as it is now.',why_tl:'Sa lock ginagawa ang unang Job Order, kasama ang layout ngayon.',
+       go:Q2,sel:'#lock-btn',ok:function(){ return T()&&!!window.qLocked&&svcCount()>=1; }},
+      {t:'Back in the Cutting List, set Grain to W on one row and press Load into analysis. Change nothing else',t_tl:'Balik sa Cutting List, gawing W ang Grain ng isang row at pindutin ang Load into analysis. Huwag baguhin ang iba',
+       why:'W turns that piece on the board. If a size, quantity, edge or board is different, the app will not use the list.',
+       why_tl:'Sa W, nakapihit ang piraso sa board. Kapag iba ang size, quantity, edge o board, hindi gagamitin ng app ang list.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap',ok:function(){ var r=window.prodState&&prodState.result; return !!window.qLocked&&!!(r&&(r.components||[]).some(function(c){ return c.grainLock&&c.grain==='width'; })); }},
+      {t:'In the quotation, press Job Order, then Update cutting layout',t_tl:'Sa quotation, pindutin ang Job Order, tapos ang Update cutting layout',
+       why:'A new Job Order version replaces the old one. The quotation stays locked at the same price. Print the new version and its labels.',
+       why_tl:'Papalitan ng bagong Job Order version ang luma. Naka-lock pa rin ang quotation sa parehong presyo. I-print ang bagong version at labels.',
+       go:Q2,sel:'#q-jo-top',ok:function(){ try{ return !!window.qLocked&&_trnJoLoad().some(function(x){ return x.serial===(qBaseSerial||qSerial)&&_joIsLive(x)&&(x.data.parts||[]).some(function(p){ return p.grain==='width'; })&&x.version>1; }); }catch(e){ return false; } }}]}
   ];
   window._TRN_SCENARIOS=S;
 
