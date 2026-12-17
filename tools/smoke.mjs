@@ -4869,7 +4869,7 @@ const PROFILES = {
       if (typeof window._persistApprovedFieldToQuotation === 'function') {
         const src = window._persistApprovedFieldToQuotation.toString();
         // Isolate the unlock mutate's Stage 1 (non-fq) branch -- the ternary's `:` alternative.
-        const unlockBlock = src.slice(src.indexOf("type==='unlock'"), src.indexOf("if(!mutate)"));
+        const unlockBlock = src.slice(src.indexOf("_unlockMut=ctx"), src.indexOf("if(!mutate)"));
         const s1Branch = unlockBlock.slice(unlockBlock.indexOf(':function(s){'));
         check('_persistApprovedFieldToQuotation: an unlock applied to a quotation NOT open clears both flags on the saved state', () => ({
           clearsClientApproved: /s\.clientApproved\s*=\s*false/.test(s1Branch),
@@ -4941,7 +4941,7 @@ const PROFILES = {
       if (typeof window._persistApprovedFieldToQuotation === 'function')
         check('_persistApprovedFieldToQuotation: the unlock mutate clears saved signatures, and cancels pending ones after mutate runs (not orphaned)', () => {
           const src = window._persistApprovedFieldToQuotation.toString();
-          const unlockBlock = src.slice(src.indexOf("type==='unlock'"), src.indexOf("if(!mutate)"));
+          const unlockBlock = src.slice(src.indexOf("_unlockMut=ctx"), src.indexOf("if(!mutate)"));
           const mutateIdx = src.indexOf('mutate(state)');
           const cancelIdx = src.indexOf('_cancelPendingSignaturesFor(');
           return {
@@ -6127,6 +6127,14 @@ const PROFILES = {
           } finally { w.qAreas = sv.areas; w.qFabMode = sv.mode; w.qChargeMatHw = sv.chg; w.HW_COSTS = sv.hw; if (cs) { cs.innerHTML = sv.opts; cs.value = sv.c; } if (ct) ct.value = sv.t; }
         }, { promoCost: 14.375, plainCost: 112.5, blank: null, direct: 3535, wclUnticked: 0, wclOdoo: 3535, wclTicked: 3535, wclTickedOdoo: 0, counts: [1, 1] });
       if (typeof window._crApplyMatHw === 'function')
+        check('An approved override or discount unlocks a locked quotation; never twice, never one the client approved', () => {
+          const w = window, rates = { fabCont: 10, fabBuf: 30, mobCont: 10, mobBuf: 30, mobMk: 30, instCont: 10, instBuf: 30, instMk: 30, discBuf: 30 };
+          const s = (o, r) => Object.assign({ locked: true, customCFApproved: true, customCF: { discountBuffer: 0 }, pCalc: { stage: 1, rates: Object.assign({}, rates, r || {}), mobBase: 1, discPct: 0 } }, o || {});
+          const n = { type: 'override', ctx: 's1' }, f = w._apprNeedsUnlock;
+          return [f(n, s()), f(n, s({}, { discBuf: 0 })), f(n, s({ clientApproved: true })), f(n, s({ locked: false })), f(n, s({ voided: true })), f({ type: 'nonvat' }, s()),
+            f({ type: 'discount', ctx: 's1' }, s({ customCFApproved: false, discApproved: true, discPct: 10 })),
+            /_autoUnlocked=true/.test(String(w._persistApprovedFieldToQuotation)), /_autoUnlock\)/.test(String(w._applyApprovedRequest))];
+        }, [true, false, false, false, false, false, true, true, true]);
         check('Cost Report: buffer rows add up, and an approval given while locked is said to be missing', () => {
           const w = window, rates = { fabCont: 10, fabBuf: 30, mobCont: 10, mobBuf: 30, mobMk: 30, instCont: 10, instBuf: 30, instMk: 30, discBuf: 30 };
           const cr = { stage: 1, grand: 1859, revenueExVat: 1859, directCost: 1000, profit: 859, marginPct: 46, fabBase: 1000, fabContAmt: 100, bufAmt: 429, mobBase: 1, instBase: 0, rates, discPct: 0 };

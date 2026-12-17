@@ -15466,3 +15466,6 @@ The override was approved (16 Dec 18:38) while the quotation was LOCKED. A locke
 - Cost Report: amber note when an approved override or discount is not in the figures (`_crPendingApproval`); Fabrication buffer no longer ₱NaN; Discount buffer row shown (it was never saved under the name the report read); saved time in local time.
 - ⚠ Open: after such an approval the quotation page, its printout and a new signature request use the NEW figure (₱1,188,024.95 on W506) while the Project List keeps the old one. Proposed to Rommel: approving an override or discount
   on a locked quotation also unlocks it. Not built.
+- **Built the same day (Rommel agreed):** an approved override or discount on a LOCKED quotation unlocks it, like an approved unlock: signatures cleared, revision owed, frozen rates released, the requester gets a message. The preparer
+  checks, locks and requests signatures again. `_apprNeedsUnlock` decides, for the open page (`_applyApprovedRequest`) and the saved record (`_persistApprovedFieldToQuotation`, phone approvals included). Never when the client has
+  approved, voided/declined, a different option, or when the price already carries the approval (so a second browser applying it cannot unlock a re-locked quotation).

@@ -15515,8 +15515,9 @@ function confirmCustomCF() {
     // and a later Save on the bystander made that permanent.
     var _onOpen=!_ccfTargetSerial||_ccfTargetSerial===(qBaseSerial||qSerial);
     if(_onOpen){
-      if(modalCtx==='fq'){ fqCustomCF=cfObj; fqCustomCFApproved=true; renderFQCFStatus(); recalcFQ(); }
-      else { qCustomCF=cfObj; qCustomCFApproved=true; renderCustomCFStatus(); recalc(); }
+      // Through the one apply path, which also unlocks a locked quotation.
+      var _rq=NOTIFS[_notifIdx(_pendingOverrideNotifIdx)];
+      _applyApprovedRequest({type:'override',ctx:modalCtx==='fq'?'fq':'s1',serial:_ccfTargetSerial||'',cfValues:cfObj,by:(gUser&&gUser.name)||currentRole,optionId:(_rq&&_rq.optionId)||0});
     }
     var _tgt=_ccfTargetSerial, _rr=_reasonOf('ccf-appr-reason');
     _evidenceCommit('ccf',_tgt||qBaseSerial||qSerial,function(att){
@@ -20357,8 +20358,36 @@ function _setReqPendingBadge(type, ctx, reqId){
 }
 
 // Remove pending badge and apply the approved value to the quotation form
+// AN APPROVED OVERRIDE OR DISCOUNT UNLOCKS A LOCKED QUOTATION (Rommel, 2026-12-17, QT-W00000506). A locked
+// price does not move, so the approval sat unused: the page and a new signature request showed the new price
+// while the Project List and Cost Report kept the old one. It is now unlocked exactly as an approved unlock
+// would (signatures cleared, a revision owed); the preparer checks it, locks it and requests signatures again.
+// s = a saved state with the approved value already in it, p = the figures the locked price was made with.
+// Never unlocks: a quotation the client has approved, a voided/declined one, another option than the one the
+// request was for, or a price that already carries the approval (so applying it twice cannot unlock again).
+function _apprNeedsUnlock(notif,s){
+  var type=notif&&notif.type, fq=((notif&&notif.ctx)||'s1')==='fq';
+  if((type!=='override'&&type!=='discount')||!s) return false;
+  if(!(fq?s.fqLocked:s.locked)||s.voided||s.qCancelled) return false;
+  if(fq?s.fqClientApproved:(s.clientApproved||s.approved||s.fqLocked)) return false;
+  if(notif.optionId&&s.activeOptionId&&notif.optionId!==s.activeOptionId) return false;
+  var p=s.pCalc||{};
+  if((p.stage||1)!==(fq?2:1)) return true;
+  if(type==='discount'&&notif.scopeChanged) return true;
+  return _crPendingApproval(s,{stage:p.stage||1,rates:p.rates,discPct:p.discPct,mobBase:p.mobBase,instBase:p.instBase}).length>0;
+}
+function _discScopeKey(o){ return DISC_SCOPE_KEYS.filter(function(k){ return o&&o[k]; }).join(); }
 function _applyApprovedRequest(notif){
   var type=notif.type; var ctx=notif.ctx||'s1';
+  // Decided before the value is applied, while _pCalc still holds the locked price's own rates.
+  var _autoUnlock=false;
+  if((type==='override'||type==='discount')&&(!notif.serial||notif.serial===(qBaseSerial||qSerial))){
+    var _ov=type==='override', _nf=Object.assign({},notif,{scopeChanged:!!notif.discScope&&_discScopeKey(notif.discScope)!==_discScopeKey(qDiscScope)});
+    _autoUnlock=(!_ov||!!notif.cfValues)&&_apprNeedsUnlock(_nf,{locked:qLocked,fqLocked:fqLocked,voided:qVoided,qCancelled:qCancelled,clientApproved:qClientApproved,approved:qApproved,
+      fqClientApproved:fqClientApproved,activeOptionId:qActiveOptionId,pCalc:_pCalc,
+      customCF:_ov?notif.cfValues:null,customCFApproved:_ov,fqCustomCF:_ov?notif.cfValues:null,fqCustomCFApproved:_ov,
+      discPct:notif.reqDisc||0,discApproved:!_ov,fqDiscPct:notif.reqDisc||0,fqDiscApproved:!_ov});
+  }
   // Guard: only touch the live in-memory quotation form if this approval actually belongs to
   // whichever quotation happens to be open right now. Without this, approving a discount on
   // Quotation X while Quotation Y is open would silently write X's approved discount onto Y's
@@ -20407,6 +20436,10 @@ function _applyApprovedRequest(notif){
     else {qCustomCF=cfObj;qCustomCFApproved=true;renderCustomCFStatus();recalc();}
     var cbtn=el('ccf-req-btn'); if(cbtn){cbtn.innerHTML='<i class="ti ti-check"></i> Override applied';cbtn.disabled=false;}
   }
+  if(_autoUnlock){
+    _applyApprovedRequest({type:'unlock',ctx:ctx,serial:notif.serial,by:notif.by,autoFor:APPR_TYPE_LABELS[type]||type});
+    showToast('The approved '+(APPR_TYPE_LABELS[type]||type)+' unlocked this quotation. Check it, lock it again, then request the signatures.');
+  }
   if(type==='premium'&&appliesToOpenQuotation){
     if(ctx==='fq'){fqPremApproved=true;checkFQSchedule();recalcFQ();}
     else {qPremApproved=true;checkSchedule();recalc();}
@@ -20432,7 +20465,7 @@ function _applyApprovedRequest(notif){
       // Rommel, 2026-08-27: "should the request... be invalidated" -- yes, matching his own rule
       // from 2026-08-19 on QT-W00000134.
       if(typeof clearSignaturesOnUnlock==='function') clearSignaturesOnUnlock('Final quotation unlocked (approved by '+((notif&&notif.by)||'Manager/Supervisor')+')');
-      logActivity('Final quotation unlocked (approved by '+((notif&&notif.by)||'Manager/Supervisor')+').');
+      logActivity('Final quotation unlocked'+(notif.autoFor?' so the approved '+notif.autoFor+' can take effect':'')+' (approved by '+((notif&&notif.by)||'Manager/Supervisor')+').');
       if(typeof updateFQLockUI==='function') updateFQLockUI();
       if(typeof updateFQSentStatus==='function') updateFQSentStatus();
       if(typeof _updateQStatusBadge==='function') _updateQStatusBadge();
@@ -20453,7 +20486,7 @@ function _applyApprovedRequest(notif){
       // Same rule as the fq branch above — a pending signature request must not survive an
       // unlock that came through the approved-request route.
       if(typeof clearSignaturesOnUnlock==='function') clearSignaturesOnUnlock('Quotation unlocked (approved by '+((notif&&notif.by)||'Manager/Supervisor')+')');
-      logActivity('Quotation unlocked (approved by '+((notif&&notif.by)||'Manager/Supervisor')+').');
+      logActivity('Quotation unlocked'+(notif.autoFor?' so the approved '+notif.autoFor+' can take effect':'')+' (approved by '+((notif&&notif.by)||'Manager/Supervisor')+').');
       if(typeof updateLockUI==='function') updateLockUI();
       if(typeof updateSentStatus==='function') updateSentStatus();
     }
@@ -20556,7 +20589,7 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
   else if(type==='reclose') mutate=function(s){ s.locked=true; s.revisionPending=false; };
   else if(type==='internalnote') mutate=function(s){ s.internalNote=notif.value; };
   else if(type==='void') mutate=function(s){ s.voided=true; s.voidedAt=notif.voidedAt||''; s.voidedBy=notif.voidedBy||''; s.voidReason=notif.voidReason||''; };
-  else if(type==='unlock') mutate=ctx==='fq'
+  var _unlockMut=ctx==='fq'
     // revisionPending: the same revision the on-screen path now owes, carried on the saved state
     // so it survives to whenever the quotation is next opened and re-locked.
     ?function(s){ if(_wasSent(s.fqSentStatus)) s.sentBeforeUnlock=true; s.fqLocked=false; s.fqSentStatus=''; s.fqSentAt=''; s.fqClientApproved=false; s.fqClientApprovedAt=''; s.revisionPending=true;
@@ -20570,6 +20603,16 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
     :function(s){ if(_wasSent(s.sentStatus)) s.sentBeforeUnlock=true; s.locked=false; s.sentStatus=''; s.sentAt=''; s.revisionPending=true;
       s.clientApproved=false; s.clientApprovedAt=''; s.approved=false; s.initApprovedAt='';
       _unlockActiveOptionInState(s); _clearSignaturesInState(s); };
+  if(type==='unlock') mutate=_unlockMut;
+  // An approved override or discount on a locked quotation unlocks it too (_apprNeedsUnlock).
+  var _autoUnlocked=false;
+  if(mutate&&(type==='override'||type==='discount')){
+    var _setVal=mutate;
+    mutate=function(s){
+      var sc=_discScopeKey(s.discScope); _setVal(s);
+      if(_apprNeedsUnlock(Object.assign({},notif,{scopeChanged:_discScopeKey(s.discScope)!==sc}),s)){ _unlockMut(s); _autoUnlocked=true; }
+    };
+  }
   if(!mutate){ if(callback) callback(false); return; }
 
   // Supabase-first, Sheets-fallback — the same convention loadQuotationJson() uses everywhere
@@ -20592,7 +20635,7 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
     // backend, not the state object just mutated above, so it runs regardless of which unlock
     // branch (fq or s1) fired. Third of the three unlock paths to carry this; the other two
     // (confirmUnlock, _applyApprovedRequest) already do.
-    if(type==='unlock'&&typeof _cancelPendingSignaturesFor==='function')
+    if((type==='unlock'||_autoUnlocked)&&typeof _cancelPendingSignaturesFor==='function')
       _cancelPendingSignaturesFor(serial,'Quotation unlocked (approved by '+((notif&&notif.by)||'Manager/Supervisor')+')');
     _slimStateForSave(state);
     var json=JSON.stringify(state);
@@ -20650,7 +20693,11 @@ function _persistApprovedFieldToQuotation(notif,callback,source){
         if(notif&&notif.logAs) logActivity(notif.logAs, serial); else
         logActivity((APPR_TYPE_LABELS[type]||type)+' approved by '
           +((notif&&(notif.by||notif.approverEmail))||'an approver')
-          +' — applied to this quotation'+(source?' (from '+source+')':'')+'.', serial);
+          +' — applied to this quotation'+(source?' (from '+source+')':'')+(_autoUnlocked?', and unlocked it so the price can change. Check it, lock it again, then request the signatures':'')+'.', serial);
+        // Told once, from whichever browser did the unlocking (the phone cannot). The acceptance of a
+        // counter-offer is the requester's own click, so there is nobody to tell there.
+        if(_autoUnlocked&&notif.fromEmail&&String(notif.fromEmail).toLowerCase()!==String((gUser&&gUser.email)||'').toLowerCase())
+          gSendMessage(notif.fromEmail,notif.from||'','The approved '+(APPR_TYPE_LABELS[type]||type)+' has unlocked '+serial+' so the price can change. Please check it, lock it again, then request the signatures.','normal','auto_unlock:'+serial,function(){});
       }catch(e){}
       // Record that this decision has landed, wherever it was applied from. Marked centrally so
       // every path is covered, and PERSISTED because in-memory alone would let the next session's
@@ -57817,6 +57864,7 @@ var LAMI_APP_MANUAL=
   +'- HPL WITH TWO COLOURS: Designers Support > Cutting List > HPL builds: choose 2F, put the first colour in HPL finish and the other colour in the "other side" box below it. Blank means the same colour on both sides. The quotation then has one line per colour, one sheet of each per board; lamination stays the 2 Face rate. If it matters which side faces out, say so in the panel\'s Remarks.\n'
   +'- CUTTING LIST GRAIN: Job grain has Along length, Along width and No grain (turn freely). Choose No grain for plain boards so pieces may be turned to save boards; the Grain box on a row (L, W or N) overrides the job setting. Woodgrain and patterned boards should keep a grain direction. Load into analysis asks about any colour the app does not know: Has grain, Plain colour (pieces may turn) or Not sure (keeps its direction). Answers are shared and remembered; correct one with Check colours beside Job grain.\n'
   +'- NEW-QUOTATION PRICING (from 13 Dec 2026): on new quotations (Cutting list and BOM modes) the fabrication contingency is in the QUANTITY, rounded up to whole units per item for the whole quotation; the buffers are in the RATE (Fabrication only = price-list rate; with installation = rate x fab buffer x discount buffer). Real quantities stay in the quotation, so the warehouse request, Order Form, PMES, cutting list and Job Order use the real amounts. A minimum charge shows on its service line, e.g. "Cutting (min. charge P500)". Older, revised and unlocked quotations keep the old method. With installation the printout opens on Summary; the Services, Materials & Hardware view needs a manager to allow it (Detailed printout request, or a Manager/Director/Admin PIN) and stays allowed for that quotation; every print/share of it is logged. Generate BOM has Show allowances (contingency and buffer as quantities, total rounded up).\n'
+  +'- APPROVED OVERRIDE OR DISCOUNT ON A LOCKED QUOTATION: a locked price does not change, so the approval unlocks the quotation (signatures are cleared, a new revision is owed). The preparer checks the price, locks it again and requests the signatures again; only then do the Project List and Cost Report show the new total. A quotation the client has already approved is not unlocked.\n'
   +'- DISCOUNT LIMIT: the discount buffer (30%) is added before a discount and the discount comes off after, so it covers a discount of only 23.1%. A discount above 23.1% (on everything or on selected parts) needs a Director or Admin, with a reason. Once a discount is given, the cost factor override shows under Discount buffer how low the buffer may go (e.g. 10% on everything -> keep it at 11.2% or more); lower needs a Director or Admin and a reason. Fabrication-only quotations have no discount buffer at all.\n'
   +'- WHO DECIDES A REQUEST: only the person it is routed to, or the person they delegated to (during the delegation dates). Another Manager who can see it cannot decide it. Admin or Director can press **Re-assign** on a pending request to give it to someone else (e.g. the approver is on leave and did not delegate), or act on it themselves when it is urgent; every such step is logged. A signature is never delegated: it names the person who signed.\n'
   +'- PHONE ALERTS: anyone who can receive a request is shown a QR code once a day until their phone alerts are on: scan it, sign in to the approval app, press Turn on notifications (iPhone: Share \u2192 Add to Home Screen first). Admins/Directors see who is still off in Settings \u2192 Approval Routing.\n'
@@ -58990,6 +59038,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-17-auto-unlock', date:'17 Dec 2026', items:[
+    {id:'auto-unlock', icon:'ti-lock-open', title:'An approved override or discount unlocks the quotation',
+     text:'A locked price does not change, so an override or discount approved on a locked quotation used to have no effect until someone unlocked it. Now the approval unlocks it for you and you get a message. Check the new price, lock it again, then request the signatures again. If it was already sent, it becomes a new revision. A quotation the client has already approved is never unlocked this way.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-17-net-vat', date:'17 Dec 2026', items:[
     {id:'net-vat', icon:'ti-receipt-tax', title:'New quotations: material prices are used without VAT',
      text:'Boards, edge band, HPL, compact, raw boards and outsourced materials already include VAT in the price list, so VAT was being charged twice. A quotation started from now on takes that VAT out: a board listed at 2,910 shows as 2,598.21, and VAT is added once at the bottom. Hardware and services do not change. Existing quotations keep their prices, also when unlocked, revised or given an additional order. When you type a supplier price yourself for an outsourced material, the line asks if it includes VAT.',
