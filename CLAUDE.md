@@ -15488,3 +15488,11 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
   Own price now: Wall Cladding, Fridge Enclosure, Urinal, both Full Height partitions. Saved `carcassPrices` is only the fallback until the list loads.
 - No carcass price moved at launch. A list price change now reaches every unlocked carcass quotation and every new cabinet; prices already on BOM lines stay. Locked: `lockedRates.carcassMh` also freezes the not-billed share.
 - Fixed: add-on lines were counted in the not-billed share (Vanity).
+
+## What was changed on 2026-12-17 (session 12 — a renamed item keeps its links: part two of the sustainability plan)
+- Service or hardware renamed in Settings: applied on Save settings (`_applyListRenames` before anything is collected, `_itemRenamed`). Follows: template lines (saved to Sheet + Supabase at the end of the save), `SERVICE_CAPACITY`, minimum-charge
+  exclusions, MTO tags, Keep as is, and in the database RPC `item_renamed` (Admin/Director/Manager; `supabase_item_renamed.sql`): `pmes_service_capacity`, `mapping_audit.db_item`, `company_prices`, `CLIENT_TEMPLATES` SKUs.
+- Renamed in the Google Sheet: cannot be told from a new item. Its template line shows "Not in the price list"; picking the new name asks once (`_tplAskRenamed`) and updates everything. Materials can only be renamed this way.
+- `SVC_RENAMES` (was `_SVC_RENAMED`; CONFIG `svcRenames`) maps old service names to the current one for saved lists, Excel templates, website orders and older BOM lines. Use `_svcByExactName` / `_svcNowName`. The website still shows its own fixed names; its orders resolve here.
+- A name already used by another item is not treated as a rename. Issued documents keep the name they were made with.
+- Part three (clear "no price yet" instead of P0) is NOT built.

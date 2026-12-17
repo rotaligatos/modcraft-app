@@ -23681,16 +23681,18 @@ function _holeServiceFor(h){
   if(!cand.length&&dRe){ var c2=bor.filter(function(s){ return dRe.test(s.name); }); if(c2.length===1) return c2[0].name; }
   return '';
 }
-// Services renamed in the price list. Old names still arrive on saved lists, downloaded Excel
+// Services renamed in the price list (added to by _itemRenamed). Old names still arrive on saved lists, downloaded Excel
 // templates and website orders. The old name is used as is if the price list still has it.
-var _SVC_RENAMED={'routeriing (special cut)':'routering (special cut)','boring 8mm (glider)':'boring 8 - 9mm (glider)'};
+var SVC_RENAMES={'routeriing (special cut)':'routering (special cut)','boring 8mm (glider)':'boring 8 - 9mm (glider)'};
 function _svcByExactName(nm){
   var key=function(x){ return String(x||'').trim().replace(/\s+/g,' ').toLowerCase(); }, k=key(nm); if(!k) return null;
   var list=(typeof SERVICES!=='undefined'&&SERVICES)||[], i;
   for(i=0;i<list.length;i++) if(key(list[i].name)===k) return list[i];
-  if(_SVC_RENAMED[k]) for(i=0;i<list.length;i++) if(key(list[i].name)===_SVC_RENAMED[k]) return list[i];
+  for(var hop=0;SVC_RENAMES[k]&&hop<5;hop++){ k=SVC_RENAMES[k]; for(i=0;i<list.length;i++) if(key(list[i].name)===key(k)) return list[i]; }
   return null;
 }
+// The service's current name, or the name as given.
+function _svcNowName(nm){ var h=_svcByExactName(nm); return h?h.name:nm; }
 // Which grooving price applies, by rule (Rommel, 2026-09-26): a sliding door, router/8-12mm, insert
 // or handgrab groove when the list says so; otherwise the standard 3mm groove at the melamine price,
 // or the compact-laminate price when the board is compact laminate. Found by pattern in the live
@@ -27320,6 +27322,81 @@ function _carcassSetOwn(type,on){
   if(on) CARCASS_OWN[type]=true; else delete CARCASS_OWN[type];
   _carcassSync(); renderCarcassSettings();
 }
+// ── A renamed item keeps its links (Rommel, 2026-12-17) ──────────────────────────────────────
+// Templates, service cost and capacity, minimum-charge exclusions, MTO tags, learned names and client-list
+// mappings all remember an item by its NAME, so a rename used to cut every link without a word (Special Cut
+// had no cost for weeks). Renamed here in Settings: applied on Save settings. Renamed in the Google Sheet:
+// the app cannot tell a rename from a new item, so the template line shows "Not in the price list"; picking
+// the new name there asks once and updates everything.
+// Old names still arrive on saved lists, downloaded Excel templates and website orders: SVC_RENAMES
+// (old -> new, lowercase; CONFIG svcRenames) sends them to the service's current name.
+var _tplRenamePending=false;
+function _itemRenamed(kind,oldN,newN){
+  oldN=String(oldN||'').trim(); newN=String(newN||'').trim();
+  if(!oldN||!newN||oldN===newN) return null;
+  var ok=_tplKey(oldN), nk=_tplKey(newN), out={lines:0,cost:false};
+  dbTemplates.forEach(function(t){
+    if(t.category!==kind||_tplKey(t.name)!==ok||t.name===newN) return;
+    var ak=_tplAcceptKey(t), acc=TPL_ACCEPTED[ak];
+    t.name=newN; out.lines++;
+    if(acc){ delete TPL_ACCEPTED[ak]; TPL_ACCEPTED[_tplAcceptKey(t)]=acc; }
+  });
+  if(out.lines) _tplRenamePending=true;
+  if(kind==='services'){
+    Object.keys(SERVICE_CAPACITY).forEach(function(k){
+      if(k===newN||_tplKey(k)!==ok) return;
+      SERVICE_CAPACITY[newN]=Object.assign({},SERVICE_CAPACITY[k],SERVICE_CAPACITY[newN]||{}); delete SERVICE_CAPACITY[k]; out.cost=true;
+    });
+    if(ok!==nk){
+      if(MIN_CHARGE_EXCL[ok]!==undefined){ MIN_CHARGE_EXCL[nk]=MIN_CHARGE_EXCL[ok]; delete MIN_CHARGE_EXCL[ok]; }
+      Object.keys(SVC_RENAMES).forEach(function(k){ if(SVC_RENAMES[k]===ok) SVC_RENAMES[k]=nk; });
+      SVC_RENAMES[ok]=nk; delete SVC_RENAMES[nk];
+    }
+  }
+  if(kind==='materials') mtoMaterialNames=mtoMaterialNames.map(function(n){ return _mtoNameKey(n)===ok?newN:n; });
+  if(typeof supaReady==='function'&&supaReady()&&!window._TRN){
+    supa.rpc('item_renamed',{p_kind:kind,p_old:oldN,p_new:newN}).then(function(r){
+      if(r&&r.error){ console.warn('[rename]',r.error.message); showToast('Renamed, but the saved capacity and learned names were not updated — '+r.error.message); }
+    },function(e){ console.warn('[rename]',e); });
+  }
+  logActivity('Price list: "'+oldN+'" renamed to "'+newN+'"'+(out.lines?' · '+out.lines+' cabinet template line'+(out.lines===1?'':'s')+' updated':'')+(out.cost?' · cost and capacity carried over':'')+'.','');
+  return out;
+}
+// Before Save settings writes anything: services and hardware renamed on their pages.
+function _applyListRenames(){
+  if(!dbServices.length) return;
+  var done=[], go=function(kind,list){
+    list.forEach(function(it,i){
+      var was=String(it._renamedTo||(it._origName===undefined?'':it._origName)).trim(), now=String(it.name||'').trim();
+      if(!was||!now||was===now||it._renamedTo===now) return;
+      // Another item already has the new name, or still has the old one: not a rename.
+      if(list.some(function(x,j){ return j!==i&&(_tplKey(x.name)===_tplKey(now)||(_tplKey(x.name)===_tplKey(was)&&_tplKey(was)!==_tplKey(now))); })) return;
+      var r=_itemRenamed(kind,was,now); if(!r) return;
+      if(kind==='services') it._origName=now; else it._renamedTo=now;   // hardware keeps _origName for its supplier cost row
+      done.push(now+(r.lines?' ('+r.lines+' template line'+(r.lines===1?'':'s')+')':''));
+    });
+  };
+  go('services',SERVICES); if(_hwCatDirty) go('hardware',HARDWARE_CAT);
+  if(done.length) showToast('Renamed everywhere: '+done.slice(0,3).join(', ')+(done.length>3?' and '+(done.length-3)+' more':''));
+}
+function _saveRenamedTemplates(){
+  if(!_tplRenamePending) return;
+  _tplRenamePending=false;
+  if(_tplDirty){ showToast('Cabinet Templates has unsaved changes. Press Save changes to Price DB there to keep the new names.'); return; }
+  _carcassSaveTplToDb('');
+}
+// A template line whose item is no longer in the list is given a name that is: was it renamed?
+function _tplAskRenamed(t,oldN){
+  var same=dbTemplates.filter(function(x){ return x!==t&&x.category===t.category&&_tplKey(x.name)===_tplKey(oldN); }).length;
+  _confirm('Is this the same item, renamed in the price list?\n\n'+oldN+'\n→ '+t.name+'\n\nYes: the new name is used everywhere'
+    +(same?' ('+same+' more template line'+(same===1?'':'s')+')':'')+(t.category==='services'?', with its cost and capacity':'')+'.\nNo: only this line changes.',
+    function(){
+      _itemRenamed(t.category,oldN,t.name);
+      if(t.category==='services') _syncServicesFromDb();
+      _tplRenamePending=false; _tplAcceptDirty=true; _tplDirty=true; _tplSyncPrices(); renderTplCheck(); _pdbRenderCountsOnly();
+      showToast('Updated everywhere. Press Save changes to Price DB to keep it.');
+    },function(){},{ok:'Yes, renamed',cancel:'No, only this line'});
+}
 // Sums a cabinet type's standard CabinetTemplates rows, add-ons excluded (materials+hardware+services,
 // each row's price taken as-is, no opCost extraction — see Stage 3 for that nuance).
 // Returns null when the Price DB isn't loaded or has no rows for this type, so the
@@ -28057,6 +28134,7 @@ function _fabServiceMarginTotal(){
           var nameLC=(row.name||'').trim().toLowerCase();
           var matched=null;
           for(var k=0;k<SERVICES.length;k++){ if((SERVICES[k].name||'').trim().toLowerCase()===nameLC){matched=SERVICES[k];break;} }
+          if(!matched) matched=_svcByExactName(row.name);   // renamed since this line was made
           addLine(matched,row.qty,row);
         }
       }
@@ -41612,7 +41690,7 @@ function supaLoadPmesCapacity(cb){
   supa.rpc('modcraft_service_capacity',{p_company:code}).then(function(r){
     if(r.error||!r.data||!r.data.length){ if(r.error) console.warn('[pmes] capacity read failed:',r.error.message); if(cb) cb(false); return; }
     r.data.forEach(function(x){
-      var sc=SERVICE_CAPACITY[x.service_name]=SERVICE_CAPACITY[x.service_name]||{};
+      var _sn=_svcNowName(x.service_name), sc=SERVICE_CAPACITY[_sn]=SERVICE_CAPACITY[_sn]||{};
       sc.teams=+x.teams||0; sc.shiftsPerDay=+x.shifts_per_day||0; sc.outputPerShift=+x.output_per_shift||0;
       if(x.svc_type) sc.type=x.svc_type; if(x.machine_type) sc.machineType=x.machine_type;
     });
@@ -41628,7 +41706,7 @@ function _syncServicesFromDb(){
   if(!dbServices.length) return;
   SERVICES = dbServices.map(function(s){
     var cap = SERVICE_CAPACITY[s.name] || {};
-    return {name:s.name, unit:s.unit, price:s.price,
+    return {name:s.name, _origName:s.name, unit:s.unit, price:s.price,
             type:cap.type||'production', machineType:cap.machineType||'', teams:cap.teams||1, shiftsPerDay:cap.shiftsPerDay||1, outputPerShift:cap.outputPerShift||0,
             expenseRatio:cap.expenseRatio||0, operatorCost:cap.operatorCost||0, manpowerPct:(cap.manpowerPct!=null?cap.manpowerPct:100), capacityPct:(cap.capacityPct!=null?cap.capacityPct:100), consumables:cap.consumables||[], dismissedDupes:cap.dismissedDupes||[]};
   });
@@ -43035,11 +43113,13 @@ function _tplUndoKeep(idx){
 function _tplSetField(idx,field,val){
   var t=dbTemplates[idx]; if(!t) return;
   _tplTouched[idx]=true;
+  var _oldN=t.name, _lost=field==='name'&&_tplKey(_oldN)&&!t.outsource&&_tplIssue(t).kind==='missing';
   if(field==='qty'||field==='price') t[field]=parseFloat(val)||0; else t[field]=String(val||'').trim();
   // A picked item brings its own unit as well as its price.
   if(field==='name'){ var c=_tplCatalogFor(t); if(c&&c.item.unit&&!(t.outsource&&!c.outsource)) t.unit=c.item.unit; }
   _tplSyncPrices();
   _tplDirty=true; renderTplCheck(); _pdbRenderCountsOnly();
+  if(_lost&&_tplKey(t.name)!==_tplKey(_oldN)&&lookupInSource(_tplSrc(t.category)||[],t.name)) _tplAskRenamed(t,_oldN);
 }
 function _tplUseCatalog(idx){
   var t=dbTemplates[idx]; if(!t) return;
@@ -43540,7 +43620,7 @@ function _collectAppSettings(){
       msg:(el('s-msgtpl-msg')?el('s-msgtpl-msg').value:'')||MSG_TPL_DEFAULTS.msg
     },
     carcassPrices: (function(){ var o={}; for(var k in CARCASS_PRICES){ if(CARCASS_PRICES.hasOwnProperty(k)) o[k]=CARCASS_PRICES[k]; } return o; })(),
-    carcassOwn: Object.assign({},CARCASS_OWN),
+    carcassOwn: Object.assign({},CARCASS_OWN), svcRenames: Object.assign({},SVC_RENAMES),
     carcassComponents: (function(){ var o={}; for(var k in CARCASS_COMPONENTS){ if(CARCASS_COMPONENTS.hasOwnProperty(k)) o[k]=CARCASS_COMPONENTS[k]; } return o; })(),
     ordersSla: { defaultHours: ordersSlaSettings.defaultHours, webhookUrl: ordersSlaSettings.webhookUrl, companies: ordersSlaSettings.companies },
     logisticsDbId:(el('s-logistics-db-id')?el('s-logistics-db-id').value.trim():'')||LOGISTICS_DB_ID||'',
@@ -43616,6 +43696,7 @@ function _applyAppSettings(s){
       if(CARCASS_NAMES.indexOf(ck)<0) CARCASS_NAMES.push(ck);
     }
   }
+  if(s.svcRenames) Object.assign(SVC_RENAMES,s.svcRenames);
   if(s.carcassOwn) CARCASS_OWN=Object.assign({},s.carcassOwn);
   // Saved prices are only the fallback until the price list is in; then each is worked out again.
   if(typeof _tplSyncPrices==='function') _tplSyncPrices();
@@ -43789,6 +43870,7 @@ function _settingsFromSheetRows(values){
 function gSaveAppSettings(){
   if(!gToken){showSheetsToast(false,'Sign in to save settings.');return;}
   var btn=el('save-settings-btn'); if(btn){btn.disabled=true;btn.innerHTML='<i class="ti ti-loader" style="animation:spin 1s linear infinite"></i> Saving…';}
+  _applyListRenames();   // before anything is collected, so the new names are what gets saved
   var _cfgObj=_collectAppSettings();
   supaUpsertSettings(_cfgObj);
   var _split=_settingsSheetSplit(_cfgObj), _savedAt=new Date().toISOString();
@@ -43831,6 +43913,7 @@ function gSaveAppSettings(){
     return _saveHardwareToPriceDb();
   }).then(function(){
     _saveSvcCapToDrive(); // non-blocking Drive backup for SERVICE_CAPACITY
+    _saveRenamedTemplates();
   }).catch(function(e){
     if(!(e&&e.message==='SESSION_EXPIRED')) showSheetsToast(false,'Settings not saved — '+escHtml(e&&e.message?e.message:'check connection'));
   }).then(function(){
@@ -51646,6 +51729,7 @@ function _fabCarcassMargin(){
   }
   var svcByName={};
   for(var v=0;v<SERVICES.length;v++) svcByName[(SERVICES[v].name||'').trim().toLowerCase()]=SERVICES[v];
+  Object.keys(SVC_RENAMES).forEach(function(k){ if(!svcByName[k]){ var s=_svcByExactName(k); if(s) svcByName[k]=s; } });
   var seenSkipped={};
   for(var a=0;a<qAreas.length;a++){
     var items=qAreas[a].items||[];
@@ -54849,7 +54933,7 @@ function prodBuildSummary(result) {
     // 1. A remembered correction (jargon map) takes priority — resolve it to an actual catalog
     //    index rather than just swapping the displayed text, so it's genuinely un-flagged and
     //    points at the right entry, not just labeled differently while still defaulting to index 0.
-    var jargonName=applyJargon(cpt.label,'services');
+    var jargonName=_svcNowName(applyJargon(cpt.label,'services'));
     if(_isMinChargeName(jargonName)) jargonName=cpt.label;   // remembered before minimum charges left the list
     if(jargonName!==cpt.label){
       for(var x=0;x<SERVICES.length;x++){ if(SERVICES[x].name===jargonName){ matchIdx=x; break; } }
@@ -54909,7 +54993,7 @@ function prodBuildSummary(result) {
       continue;
     }
     var hMatchIdx=-1;
-    var hJargonName=applyJargon(hp.label,'services');
+    var hJargonName=_svcNowName(applyJargon(hp.label,'services'));
     if(hJargonName!==hp.label){
       for(var x=0;x<SERVICES.length;x++){ if(SERVICES[x].name===hJargonName){ hMatchIdx=x; break; } }
     }
@@ -58046,7 +58130,7 @@ var LAMI_APP_MANUAL=
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
   +'- NOTES ON A QUOTATION: the Notes card sits below the Quotation summary on both the Initial and the Final Quotation, in every fabrication mode. Note prints above Payment Terms (untick Show on printout to keep it off the client copy) and locks with the quotation; each option can have its own, and the Final follows the Initial until changed there. Internal note is staff only, NEVER printed, one per quotation, and stays editable after locking (it saves when you click out of the box). Cutting-list service lines also keep their own note under each service.\n'
-  +'- WHERE PRICES ARE ENTERED: only in the price list (Settings > Price Database; services in Cost Breakdown). Cabinet templates read it, and the carcass price of a cabinet type is the total of its template, so a price changed once reaches every NEW cabinet. Prices already on a quotation\'s lines do not change. In Settings > Carcass pricing, tick Own price on a type to type its price instead (Wall Cladding and the full-height partitions are like this now).\n'
+  +'- WHERE PRICES ARE ENTERED: only in the price list (Settings > Price Database; services in Cost Breakdown). Cabinet templates read it, and the carcass price of a cabinet type is the total of its template, so a price changed once reaches every NEW cabinet. Prices already on a quotation\'s lines do not change. In Settings > Carcass pricing, tick Own price on a type to type its price instead (Wall Cladding and the full-height partitions are like this now). RENAMING: rename a service or hardware item in Settings and press Save settings; its cabinet templates, cost, capacity and learned names follow. Renamed in the Google Sheet instead: its template lines show Not in the price list (Settings > Price Database > Cabinet Templates); pick the new name on one line and answer Yes, renamed.\n'
   +'- SAME DESIGN, SEVERAL UNITS: for big projects with repeated rooms, each area in Scope of work has a tick "Same design, several units" and a box for the number. The quantities entered stay for ONE unit (10 base cabinets); with 30 units the price covers 300. It multiplies cabinets, materials, hardware, services, outsourced items, installation and project size, on the Initial and the Final Quotation separately. Mobilization, trips and site visits are not multiplied: set those for the whole project. Works for Furniture type and BOM only, not cutting lists. The printout shows the area as "Kitchen (30 units)" with the quantity and price per unit.\n'
   +'- GROOVING on the cutting list: never typed in metres. Add the grooving service, then pick where it runs: 1L = one along the long side, 1S = one along the short side, 1L 1S = one of each, 2L, 2S, 4S = all around. The app computes side x number of grooves x quantity. "Short groove, or 3 or more" = a groove that stops before the edge (300 mm in the middle of a door = 300 mm x 1), or three or more side by side (five 600 mm grooves on a panel = 600 mm x 5): type the length of ONE groove in mm and how many are on ONE piece. Nothing is picked by default, and the row is flagged until it is. It never changes Edges or the edge tape. Job Order and PMES show the side. Flush Handle Groove is per piece. An older list may show "Total for the row".\n'
   +'- HANDGRAB INSTALLATION: one price covers one handgrab up to 1 metre (the limit is set beside its price in Settings > Cost Breakdown > Services > Handgrab Installation); the excess over it is charged per metre at the same price, so at P50 a 1.5 m handgrab is P75. On the cutting list the app computes it from the edge the handgrab is on: picked in its box, else named in Remarks (HANDGRAB ON 1S), else the one edge left without banding. The info sign beside the service shows the rule.\n'
@@ -59234,6 +59318,9 @@ var WHATS_NEW=[
   {id:'2026-12-17-one-price', date:'17 Dec 2026', items:[
     {id:'one-price', icon:'ti-link', title:'Change a price once, every cabinet follows',
      text:'Cabinet templates now take their prices from the price list, and the carcass price of each cabinet type is the total of its template. Change a price in the price list and new cabinets use it right away. Prices already on your quotations do not change. To type a carcass price yourself, tick Own price in Settings, Carcass pricing.',
+     show:'settings'},
+    {id:'renames', icon:'ti-edit', title:'Rename an item and everything follows',
+     text:'Rename a service or hardware item in Settings and press Save settings: its cabinet templates, cost and capacity keep working under the new name. If you renamed it in the Google Sheet instead, open Cabinet Templates, pick the new name on the line marked Not in the price list, and answer Yes, renamed.',
      show:'settings'}
   ]},
   {id:'2026-12-17-jo-layout', date:'17 Dec 2026', items:[

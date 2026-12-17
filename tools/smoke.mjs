@@ -9655,6 +9655,19 @@ const PROFILES = {
           return { first, then: CARCASS_PRICES[A], own: CARCASS_PRICES['Wall Cladding'], unpriced: CARCASS_PRICES['Sink Cabinet'], otherUnit: dbTemplates[6].price, locked: at === 50 && after === 50 };
         } finally { dbMaterials = keep.m; dbHardware = keep.h; dbServices = keep.s; dbTemplates = keep.t; dbOutsource = keep.o; Object.assign(CARCASS_PRICES, keep.c); CARCASS_OWN = keep.own; qFabMode = keep.f; qChargeMatHw = keep.ch; qLockedRates = keep.lr; }
       }, { first: 2250, then: 3250, own: 1622.44, unpriced: 500, otherUnit: 77, locked: true });
+      if (typeof window._itemRenamed === 'function') check('A renamed item keeps its templates, cost, capacity and old-name links; a name already in use is not a rename', () => {
+        const keep = { t: dbTemplates, sv: SERVICES, ds: dbServices, c: SERVICE_CAPACITY, r: SVC_RENAMES, m: MIN_CHARGE_EXCL, p: _tplRenamePending, log: window.logActivity, toast: window.showToast, acc: TPL_ACCEPTED };
+        try {
+          window.logActivity = () => {}; window.showToast = () => {}; SVC_RENAMES = {}; MIN_CHARGE_EXCL = { 'slot': true }; TPL_ACCEPTED = {};
+          dbServices = [{ name: 'Curve', unit: 'lm', price: 9 }, { name: 'Slot', unit: 'lm', price: 4 }]; SERVICE_CAPACITY = { Curve: { operatorCost: 7 } }; _syncServicesFromDb();
+          dbTemplates = [{ cabinet: 'A', category: 'services', name: 'Curve', unit: 'lm', qty: 1, price: 9 }, { cabinet: 'B', category: 'services', name: 'curve ', unit: 'lm', qty: 1, price: 9 }];
+          SERVICES[0].name = 'Special'; SERVICES[1].name = 'Slit'; _applyListRenames();
+          SERVICES[0].name = 'Extra Special'; _applyListRenames();
+          const before = Object.keys(SVC_RENAMES).length; SERVICES[1].name = 'Extra Special'; _applyListRenames();
+          return { lines: dbTemplates.map(t => t.name).join(), cost: (SERVICE_CAPACITY['Extra Special'] || {}).operatorCost, old: !('Curve' in SERVICE_CAPACITY), excl: MIN_CHARGE_EXCL.slit === true && !('slot' in MIN_CHARGE_EXCL),
+            finds: (_svcByExactName('CURVE') || {}).name, clash: Object.keys(SVC_RENAMES).length === before };
+        } finally { dbTemplates = keep.t; SERVICES = keep.sv; dbServices = keep.ds; SERVICE_CAPACITY = keep.c; SVC_RENAMES = keep.r; MIN_CHARGE_EXCL = keep.m; _tplRenamePending = keep.p; window.logActivity = keep.log; window.showToast = keep.toast; TPL_ACCEPTED = keep.acc; }
+      }, { lines: 'Extra Special,Extra Special', cost: 7, old: true, excl: true, finds: 'Extra Special', clash: true });
       return out;
     }
   },
