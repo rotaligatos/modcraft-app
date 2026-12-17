@@ -6127,6 +6127,15 @@ const PROFILES = {
           } finally { w.qAreas = sv.areas; w.qFabMode = sv.mode; w.qChargeMatHw = sv.chg; w.HW_COSTS = sv.hw; if (cs) { cs.innerHTML = sv.opts; cs.value = sv.c; } if (ct) ct.value = sv.t; }
         }, { promoCost: 14.375, plainCost: 112.5, blank: null, direct: 3535, wclUnticked: 0, wclOdoo: 3535, wclTicked: 3535, wclTickedOdoo: 0, counts: [1, 1] });
       if (typeof window._crApplyMatHw === 'function')
+        check('Cost Report: buffer rows add up, and an approval given while locked is said to be missing', () => {
+          const w = window, rates = { fabCont: 10, fabBuf: 30, mobCont: 10, mobBuf: 30, mobMk: 30, instCont: 10, instBuf: 30, instMk: 30, discBuf: 30 };
+          const cr = { stage: 1, grand: 1859, revenueExVat: 1859, directCost: 1000, profit: 859, marginPct: 46, fabBase: 1000, fabContAmt: 100, bufAmt: 429, mobBase: 1, instBase: 0, rates, discPct: 0 };
+          const st = { locked: true, customCFApproved: true, customCF: { fabContingency: 10, fabBuffer: 0, discountBuffer: 0 } };
+          const html = (s, c) => w._buildCostReportHtml('QT-W00000001', s, c), a = html(st, cr);
+          return [/NaN/.test(a), a.includes('330.00'), a.includes('429.00'), /not in these figures yet/.test(a),
+            /not in these figures yet/.test(html(Object.assign({}, st, { locked: false }), cr)), /not in these figures yet/.test(html({ locked: true }, cr)),
+            /Fabrication buffer/.test(html(st, Object.assign({}, cr, { mobBase: 0 })))];
+        }, [false, true, true, true, false, false, false]);
         check('Cost Report swaps the old 30% material+hardware margin for the real one; client figures untouched', () => {
           const w = window, sv = w.COST_SPLIT;
           try {

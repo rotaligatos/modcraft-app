@@ -15460,3 +15460,9 @@ The team found that the Grain box never changed the board layout. L and W both o
   website (`rowFitIssue`). Change all three together. `_prodPieceFitIssue` says when a W piece cannot fit (its length must fit the 1220 side) and which Grain would.
 - Plain boards: L and "job default" still look the same; N, or a blank row on a plain board, may turn. The cut sheet now says which way the board's grain runs.
 - Existing Job Orders keep their layout until the list is analysed again. Many older lists have W on pieces 1.3 to 2.4 m long, which a 4x8 cannot give, so W was probably picked by mistake there. None had been released to PMES.
+
+## What was changed on 2026-12-17 (session 9 — Cost Report "not updating", QT-W00000506)
+The override was approved (16 Dec 18:38) while the quotation was LOCKED. A locked price stays until it is unlocked and locked again, so the total, Project List and report kept ₱2,005,597.67.
+- Cost Report: amber note when an approved override or discount is not in the figures (`_crPendingApproval`); Fabrication buffer no longer ₱NaN; Discount buffer row shown (it was never saved under the name the report read); saved time in local time.
+- ⚠ Open: after such an approval the quotation page, its printout and a new signature request use the NEW figure (₱1,188,024.95 on W506) while the Project List keeps the old one. Proposed to Rommel: approving an override or discount
+  on a locked quotation also unlocks it. Not built.
