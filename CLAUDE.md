@@ -15531,3 +15531,11 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - **Cancelling a queue number or delivery closes its waiting undo/correction** (triggers `pk_visits_undo_close`, `jobs_undo_close`,
   `supabase_hatid_undo_close_on_cancel.sql`). P1-004 / S81470: undo asked 16 Dec 12:53 PM, then the queue number was cancelled at
   12:55 PM; the request stayed waiting and Approve failed. Closed as withdrawn.
+
+## What was changed on 2026-12-17 (session 14 — tapering computes itself)
+81 of 270 tapering rows since 16 Oct had one piece's metres typed as the row total (22 jobs, about 84 m, P30/m). Rommel approved; same method as grooving.
+- `Handgrab tapering` and `Tapering 45 degrees`: pick the tapered side (1L ... 4S) or **Not the full side** (mm x how many, ONE piece). Computed x quantity. Not picked = the analysis asks (`svcMissing` kind `tpr`). Chip text `... x 1S @30°`; an older `... x 2 lm` stays the row
+  total, flagged when it does not cover one short side per piece (`_taperTypedLow`). Shares `_grvParse` / `_grvCalc` / `_grvChip` with grooving (`taper:true`); `_isLmTaper` tells them apart.
+- Angle: typed, else read from Remarks ("30 deg", "see actual degree"), else 45 (`_taperAngle`). It rides in the service's `side` text ("1S at 30°"), so the Job Order, labels and PMES show it with no change there. The side is prefilled from a remark that can mean nothing else (`_taperSideIn`).
+- **+ Band this edge again by hand** (handgrab taper on a banded side) adds Manual Edgebanding on the same side. Never automatic: a mitered joint is not banded again. Client list import sends the side, not metres. Training scenario 26, `tools/sim_trn26.mjs`.
+- Next in the review: **special cut** (follows the drawing, cannot be computed from the size). Propose first.

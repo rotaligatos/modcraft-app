@@ -170,7 +170,7 @@ const PROFILES = {
                 const r = window.CLR.readClientSheet(aoa, { header: 0, map: { material: 3, material2: 4 } });
                 const p = window.CLR.toPanel(r.rows[0], '');
                 return [r.rows[0].group, r.rows[0].material, r.rows[0].handgrabLm, r.rows[1].group, r.rows[1].handgrabLm, p.svcs[0]];
-              }, ['CASHIER COUNTER', 'WARM WHITE STIPPLE', 1.364, '', 0.4, 'Handgrab tapering (along length) × 1.364 lm']);
+              }, ['CASHIER COUNTER', 'WARM WHITE STIPPLE', 1.364, '', 0.4, 'Handgrab tapering × 1L']);
       /* 2026-10-29: ModCraft's own template read through "Import client's list". "1S" means one SHORT
          edge, but it was read as a Width edge, so on a 490 wide × 306 long piece the 490 edge was
          banded (shown as 1L). Grain had no column to map, the taper in the Services column (side in
@@ -191,7 +191,7 @@ const PROFILES = {
                 return [r.rows.map(q => q.code).join('|'), r.rows.map(q => q.grain).join('|'),
                         r.rows[2].handgrabLm, r.rows[2].handgrabSide, r.rows[2].remark, p2.grain, p2.svcs[0],
                         r.rows[3].svcs[0], r.rows[3].remark, h.kind, h.rows[0].faces + ' ' + h.rows[0].qty];
-              }, ['1S|1L 2S|4S|1L 2S', 'W|L|L|', 1.796, 'width', '', 'L', 'Handgrab tapering (along width) × 1.796 lm',
+              }, ['1S|1L 2S|4S|1L 2S', 'W|L|L|', 1.796, 'width', '', 'L', 'Handgrab tapering × 1L',
                   'Routeriing (Special Cut)', '915 x 300', 'hpl', '2F 4']);
       // 2026-10-29 (Dennis Ching): a row already naming one of our exact catalogue SKUs (and tape) was
       // still listed as "not mapped". It now counts as mapped — only when the thickness agrees.
@@ -9677,6 +9677,15 @@ const PROFILES = {
           return { on, off };
         } finally { SERVICES = keep.sv; qFabMode = keep.fm; qChargeMatHw = keep.ch; }
       }, { on: 'Board (K)|Other (K)|New (K)|Ply (K)', off: 'New (K)|Ply (K)' });
+      if (typeof window._isLmTaper === 'function') check('Tapering computes from the side, size and quantity, with its angle; typed totals unchanged but a low one is flagged', () => {
+        const keep = SERVICES;
+        try {
+          SERVICES = [{ name: 'Handgrab tapering', unit: '/lm', price: 30 }, { name: 'Grooving (3mm width melamine)', unit: 'lm', price: 15 }];
+          const row = (svc, remark, qty) => ({ group: 'A', part: 'Door', mat: 'White PB 4x8 2F (18mm, Matte)', th: 18, L: 1500, W: 447, qty: qty || 3, ebt: '4S', svcs: [svc], remark: remark || '' });
+          const run = r => { const a = _cutListToAnalysis({ panels: [r], hpl: [], hardware: [] }, {}); const e = (a.extraServices || [])[0] || {}; const c = a.components[0]; return [e.service || '', e.qty || 0, e.side || '', (c.svcMissing || []).map(m => m.kind).join(), /only 0.447/.test(c.reviewNote || '')].join('|'); };
+          return { s: run(row('Handgrab tapering × 1S')), deg: run(row('Handgrab tapering × 1L @30°')), rem: run(row('Handgrab tapering × 300mm(2)', '22 deg')), none: run(row('Handgrab tapering')), old: run(row('Handgrab tapering (along width) × 1.341 lm')), low: run(row('Handgrab tapering × 0.447 lm')), grv: run(row('Grooving (3mm width melamine) × 1L')), side: [_taperSideIn('handgrab tapering 1S'), _taperSideIn('EB 1L, handgrab 1S'), _taperSideIn('2W 1L tapering')].join('/') };
+        } finally { SERVICES = keep; }
+      }, { s: 'Handgrab tapering|1.341|1S at 45°||false', deg: 'Handgrab tapering|4.5|1L at 30°||false', rem: 'Handgrab tapering|1.8|300 mm × 2 at 22°||false', none: '|0||tpr|false', old: 'Handgrab tapering|1.341|width||false', low: 'Handgrab tapering|0.447|||true', grv: 'Grooving (3mm width melamine)|4.5|1L||false', side: '1S//' });
       return out;
     }
   },
