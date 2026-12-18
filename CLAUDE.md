@@ -15539,3 +15539,13 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - Angle: typed, else read from Remarks ("30 deg", "see actual degree"), else 45 (`_taperAngle`). It rides in the service's `side` text ("1S at 30°"), so the Job Order, labels and PMES show it with no change there. The side is prefilled from a remark that can mean nothing else (`_taperSideIn`).
 - **+ Band this edge again by hand** (handgrab taper on a banded side) adds Manual Edgebanding on the same side. Never automatic: a mitered joint is not banded again. Client list import sends the side, not metres. Training scenario 26, `tools/sim_trn26.mjs`.
 - Next in the review: **special cut** (follows the drawing, cannot be computed from the size). Propose first.
+
+## What was changed on 2026-12-18 (HATID: client replies pop up; Messages split into Client / Internal)
+- **Pop-up** (`#cr-pop`, `CR`, `crCheck`/`crDraw`): a reply from a client shows on every HATID screen for all active staff of that company EXCEPT drivers (role `field`), pick-up users included. Stays until Reply, **No reply needed**
+  (closes it for everyone) or **Got it** (that person only, `job_inbox.seen_by`). Any message a PERSON sends that client closes it for all (trigger `job_outbox_answers_client`; the automatic status text does not). Last 3 days only.
+  Small by default on the Messages page. `crWindow` = reply without leaving the screen (pick-up users, or a form is open).
+- **Messages**: each conversation opens on 💬 Client; agent notices, Chat posts and Drive photos are under 🔔 Internal. List follows the last CLIENT message; filters Clients / Waiting for a reply / Internal only. Classify by kind (`outToClient`: `*_client` or
+  manual to client), not `to_role`: `sched_client` has none. ⚠ New client messages must have a kind ending `_client`, or they land under Internal (also in `job_client_thread`).
+- **Pick-up clients**: `job_sms_event` now links a text with no delivery and no agent to their pick-up order (`job_inbox.pk_order_id`, last 60 days). Pick-up clients who wrote back appear in Messages. Emails from pick-up clients are still not matched.
+- DB `supabase_hatid_client_replies.sql` (applied; replies older than a day were closed). Pick-up staff can read client messages only, not agents' or unknown senders'. Practice `d-client-reply`. Test `tools/sim_hatid_client_replies.mjs`.
+- `tools/sim_hatid_pk_holds.mjs` already failed before this change (load & release steps changed on 12 and 17 Dec); needs updating.
