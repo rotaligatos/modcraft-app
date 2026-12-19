@@ -15572,8 +15572,8 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 
 # OPEN — added 2026-12-19 (earlier OPEN lists still stand)
 - First real job with the new special cut (laptop and MSSI website): check the quotation line, the Job Order drawing and PMES.
-- Older quotations with typed special-cut totals that look too low (QT-W00000508 0.24 lm for 16 tops, QT-W00000476
-  0.05 lm for 10 sides) were NOT changed; Rommel to decide.
+- Older quotations with typed special-cut totals that look too low (QT-W00000508, QT-W00000476): Rommel decided
+  2026-12-19 to leave them as issued. Do not re-raise.
 - Review of the cutting-list services is now done (grooving, tapering, special cut). Still paused from earlier: Groove for
   Insert output 8,395 m/shift, Handgrab tapering has no output, Wall Cladding typed price, ₱0 partition items.
 - **Decided (Rommel, 2026-12-19): contingency on per-board services stays in the QUANTITY, as is.** A lamination line can read
