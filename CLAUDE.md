@@ -15549,3 +15549,23 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - **Pick-up clients**: `job_sms_event` now links a text with no delivery and no agent to their pick-up order (`job_inbox.pk_order_id`, last 60 days). Pick-up clients who wrote back appear in Messages. Emails from pick-up clients are still not matched.
 - DB `supabase_hatid_client_replies.sql` (applied; replies older than a day were closed). Pick-up staff can read client messages only, not agents' or unknown senders'. Practice `d-client-reply`. Test `tools/sim_hatid_client_replies.mjs`.
 - `tools/sim_hatid_pk_holds.mjs` already failed before this change (load & release steps changed on 12 and 17 Dec); needs updating.
+
+## What was changed on 2026-12-19 (session — override approved twice; special cut computes itself)
+- **Override approval held** (`1c94e21`): `_markOverrideApproved` now sets the 30 s `_localActions` guard like every
+  other approval; a poll before the save landed copied the stale "pending" back and Rommel approved QT-M00000269 twice
+  (applied twice, Raven told twice, no price harm). `openApprovalAction` refuses an override that is no longer pending.
+- **QT-W00000521 (mandriva builders)**: 9 laminations for 8 boards is the new contingency-in-quantity (8 x 1.10 = 8.8 → 9);
+  materials not charged (Subsidiary WCLI) get no allowance, so they show 8 and 16. Rommel zeroed the contingency himself
+  and tells production; no code change. Any rate 1–12.5% gives 9.
+- **Special cut computes itself** (`0122aa5`), approved by Rommel ("Build both" — reference pictures + piece drawing).
+  Chip: `Routering (Special Cut) × R25(4)+C100x50(2)+E300x80(1)+O400x200(1)+X0.3 cut/pc` (`SC_RE`, `_scParse`, `_scText`,
+  `_scDesc`, `_scCheck`, `_scTypedLow`, `_isScName`). Per piece: R = R x 1.5708 per corner, C = w+d, E = w+2d, O = 2(w+h),
+  X = metres; times quantity. Older "× N lm" stays the row total, warned under 0.1 m a piece. Rounded corners already on a
+  Manual Edgebanding curve prefill the chip. Component `scCuts` (kept by `_prodNormalizeComponent`) → Job Order part
+  `scCuts` (in `_joSig`, only when present) → `_scPieceSvg(...,{print:true})` drawn in the Special column (fixed colours).
+  `specialCut` text reads "SPECIAL CUT — rounded corners R25 ×4 + …", so PMES shows it with no change. `_scShowRef()` =
+  picture window (ⓘ on the chip, and the analysis prompt). Analysis missing kind `sc` (typed total). Read drawing writes
+  `X<m per piece>`. What's new, Lami guide, training 27 (`tools/sim_trn27.mjs`), smoke check.
+- Drawing positions are a sketch: corners top-left → clockwise, edge notches on the top edge, openings in the middle.
+- **Not done:** the MSSI website cutting list still takes special cut as a typed mm run per panel (already per piece, so
+  not wrong); offering the same kinds there is a separate change in that repo.
