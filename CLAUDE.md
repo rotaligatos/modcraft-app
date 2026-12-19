@@ -15581,3 +15581,30 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
   keep their exact count. Offered and declined: put the contingency back in the service rate (8 × ₱772.20), drop it when the
   client supplies the boards, or show the allowance on uncharged materials. When a client questions it, set the quotation's
   contingency to 0 (Contingency & charges card). Do not re-raise.
+
+## What was changed on 2026-12-19 (session 2 — cutting list Excel template, services on the website)
+- **`tools/sim_cutlist.mjs` brought up to date** (`71413de`): Width before Length, the HPL laminated board counts as a
+  component, and the Excel library loads after sign-in (`_loadLaterLibs()` called in the test). 23/23.
+- **Cutting list Excel template rebuilt** (`222ee26`, `fc34a3b`) by **`tools/build_cutlist_template.py`** (openpyxl):
+  How to fill tab (steps, Services section, example rows, edge codes); Cutting List / HPL Lamination / Hardware tabs with
+  styled frozen headers, sized columns, 500 rows, dropdowns (part, edge code, grain L/W/N, services, faces, Y/N, unit),
+  number checks; **Area (m²)** formula column; **Summary** tab (rows, pieces, area, rows missing a size or material, boards
+  to laminate, hardware lines). Data tabs start EMPTY (anything on them is imported). Headers unchanged: Cutting List is read
+  by header, HPL Lamination and Hardware by position with the header in row 1 — keep it that way.
+  Services dropdown = **`tools/cutlist_services.json`** (price list without cutting, edge banding, HPL lamination, cutting
+  list preparation, minimum charges). ⚠ When services are added or renamed in the price list, refresh that JSON and rebuild
+  BOTH templates (`python tools/build_cutlist_template.py` and `--site mssi`).
+- **Upload fix:** `splitServicesText` holds price-list names containing "/" or "," whole ("Routered Handgrab / Finger
+  handgrab", "Boring 15mm, 10mm, 8mm dia (Minifix)" were split into two unknown services). `MCL._splitServicesText` exposed
+  for the smoke check.
+- **MSSI website template** (MSSI Webpage `aba82b3`, published): same builder, `--site mssi` (MSSI colours and wording,
+  `Grain (L/W/N)`, 4-column Hardware, Parts/Services from `MSSI Webpage/tools/lists.json`). `build_template.js` retired.
+- **Website services**: order form and template now offer the same **38 services** (21 added: Lipping, Tapering 45 degrees,
+  Groove for Insert, Groove (Backing), Shaker door, Handle Installation, Drawer box Assembly, Aluminum slat Installation,
+  Sanding (plywood surface), Boring 4mm/6mm, Handgrab tapering, Handgrab Intallation, Sanding, Trimming, Glueing Services,
+  Putty / Painting Job, Doorframe, Board Assembly, Mirror Assembly, Sorting Charge). Each has its box in `SERVICE_UOM` /
+  `SERVICE_QTY_LABEL`; Shaker door, Drawer box Assembly, Sanding (plywood surface) and Mirror Assembly take no box (estimator
+  sets them); Handgrab Intallation and Board Assembly are computed. Keep `SERVICES` (portal.html) and `lists.json` in step.
+- **Modcraft converter** (`f71f737`): any per-metre service sent by the website with its edge or mm ("Lipping (L)",
+  "Groove (Backing) (W)") is priced from the panel; before, only grooving/routing/taper/manual banding were.
+- "Handgrab Intallation" is the price list's own spelling; fixing it there means updating the website lists and templates.
