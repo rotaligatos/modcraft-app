@@ -6,14 +6,31 @@
 #   Hardware       — by POSITION, header in row 1: Item, Qty, Unit, Notes, Cabinet.
 # So: keep the headers exactly as below and in row 1, and leave the data sheets EMPTY (examples go on
 # "How to fill"; anything left on a data sheet is imported). Extra columns (Area) and sheets are ignored.
+#
+# The MSSI website's template comes from the same script (2026-12-19), so both look and read alike:
+#   python tools/build_cutlist_template.py --site mssi      -> ../MSSI Webpage/MSSI-Cutting-List-Template.xlsx
+# It differs only in colours, wording, the website's own Part/Services lists (MSSI Webpage/tools/lists.json),
+# the "Grain (L/W/N)" heading, and a 4-column Hardware tab (the website reads Item, Qty, Unit, Notes).
+import argparse
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import get_column_letter
 from openpyxl.workbook.properties import CalcProperties
 
+ap = argparse.ArgumentParser()
+ap.add_argument('--site', choices=['modcraft', 'mssi'], default='modcraft')
+ARGS = ap.parse_args()
+MSSI = ARGS.site == 'mssi'
+HERE = __import__('os').path.dirname(__import__('os').path.abspath(__file__))
+WEB = __import__('os').path.join(HERE, '..', '..', 'MSSI Webpage')
+OUT = __import__('os').path.join(WEB, 'MSSI-Cutting-List-Template.xlsx') if MSSI else 'Cutting-List-Template.xlsx'
 ROWS = 500                      # prepared data rows per sheet
-NAVY, LIGHT, BAND, GREY = '1F3A5F', 'EAF0F7', 'F7F9FC', '6B7280'
+NAVY, LIGHT, BAND, GREY = ('1F2621' if MSSI else '1F3A5F'), 'EAF0F7', 'F7F9FC', '6B7280'
+APP = 'MSSI' if MSSI else 'Modcraft'
+UPLOAD_AT = ('the MSSI order form: Cutting list step › Upload filled Excel' if MSSI
+             else 'Modcraft: Designers Support › Cutting List › Upload filled Excel')
+GRAIN_HDR = 'Grain (L/W/N)' if MSSI else 'Grain (L/W)'
 thin = Side(style='thin', color='C9D3E0')
 BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
 HEAD_FONT = Font(bold=True, color='FFFFFF', size=10)
@@ -29,6 +46,10 @@ PARTS = ['Side panel', 'Top panel', 'Bottom panel', 'Top rail', 'Back panel', 'F
 # Refresh it from the price list when services are added or renamed, then run this script again.
 import json, os
 SERVICES = sorted([tuple(x) for x in json.load(open(os.path.join(os.path.dirname(__file__), 'cutlist_services.json'), encoding='utf-8'))], key=lambda x: x[0].lower())
+if MSSI:   # the website offers its own lists (what its order form knows)
+    _L = json.load(open(os.path.join(WEB, 'tools', 'lists.json'), encoding='utf-8'))
+    PARTS = _L['parts']
+    SERVICES = sorted([tuple(x) for x in _L['services']], key=lambda x: x[0].lower())
 EDGE = [('1L', 'one long edge'), ('2L', 'both long edges'), ('1S', 'one short edge'), ('2S', 'both short edges'),
         ('1L 1S', 'one long + one short'), ('2L 1S', 'both long + one short'), ('1L 2S', 'one long + both short'),
         ('4S', 'all round'), ('(blank)', 'no banding')]
@@ -79,13 +100,13 @@ how.column_dimensions['A'].width = 3
 for col, w in zip('BCDEFGHIJKLM', [24, 12, 36, 10, 7, 10, 10, 10, 40, 9, 30, 26]):
     how.column_dimensions[col].width = w
 r = 2
-how.cell(row=r, column=2, value='Cutting List — how to fill this template').font = Font(bold=True, size=16, color=NAVY)
+how.cell(row=r, column=2, value=('MSSI — ' if MSSI else '') + 'Cutting List — how to fill this template').font = Font(bold=True, size=16, color=NAVY)
 r += 1
-how.cell(row=r, column=2, value='Fill the Cutting List, HPL Lamination and Hardware tabs, save, then upload it in Modcraft: '
-         'Designers Support › Cutting List › Upload filled Excel.').font = Font(color=GREY)
+how.cell(row=r, column=2, value='Fill the Cutting List, HPL Lamination and Hardware tabs, save, then upload it in ' + UPLOAD_AT + '.').font = Font(color=GREY)
 steps = [
     ('1', 'Cutting List tab', 'One row per part. Width and Length in mm, Qty = how many identical pieces. Width is across, Length along the grain.'),
-    ('2', 'Material', 'Type the Modcraft catalogue name, e.g. Bleached Chestnut PB 4x8 1F (18mm, Crosscut). A name the catalogue does not know still comes through and is flagged for checking.'),
+    ('2', 'Material', ('Type the catalogue name, e.g. Bleached Chestnut PB 4x8 1F (18mm, Crosscut). Search names in the order form: the material field looks them up as you type. A name we do not know still comes through and our estimator checks it.' if MSSI else
+                   'Type the Modcraft catalogue name, e.g. Bleached Chestnut PB 4x8 1F (18mm, Crosscut). A name the catalogue does not know still comes through and is flagged for checking.')),
     ('3', 'Edge Band', 'Pick the code from the dropdown (see the table below). Leave blank for no banding.'),
     ('4', 'Grain', 'L = along the length, W = along the width, N = no grain (plain colour, may be turned). Blank = the job setting.'),
     ('5', 'Services', 'Extra work only, e.g. boring or grooving — see Services below. Do NOT add cutting or edge banding: they are computed.'),
@@ -104,11 +125,14 @@ for n, t, d in steps:
 r += 1
 how.cell(row=r, column=2, value='Services (column K)').font = Font(bold=True, size=12, color=NAVY)
 svc_help = [
-    ('Pick from the list', 'The dropdown lists every service in the price list that you may need to add. Cutting and edge banding are not there: they are computed from the size and edge code.'),
+    ('Pick from the list', ('The dropdown lists the services you can ask for. Cutting and edge banding are not there: we compute them from the size and edge code.' if MSSI else
+                            'The dropdown lists every service in the price list that you may need to add. Cutting and edge banding are not there: they are computed from the size and edge code.')),
     ('Several on one part', 'Type them in one cell, separated by commas, e.g.  Boring 35mm (Hinges) x 4 holes, Handgrab Groove'),
     ('Boring', 'Add the number of holes on ONE piece after the name, e.g.  Boring 35mm (Hinges) x 4 holes'),
-    ('Grooving, tapering, special cut', 'Just pick the service. After upload, Modcraft asks where the groove or taper runs, or what is cut, and computes the metres.'),
-    ('Other services', 'Just pick the service. Modcraft asks for the quantity after upload if it needs one.'),
+    ('Grooving, tapering, special cut', ('Just pick the service. After upload, the order form asks where the groove runs, or what is cut (rounded corners, notches, an opening), and we work out the metres.' if MSSI else
+                                         'Just pick the service. After upload, Modcraft asks where the groove or taper runs, or what is cut, and computes the metres.')),
+    ('Other services', ('Just pick the service. The order form asks for the quantity after upload if it needs one.' if MSSI else
+                        'Just pick the service. Modcraft asks for the quantity after upload if it needs one.')),
 ]
 for t, d in svc_help:
     r += 1
@@ -122,7 +146,7 @@ r += 2
 how.cell(row=r, column=2, value='Example rows').font = Font(bold=True, size=12, color=NAVY)
 r += 1
 ex_hdr = ['Group (cabinet/area)', 'Part', 'Material SKU', 'Thickness (mm)', 'Qty', 'Width (mm)', 'Length (mm)',
-          'Edge Band', 'Edge Material', 'Grain (L/W)', 'Services', 'Remarks']
+          'Edge Band', 'Edge Material', GRAIN_HDR, 'Services', 'Remarks']
 ex = [['Kitchen — Base Cabinet 1', 'Side panel', 'Real White PB 4x8 2F (18mm, Matte)', 18, 2, 560, 720, '1L 1S',
        'Bamboo .5mmx22mm Matte PVC Premium Edgeband', 'L', 'Boring 35mm (Hinges) x 4 holes', 'hinge side is the left edge'],
       ['Kitchen — Base Cabinet 1', 'Door', 'Walnut 259 PB 4x8 2F (18mm, Matte)', 18, 2, 296, 716, '4S',
@@ -162,7 +186,7 @@ how.cell(row=r, column=2, value='L = long side, S = short side, counted on the p
 cl = wb.create_sheet('Cutting List')
 cols = [('Group (cabinet/area)', 24, ''), ('Part', 18, ''), ('Material SKU', 44, ''), ('Thickness (mm)', 11, ''),
         ('Qty', 7, ''), ('Width (mm)', 11, ''), ('Length (mm)', 11, ''), ('Edge Band', 10, ''),
-        ('Edge Material', 34, ''), ('Grain (L/W)', 9, ''), ('Services', 32, ''), ('Remarks', 30, ''),
+        ('Edge Material', 34, ''), (GRAIN_HDR, 9, ''), ('Services', 32, ''), ('Remarks', 30, ''),
         ('Area (m²) — auto', 12, '')]
 header(cl, cols)
 num = ('#,##0', 'right')
@@ -193,7 +217,7 @@ dv(hp, 'list', 'G2:I%d' % last, 'Y / N', 'Y = yes, N = no.', formula1='"Y,N"', s
 
 # ── Hardware ─────────────────────────────────────────────────────────────────────────────────
 hw = wb.create_sheet('Hardware')
-wcols = [('Item', 40, ''), ('Qty', 8, ''), ('Unit', 9, ''), ('Notes', 34, ''), ('Cabinet', 24, '')]
+wcols = [('Item', 40, ''), ('Qty', 8, ''), ('Unit', 9, ''), ('Notes', 34, '')] + ([] if MSSI else [('Cabinet', 24, '')])
 header(hw, wcols)
 body(hw, len(wcols), {2: num, 3: ('@', 'center')})
 dv(hw, 'decimal', 'B2:B%d' % last, 'Qty', 'How many.', operator='greaterThan', formula1='0')
@@ -253,5 +277,5 @@ ls.sheet_state = 'hidden'
 
 wb.active = 1                     # opens on the Cutting List
 wb.calculation = CalcProperties(fullCalcOnLoad=True)
-wb.save('Cutting-List-Template.xlsx')
-print('Cutting-List-Template.xlsx written')
+wb.save(OUT)
+print(OUT + ' written')
