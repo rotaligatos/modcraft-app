@@ -15571,3 +15571,11 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
   asks the same five kinds, draws the panel, i shows the pictures, and sends `× ... cut/pc`. The rules are COPIED by
   `tools/sync_from_modcraft.js` (now also multi-line vars): change `_sc*`/`SC_*` here, then run it there and publish.
   Older website chips `(1200mm)` still load and convert (per panel x qty).
+- Team message about special cut drafted for Rommel to send (Designers Support › Cutting List; Training 27; F5 once).
+
+# OPEN — added 2026-12-19 (earlier OPEN lists still stand)
+- First real job with the new special cut (laptop and MSSI website): check the quotation line, the Job Order drawing and PMES.
+- Older quotations with typed special-cut totals that look too low (QT-W00000508 0.24 lm for 16 tops, QT-W00000476
+  0.05 lm for 10 sides) were NOT changed; Rommel to decide.
+- Review of the cutting-list services is now done (grooving, tapering, special cut). Still paused from earlier: Groove for
+  Insert output 8,395 m/shift, Handgrab tapering has no output, Wall Cladding typed price, ₱0 partition items.
