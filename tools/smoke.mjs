@@ -4311,6 +4311,24 @@ const PROFILES = {
             w.qCmSplit = saved.b; w.qCmPrint = saved.c; w.qClientMatMultOverride = saved.d; w.qClientMatSvcExcl = saved.e;
           }
         }, { twoClientRow: true, twoOwnRow: true, twoTotal: true, oneLine: true, oldUnchanged: true });
+      if (typeof window._cmApplyPct === 'function')
+        check('client-supplied split: one-box share fills every service line with that % of its total, and is saved', () => {
+          const w = window, out = {};
+          const keep = w.SERVICES;
+          try {
+            w.initQuotation(); w.qFabMode = 'services';
+            w.SERVICES = [{ name: 'Pct Test', price: 10, unit: 'lm' }];
+            w.qAreas[0].svcItems = [{ svcIdx: 0, qty: 100 }, { svcIdx: 0, qty: 25 }, { svcIdx: 0, qty: 3 }];
+            w.qClientSupplyMat = true; w.qClientMatMultOverride = 1.2;
+            w._cmApplyPct('60');
+            out.lines = w.qAreas[0].svcItems.map(x => x.cmQty);
+            out.badRefused = (w._cmApplyPct('150'), w.qCmPct);
+            const st = JSON.parse(JSON.stringify(w.getFullQuotationState()));
+            out.saved = st.cmPct;
+            const old = JSON.parse(JSON.stringify(st)); delete old.cmPct; w.restoreFullQuotationState(old); out.oldOpens = w.qCmPct;
+            return out;
+          } finally { w.SERVICES = keep; w.initQuotation(); }
+        }, { lines: [60, 15, 1.8], badRefused: 60, saved: 60, oldOpens: 0 });
       if (typeof window._svcClientShare === 'function' && typeof window._cutListToAnalysis === 'function')
         check('client-supplied split: a Client\'s board row on the cutting list gives its services\' share, and reflect carries it', () => {
           const w = window;

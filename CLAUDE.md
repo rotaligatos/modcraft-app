@@ -15650,6 +15650,8 @@ Impact simulated first on real data: 44 mixed quotations since September, typica
 - Same day, wording (Rommel found "Client qty" confusing): columns are **Total qty** and **On client material ×1.20**; under each line
   `_cmLineNote` says "5 lm on client material at ₱19.80 · 5 lm on our material at ₱16.50" and the Services header
   (`_svcUplHdrHtml`, id `svc-upl-hdr-<a>`) both update while typing (it used to say "no add-on yet" until a redraw).
+- One-box share (quotations entered directly): card field "Client supplies N% of the material" + Fill all service lines
+  (`_cmApplyPct`, `qCmPct`, state/snapshot `cmPct`) sets every line to N% of its total; lines can be changed after.
 - Cost Report: snapshot `cmAddOn` (`_cmAddOnBase`, peso add-on before markups) + `cmSplit`; stated under Fabrication (`_crCmNote`).
 - Tests: 6 new smoke checks; the 5 older client-supplied checks now set `qCmSplit=null` (old rule). Old vs new build on 75 real
   saved quotations: totals (both stages) and By area / itemized printouts identical. On the 45 client-supplied ones, filling
