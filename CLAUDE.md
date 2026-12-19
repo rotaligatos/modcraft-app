@@ -15656,3 +15656,14 @@ Impact simulated first on real data: 44 mixed quotations since September, typica
 - Tests: 6 new smoke checks; the 5 older client-supplied checks now set `qCmSplit=null` (old rule). Old vs new build on 75 real
   saved quotations: totals (both stages) and By area / itemized printouts identical. On the 45 client-supplied ones, filling
   Client qty on the lines that were ticked gives exactly the old price. Training scenario 29 (`tools/sim_trn29.mjs`, 3/3).
+- Decided by Rommel, do not re-raise: the "Client's board" tick does NOT go on the MSSI website cutting list (its user is the
+  client). The one-box share is optional (does nothing unless a % is typed and the button pressed).
+- Team message drafted for Rommel (covers the whole client-supplied charging: client material listed without price and not
+  charged, our material charged as usual, add-on only on the client part, the two shortcuts, printout, older quotations unchanged).
+- Commits: `53e6898` (split), `da49490` (labels + live note/header), `739c4e8` (one-box share). All live.
+
+# OPEN — added 2026-12-19 session 2 (earlier OPEN lists still stand)
+- First real new quotation with client-supplied material: check the On client material figures, the two-line printout and the
+  Cost Report add-on line.
+- Not covered yet: "Client's board" in the cutting-list Excel template/upload; By cabinet type and Lump sum print one combined line.
+- Staff to run training scenario 29 once in live training mode.
