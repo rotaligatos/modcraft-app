@@ -15567,5 +15567,7 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
   picture window (ⓘ on the chip, and the analysis prompt). Analysis missing kind `sc` (typed total). Read drawing writes
   `X<m per piece>`. What's new, Lami guide, training 27 (`tools/sim_trn27.mjs`), smoke check.
 - Drawing positions are a sketch: corners top-left → clockwise, edge notches on the top edge, openings in the middle.
-- **Not done:** the MSSI website cutting list still takes special cut as a typed mm run per panel (already per piece, so
-  not wrong); offering the same kinds there is a separate change in that repo.
+- **MSSI website aligned the same day** (MSSI Webpage `bdd3ccf`, published rotaligatos/mssi `8993242`): the special cut chip
+  asks the same five kinds, draws the panel, i shows the pictures, and sends `× ... cut/pc`. The rules are COPIED by
+  `tools/sync_from_modcraft.js` (now also multi-line vars): change `_sc*`/`SC_*` here, then run it there and publish.
+  Older website chips `(1200mm)` still load and convert (per panel x qty).
