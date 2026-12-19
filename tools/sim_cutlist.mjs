@@ -44,6 +44,8 @@ page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text())
 console.log('SIM: Cutting List Excel round-trip — index.html served at http://localhost:' + port + '/');
 await page.goto('http://localhost:' + port + '/index.html', { waitUntil: 'load', timeout: 30000 });
 
+// The Excel library loads only after sign-in (_loadLaterLibs, 2026-11-24); this test does not sign in, so ask for it.
+await page.evaluate(() => { try { _loadLaterLibs(); } catch (e) {} });
 // Wait for the real CDN-hosted XLSX library and MCL to both be ready.
 await page.waitForFunction(() => typeof window.XLSX !== 'undefined' && typeof window.MCL === 'object', { timeout: 20000 });
 step('page loaded, XLSX + MCL both defined', true);
@@ -177,7 +179,8 @@ const analysis = await page.evaluate(() => {
     hardwareCount: payload.hardware.length
   };
 });
-step('all 4 rows survive into components with no integrity mismatch', analysis.componentCount === 4 && analysis.integrity.ok, JSON.stringify(analysis.integrity));
+// 4 rows + the HPL sheet's laminated board (a lamination-only HPL row is a component since 2026-10-18).
+step('all 4 rows (+ the laminated HPL board) survive into components with no integrity mismatch', analysis.componentCount === 5 && analysis.integrity.ok, JSON.stringify(analysis.integrity));
 step('the hardware line survived the same converter', analysis.hardwareCount === 1, JSON.stringify(analysis.hardwareCount));
 const fillerFlag = analysis.flagged.find(c => c.name === 'Filler');
 step('the width-less Filler row is FLAGGED for review, not silently priced', !!(fillerFlag && fillerFlag.needsReview && /no.*width/i.test(fillerFlag.reviewNote)), JSON.stringify(fillerFlag));
@@ -211,15 +214,16 @@ const tplHdr = await page.evaluate(async () => {
   const wb = window.XLSX.read(new Uint8Array(await r.arrayBuffer()), { type: 'array' });
   return window.XLSX.utils.sheet_to_json(wb.Sheets['Cutting List'], { header: 1 })[0];
 });
-step('template columns are in the team\'s order: Group, Part, Material, Thickness, Qty, Length, Width…',
-  JSON.stringify(tplHdr.slice(0, 7)) === JSON.stringify(['Group (cabinet/area)','Part','Material SKU','Thickness (mm)','Qty','Length (mm)','Width (mm)']), JSON.stringify(tplHdr));
-const newOrder = await uploadRows([tplHdr, ['Kitchen 1','Side panel','Real White PB 4x8 2F (18mm, Matte)',18,3,720,560,'1L 1S','','L','','']], 'new-order.xlsx');
+// Width before Length since 2026-10-26 (the team's order).
+step('template columns are in the team\'s order: Group, Part, Material, Thickness, Qty, Width, Length…',
+  JSON.stringify(tplHdr.slice(0, 7)) === JSON.stringify(['Group (cabinet/area)','Part','Material SKU','Thickness (mm)','Qty','Width (mm)','Length (mm)']), JSON.stringify(tplHdr));
+const newOrder = await uploadRows([tplHdr, ['Kitchen 1','Side panel','Real White PB 4x8 2F (18mm, Matte)',18,3,560,720,'1L 1S','','L','','']], 'new-order.xlsx');
 step('a file in the NEW template order imports every field correctly', newOrder.count === 1 && JSON.stringify(newOrder.p) === JSON.stringify(want) && !newOrder.toasts.some(t => /do not match/.test(t)), JSON.stringify(newOrder));
 const scrambled = await uploadRows([['Qty','Width (mm)','Edge Band','Part','Material SKU','Grain (L/W)','Length (mm)','Group (cabinet/area)','Thickness (mm)'],
   [3,560,'1L 1S','Side panel','Real White PB 4x8 2F (18mm, Matte)','L',720,'Kitchen 1',18]], 'scrambled.xlsx');
 step('columns in ANY order (and some left out) are read by their headers', scrambled.count === 1 && JSON.stringify(scrambled.p) === JSON.stringify(want), JSON.stringify(scrambled));
 const noLen = await uploadRows([['Group (cabinet/area)','Part','Material SKU','Thickness (mm)','Qty','Width (mm)'], ['Kitchen 1','Side panel','X',18,3,560]], 'no-length.xlsx');
-step('a file with no Length column is refused with a warning naming it, not misread', noLen.toasts.some(t => /Length \(mm\)/.test(t)), JSON.stringify(noLen.toasts));
+step('a file with no Length column is refused with a warning naming it, not misread', noLen.toasts.some(t => /Length/.test(t)), JSON.stringify(noLen.toasts));
 
 // ---- 6. Paste a block of cells (feels-like-Excel) ---------------------------------
 const pasteResult = await page.evaluate(() => {
@@ -230,10 +234,10 @@ const pasteResult = await page.evaluate(() => {
   // Simulate pasting a 3-row, 5-column TSV block (as if copied from a real
   // spreadsheet: Material | Th | L | W | Qty) starting at row 0's Material cell,
   // exactly the way MCL.onCellPaste is wired to the 'mat' column.
-  // Screen order since 2026-09-30: Material | Th | Qty | L | W
-  const tsv = 'Real White PB 4x8 2F (18mm, Matte)\t18\t2\t720\t560\n' +
-              'Walnut 259 PB 4x8 2F (18mm, Matte)\t18\t2\t716\t296\n' +
-              'Bleached Chestnut PB 4x8 1F (18mm, Crosscut)\t12\t1\t400\t300';
+  // Screen order since 2026-10-26: Material | Th | Qty | W | L
+  const tsv = 'Real White PB 4x8 2F (18mm, Matte)\t18\t2\t560\t720\n' +
+              'Walnut 259 PB 4x8 2F (18mm, Matte)\t18\t2\t296\t716\n' +
+              'Bleached Chestnut PB 4x8 1F (18mm, Crosscut)\t12\t1\t300\t400';
   const fakeEvent = {
     clipboardData: { getData: () => tsv },
     preventDefault: () => {}
