@@ -4206,7 +4206,7 @@ const PROFILES = {
           const saved = { qClientSupplyMat: w.qClientSupplyMat, qClientMatSvcExcl: w.qClientMatSvcExcl,
                            qClientMatMultOverride: w.qClientMatMultOverride };
           try {
-            w.qClientSupplyMat = true;
+            w.qClientSupplyMat = true; w.qCmSplit = null;   /* a quotation made before the split: old rule */
             w.qClientMatMultOverride = 1.2;   // deterministic multiplier, independent of CF defaults
             w.qClientMatSvcExcl = {};
             const rowA = { name: 'Edgebanding', qty: 10, price: 15 };   // client-supplied EBT
@@ -4225,6 +4225,120 @@ const PROFILES = {
           }
         }, { idsDiffer: true, idStableOnRepeat: true, bothUpliftedByDefault: true,
              rowAStillUplifted: true, rowBNoLongerUplifted: true });
+      /* Rommel, 2026-12-19: on a NEW quotation the client-supplied add-on is charged only on the
+         quantity done on client material (cmQty). Blank = no add-on. Quotations made before this
+         (qCmSplit null) and quotations with the split switched off (false) keep the old rule. */
+      if (typeof window._cmSplitOn === 'function')
+        check('client-supplied split: add-on only on the client-material quantity; old quotations unchanged', () => {
+          const w = window;
+          const saved = { a: w.qClientSupplyMat, b: w.qCmSplit, c: w.qClientMatSvcExcl, d: w.qClientMatMultOverride };
+          const r2 = v => Math.round(v * 10000) / 10000;
+          try {
+            w.qClientSupplyMat = true; w.qClientMatMultOverride = 1.2; w.qClientMatSvcExcl = {};
+            const part = { qty: 100, price: 10, cmQty: 60 }, blank = { qty: 100, price: 10 }, over = { qty: 50, price: 10, cmQty: 80 }, zero = { qty: 10, price: 10, cmQty: 0 };
+            w.qCmSplit = true;
+            const split = [r2(w.clientMatMultFor(part)), w.clientMatMultFor(blank), w.clientMatMultFor(over), w.clientMatMultFor(zero),
+                           Math.round(100 * 10 * w.clientMatMultFor(part) * 100) / 100];
+            w.qCmSplit = null;  const old = [w.clientMatMultFor(part), w.clientMatMultFor(blank)];
+            w.qCmSplit = false; const off = [w.clientMatMultFor(part), w.clientMatMultFor(blank)];
+            w.qCmSplit = true; w.qClientSupplyMat = false; const toggleOff = [w.clientMatMultFor(part), w.clientMatMultFor(blank)];
+            return { split, old, off, toggleOff };
+          } finally {
+            w.qClientSupplyMat = saved.a; w.qCmSplit = saved.b; w.qClientMatSvcExcl = saved.c; w.qClientMatMultOverride = saved.d;
+          }
+        }, { split: [1.12, 1, 1.2, 1, 1120], old: [1.2, 1.2], off: [1.2, 1.2], toggleOff: [1, 1] });
+      if (typeof window._cmSplitOn === 'function')
+        check('client-supplied split: new quotation starts ON, saved state keeps it, an older save opens with the old rule', () => {
+          const w = window, out = {};
+          w.initQuotation();
+          out.newOn = w.qCmSplit; out.newPrint = w.qCmPrint;
+          w.qCmPrint = 'one';
+          const st = JSON.parse(JSON.stringify(w.getFullQuotationState())), sn = w.captureQuotationSnapshot();
+          out.saved = [st.cmSplit, st.cmPrint, sn.cmSplit, sn.cmPrint];
+          const old = JSON.parse(JSON.stringify(st)); delete old.cmSplit; delete old.cmPrint;
+          w.restoreFullQuotationState(old); out.reopenOld = [w.qCmSplit, w.qCmPrint];
+          w.restoreFullQuotationState(JSON.parse(JSON.stringify(st))); out.reopenNew = [w.qCmSplit, w.qCmPrint];
+          w.initQuotation();
+          return out;
+        }, { newOn: true, newPrint: 'two', saved: [true, 'one', true, 'one'], reopenOld: [null, 'two'], reopenNew: [true, 'one'] });
+      if (typeof window._cmSplitOn === 'function')
+        check('client-supplied split: the quotation total moves only by the add-on on the client part', () => {
+          const w = window, $ = id => document.getElementById(id), out = {};
+          const keep = w.SERVICES;
+          try {
+            w.initQuotation();
+            $('cl-name').value = 'Split Test'; $('cl-service').value = 'Fabrication only'; w.onServiceChange();
+            w.qFabMode = 'services';
+            w.SERVICES = [{ name: 'Split Test Service', price: 100, unit: 'lm' }];
+            w.qAreas[0].svcItems = [{ svcIdx: 0, qty: 10 }];
+            w.qAreas[0].matItems = []; w.qAreas[0].hwItems = [];
+            const g = () => { w.recalc(); return Math.round(w._pCalc.grand * 100) / 100; };
+            w.qClientSupplyMat = false; out.noClientMat = g();
+            w.qClientSupplyMat = true; w.qClientMatMultOverride = 1.2; w.qClientMatSvcExcl = {};
+            w.qCmSplit = null; out.oldRule = g();
+            w.qCmSplit = false; out.switchedOff = g();
+            w.qCmSplit = true; out.blank = g();
+            w.qAreas[0].svcItems[0].cmQty = 10; out.allClient = g();
+            w.qAreas[0].svcItems[0].cmQty = 5; out.half = g();
+            return { blankEqualsNoClientMat: out.blank === out.noClientMat, allEqualsOldRule: out.allClient === out.oldRule,
+                     switchedOffEqualsOldRule: out.switchedOff === out.oldRule,
+                     halfBetween: out.half > out.blank && out.half < out.allClient,
+                     halfIsMidpoint: Math.abs((out.half - out.blank) - (out.allClient - out.half)) < 0.02 };
+          } finally { w.SERVICES = keep; w.initQuotation(); }
+        }, { blankEqualsNoClientMat: true, allEqualsOldRule: true, switchedOffEqualsOldRule: true, halfBetween: true, halfIsMidpoint: true });
+      if (typeof window._cmSplitOn === 'function' && typeof window.buildItemizedPrintRows === 'function')
+        check('client-supplied split: itemized printout shows two lines that add up, or one line when chosen', () => {
+          const w = window;
+          const saved = { qAreas: w.qAreas, qFabMode: w.qFabMode, SERVICES: w.SERVICES, a: w.qClientSupplyMat, b: w.qCmSplit, c: w.qCmPrint, d: w.qClientMatMultOverride, e: w.qClientMatSvcExcl };
+          try {
+            w.qFabMode = 'services';
+            w.SERVICES = [{ name: 'Cutting X', price: 10, unit: 'lm' }];
+            w.qAreas = [{ name: 'Area X', items: [], svcItems: [{ svcIdx: 0, qty: 100, cmQty: 60 }], matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+            w.qClientSupplyMat = true; w.qClientMatMultOverride = 1.2; w.qClientMatSvcExcl = {}; w.qCmSplit = true;
+            const pC = { ni: false, rates: { fabCont: 0, fabBuf: 0, outCont: 0, outBuf: 0, outMarkup: 0 } };
+            w.qCmPrint = 'two'; const two = w.buildItemizedPrintRows(1120, pC);
+            w.qCmPrint = 'one'; const one = w.buildItemizedPrintRows(1120, pC);
+            w.qCmSplit = null; const old = w.buildItemizedPrintRows(1200, pC);
+            return {
+              twoClientRow: /Cutting X \(Client-supplied material\)<\/td><td[^>]*>60<\/td>[\s\S]*?12\.00[\s\S]*?720\.00/.test(two),
+              twoOwnRow: /Cutting X<\/td><td[^>]*>40<\/td>[\s\S]*?10\.00[\s\S]*?400\.00/.test(two),
+              twoTotal: /1,120\.00/.test(two),
+              oneLine: /1,120\.00/.test(one) && !/720\.00/.test(one) && (one.match(/Cutting X/g) || []).length === 1,
+              oldUnchanged: /1,200\.00/.test(old) && (old.match(/Cutting X/g) || []).length === 1
+            };
+          } finally {
+            w.qAreas = saved.qAreas; w.qFabMode = saved.qFabMode; w.SERVICES = saved.SERVICES; w.qClientSupplyMat = saved.a;
+            w.qCmSplit = saved.b; w.qCmPrint = saved.c; w.qClientMatMultOverride = saved.d; w.qClientMatSvcExcl = saved.e;
+          }
+        }, { twoClientRow: true, twoOwnRow: true, twoTotal: true, oneLine: true, oldUnchanged: true });
+      if (typeof window._svcClientShare === 'function' && typeof window._cutListToAnalysis === 'function')
+        check('client-supplied split: a Client\'s board row on the cutting list gives its services\' share, and reflect carries it', () => {
+          const w = window;
+          const r = w._cutListToAnalysis({ grain: 'L', hardware: [], hpl: [], panels: [
+            { group: 'K', part: 'Side', mat: 'Real White PB 4x8 2F (18mm, Matte)', L: 1000, W: 500, th: 18, qty: 1, ebt: '', svcs: [], remarks: '', cs: true },
+            { group: 'K', part: 'Side', mat: 'Real White PB 4x8 2F (18mm, Matte)', L: 1000, W: 500, th: 18, qty: 3, ebt: '', svcs: [], remarks: '' }] });
+          const flags = r.components.map(c => !!c.clientBoard);
+          const own = { svc: w.prodComputeServices(r.components, [], []), holes: [] };
+          const sh = w._svcClientShare(r, own);
+          let full = 0, cli = 0; Object.keys(sh.full).forEach(k => { if (/^cut/.test(k)) { full += sh.full[k]; cli += sh.client[k] || 0; } });
+          const noClient = w._svcClientShare({ components: r.components.map(c => Object.assign({}, c, { clientBoard: false })) }, own);
+          const reflectCarries = /if\(sv\.cmShare>0\) _nsi\.cmQty=/.test(w._prodReflectFill.toString());
+          return { flags, cuttingShare: Math.round(cli / full * 100) / 100, noClient, reflectCarries };
+        }, { flags: [true, false], cuttingShare: 0.25, noClient: null, reflectCarries: true });
+      if (typeof window._buildCostReportSnapshot === 'function' && typeof window._cmAddOnBase === 'function')
+        check('client-supplied split: the Cost Report states the add-on in the price', () => {
+          const w = window;
+          const saved = { qAreas: w.qAreas, qFabMode: w.qFabMode, SERVICES: w.SERVICES, a: w.qClientSupplyMat, b: w.qCmSplit, d: w.qClientMatMultOverride };
+          try {
+            w.qFabMode = 'services'; w.SERVICES = [{ name: 'Cutting X', price: 10, unit: 'lm' }];
+            w.qAreas = [{ name: 'A', items: [], svcItems: [{ svcIdx: 0, qty: 100, cmQty: 60 }], matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
+            w.qClientSupplyMat = true; w.qClientMatMultOverride = 1.2;
+            w.qCmSplit = true; const split = Math.round(w._cmAddOnBase());
+            w.qCmSplit = null; const old = Math.round(w._cmAddOnBase());
+            const note = w._crCmNote({ cmAddOn: 120, cmSplit: true });
+            return { split, old, note: /client-supplied material add-on/.test(note) && /only on the quantity done on client material/.test(note), none: w._crCmNote({ cmAddOn: 0 }) };
+          } finally { w.qAreas = saved.qAreas; w.qFabMode = saved.qFabMode; w.SERVICES = saved.SERVICES; w.qClientSupplyMat = saved.a; w.qCmSplit = saved.b; w.qClientMatMultOverride = saved.d; }
+        }, { split: 120, old: 200, note: true, none: '' });
       /* Rommel, 2026-08-25 (follow-up): the checkbox alone didn't say which line the uplift was
          on at a glance. "(Client-supplied material)" is now appended to the service NAME on the
          printout -- By area mode's per-line scope text and the itemized Services/Materials/
@@ -4245,7 +4359,7 @@ const PROFILES = {
             w.qAreas = [{ name: 'Area 1', items: [], bomItems: [], svcItems: [rowA, rowB],
                           matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
             w.qFabMode = 'services';
-            w.qClientSupplyMat = true;
+            w.qClientSupplyMat = true; w.qCmSplit = null;   /* a quotation made before the split: old rule */
             w.qClientMatMultOverride = 1.2;
             w.qClientMatSvcExcl = {};
             const idB = w._svcUplId(rowB);
@@ -4272,7 +4386,7 @@ const PROFILES = {
             w.qAreas = [{ name: 'Area 1', items: [], bomItems: [], svcItems: [rowA, rowB],
                           matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
             w.qFabMode = 'services';
-            w.qClientSupplyMat = true;
+            w.qClientSupplyMat = true; w.qCmSplit = null;   /* a quotation made before the split: old rule */
             w.qClientMatMultOverride = 1.2;
             w.qClientMatSvcExcl = {};
             const idB = w._svcUplId(rowB);
@@ -4389,7 +4503,7 @@ const PROFILES = {
                           svcItems: [{ svcIdx: 0, qty: 10, price: 16.5 }, { svcIdx: 0, qty: 6, price: 16.5 }],
                           matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
             w.qFabMode = 'services';
-            w.qClientSupplyMat = true;
+            w.qClientSupplyMat = true; w.qCmSplit = null;   /* a quotation made before the split: old rule */
             w.qClientMatMultOverride = 1.2;
             w.qClientMatSvcExcl = {};
             w.renderClientMatSection();
@@ -4432,7 +4546,7 @@ const PROFILES = {
                           svcItems: [{ svcIdx: 0, qty: 10, price: 16.5 }],
                           matItems: [], hwItems: [], outsourceMaterials: [], outsourceHardware: [] }];
             w.qFabMode = 'services';
-            w.qClientSupplyMat = true;
+            w.qClientSupplyMat = true; w.qCmSplit = null;   /* a quotation made before the split: old rule */
             w.qClientMatSvcExcl = {};
             w.renderFQItems();
             const wrap = document.getElementById('fq-items-wrap').innerHTML;

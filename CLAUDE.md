@@ -15630,3 +15630,24 @@ choices: stored in **Google Drive only** (not Supabase), **one folder per quotat
   (`tools/sim_trn28.mjs`), smoke check. Commits: Modcraft `a31584e`, PMES `6aa1582`, KEYSTONE `deb775e`.
 - ⚠ Not yet run against real Google Drive (only stubbed). First real upload is the test.
 - ⚠ Production staff need **view access to the Modcraft Quotations Drive folder** to open the files (Rommel to set).
+
+## What was changed on 2026-12-19 (session 2 — client-supplied add-on split by material)
+Rommel: lessen the ×1.20 add-on on jobs where the client brings only some of the material.
+Impact simulated first on real data: 44 mixed quotations since September, typical drop about 3% of the quotation (2–8%), about ₱55–85k over all 44.
+- **New quotations only** (`qCmSplit`: null = made before, old Uplift-tick rule; true = split, set by `initQuotation`;
+  false = switched off in the card). State `cmSplit`/`cmPrint`, also in option snapshots (absent = keep current).
+- Each service line (cutting-list `svcItems` and BOM cabinet `services`) has `cmQty` = quantity done on client material.
+  `clientMatMultFor(item)` returns ONE blended multiplier `1+(m-1)·min(1,cmQty/qty)`, so every price, margin, discount and
+  report path is unchanged. **Blank / 0 = no add-on** (Rommel's rule). The Uplift tick is ignored while the split is on.
+- UI: "Client qty" box replaces the Uplift tick on each service line (`.cm-qty`, BOM via `onBOMRowChange(...,'cmQty')`);
+  card (`_cmSplitCtlHtml`): Split on/off, Printout Two lines / One line (`qCmPrint`), All on client material / Clear all.
+- Printout: By area and Services, Materials & Hardware print a split line as two lines (client part at the rate with the
+  add-on, our part at the plain rate; the plain row takes rounding and minimum charge). By cabinet type and Lump sum unchanged.
+- Cutting list: "Client's board" tick per panel row (`p.cs` → `clientBoard` on the component, so the board is not priced and
+  goes to Customer-Supplied Materials). `prodBuildSummary` tags service rows (`_ck`) and `_svcClientShare` sets `cmShare` from
+  the pieces on client boards (HPL builds with Client supplies: whole lamination line); Reflect writes `cmQty`.
+  Not in the Excel template upload, and not on the MSSI website cutting list.
+- Cost Report: snapshot `cmAddOn` (`_cmAddOnBase`, peso add-on before markups) + `cmSplit`; stated under Fabrication (`_crCmNote`).
+- Tests: 6 new smoke checks; the 5 older client-supplied checks now set `qCmSplit=null` (old rule). Old vs new build on 75 real
+  saved quotations: totals (both stages) and By area / itemized printouts identical. On the 45 client-supplied ones, filling
+  Client qty on the lines that were ticked gives exactly the old price. Training scenario 29 (`tools/sim_trn29.mjs`, 3/3).
