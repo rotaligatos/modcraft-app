@@ -15608,3 +15608,24 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - **Modcraft converter** (`f71f737`): any per-metre service sent by the website with its edge or mm ("Lipping (L)",
   "Groove (Backing) (W)") is priced from the panel; before, only grooving/routing/taper/manual banding were.
 - "Handgrab Intallation" is the price list's own spelling; fixing it there means updating the website lists and templates.
+
+## What was changed on 2026-12-19 (session 3 — files attached to a quotation)
+Team request: attach drawings, photos, PDFs to a quotation for everyone's reference and for production. Rommel's
+choices: stored in **Google Drive only** (not Supabase), **one folder per quotation** with the team's files in an
+**Attachments** sub-folder (Modcraft Quotations › <serial> › Attachments).
+- **Files card** (`#q-files-card`) on both stages, moved with the Activity log (`_placeFilesCard`, called from
+  `_placeActivityCard`; in `Q_RAIL_CARDS`). Add after the first save (keyed by `_serialRoot`, so options and revisions
+  share one set); stays addable when locked (`_qfRender` runs after `updateLockUI`'s sweep). 25 MB per file.
+- Upload: `_qfAttachFolder` (finds/creates Attachments) + `_qfDriveUpload` = Drive **resumable** upload (simple
+  multipart takes only 5 MB). Drive file name `<serial> — <original name>`.
+- **Supabase `quotation_files`** (`supabase_quotation_files.sql`): record only (drive_id, name, label, size,
+  for_production, added_by, removed_*). Read: `app_is_internal()` (Modcraft, PMES, KEYSTONE staff). Add: Modcraft
+  users as themselves. Trigger `quotation_files_guard`: only label / For production / removal change; remove = the
+  adder on the same PH day, else role Admin; restore = Admin; no delete. Tested by impersonation.
+- **For production**: listed on the Job Order printout (`_joDocHtml`, read live, not stored in the JO), in PMES
+  (`officeFiles` / `renderOfficeFiles` in process-jo.js: job Overview + each process JO), and in KEYSTONE View
+  quotation (`qvOfficeFiles`). Never on the client printout.
+- Training: files stay in the browser (`_qfTrn`). What's new `2026-12-19-quote-files`, Lami guide line, scenario 28
+  (`tools/sim_trn28.mjs`), smoke check. Commits: Modcraft `a31584e`, PMES `6aa1582`, KEYSTONE `deb775e`.
+- ⚠ Not yet run against real Google Drive (only stubbed). First real upload is the test.
+- ⚠ Production staff need **view access to the Modcraft Quotations Drive folder** to open the files (Rommel to set).
