@@ -9701,6 +9701,14 @@ const PROFILES = {
       ok=ok&&_scParse('Routering (Special Cut) \u00d7 0.24 lm')===null&&_scBase('Routering (Special Cut) \u00d7 R25(4) cut/pc')==='Routering (Special Cut)';
       return ok&&/<svg/.test(_scPieceSvg(1200,600,r,{print:true}))&&!/var\(/.test(_scPieceSvg(1200,600,r,{print:true}));
     }, true);
+    check('a services cell keeps price-list names that contain "/" or ","', function(){
+      var keep=window.SERVICES; window.SERVICES=[{name:'Routered Handgrab / Finger handgrab'},{name:'Boring 15mm, 10mm, 8mm dia (Minifix)'},{name:'Handgrab Groove'}];
+      try{
+        var a=MCL._splitServicesText('Routered Handgrab / Finger handgrab, Boring 15mm, 10mm, 8mm dia (Minifix) x 8 holes; Handgrab Groove');
+        var b=MCL._splitServicesText('Sanding / Trimming');
+        return JSON.stringify([a,b]);
+      } finally { window.SERVICES=keep; }
+    }, JSON.stringify([['Routered Handgrab / Finger handgrab','Boring 15mm, 10mm, 8mm dia (Minifix) x 8 holes','Handgrab Groove'],['Sanding','Trimming']]));
 return out;
     }
   },

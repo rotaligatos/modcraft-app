@@ -24,17 +24,11 @@ BAND_FILL = PatternFill('solid', fgColor=BAND)
 PARTS = ['Side panel', 'Top panel', 'Bottom panel', 'Top rail', 'Back panel', 'Fixed shelf', 'Adjustable shelf',
          'Partition', 'Door', 'Drawer front', 'Drawer side', 'Drawer back', 'Drawer bottom', 'Filler', 'Toe kick',
          'Worktop', 'Other']
-SERVICES = [('Boring 5mm (Pegs)', 'per hole'), ('Boring 8 - 9mm  (Glider)', 'per hole'),
-            ('Boring 15mm, 10mm, 8mm dia (Minifix)', 'per hole'), ('Boring 35mm (Hinges)', 'per hole'),
-            ('Boring 35mm (Grommet)', 'per hole'), ('Boring 59mm (Grommet)', 'per hole'), ('Boring (Drawer lock)', 'per hole'),
-            ('Grooving (3mm width melamine)', 'per lm'), ('Grooving (3mm width compact lam)', 'per lm'),
-            ('Router Grooving', 'per lm'), ('Sliding Door Grooving', 'per lm'), ('Handgrab Groove', 'per lm'),
-            ('Flush Handle Groove', 'per piece'), ('Routered Handgrab / Finger handgrab', 'per piece'),
-            ('Routering (Special Cut)', 'per lm'), ('Manual Edgebanding EVA', 'per lm'),
-            ('Manual Edgebanding EVA Transparent', 'per lm'), ('Handgrab tapering', 'per lm'),
-            ('Handgrab Intallation', 'per piece'), ('Sanding', 'per lm'), ('Trimming', 'per lm'),
-            ('Glueing Services', 'per lm'), ('Putty / Painting Job', 'per piece'), ('Doorframe', 'per piece'),
-            ('Board Assembly', 'per sq.m'), ('Mirror Assembly', 'per sq.m'), ('Sorting Charge', 'per piece')]
+# The services dropdown: tools/cutlist_services.json = the live price list (price_services) without cutting,
+# edge banding, HPL lamination, cutting list preparation and minimum charges (all computed from the rows).
+# Refresh it from the price list when services are added or renamed, then run this script again.
+import json, os
+SERVICES = sorted([tuple(x) for x in json.load(open(os.path.join(os.path.dirname(__file__), 'cutlist_services.json'), encoding='utf-8'))], key=lambda x: x[0].lower())
 EDGE = [('1L', 'one long edge'), ('2L', 'both long edges'), ('1S', 'one short edge'), ('2S', 'both short edges'),
         ('1L 1S', 'one long + one short'), ('2L 1S', 'both long + one short'), ('1L 2S', 'one long + both short'),
         ('4S', 'all round'), ('(blank)', 'no banding')]
@@ -94,7 +88,7 @@ steps = [
     ('2', 'Material', 'Type the Modcraft catalogue name, e.g. Bleached Chestnut PB 4x8 1F (18mm, Crosscut). A name the catalogue does not know still comes through and is flagged for checking.'),
     ('3', 'Edge Band', 'Pick the code from the dropdown (see the table below). Leave blank for no banding.'),
     ('4', 'Grain', 'L = along the length, W = along the width, N = no grain (plain colour, may be turned). Blank = the job setting.'),
-    ('5', 'Services', 'Extra work only, e.g. boring or grooving. Do NOT add cutting or edge banding: they are computed. Special cut, grooving and tapering sides are completed on screen after upload.'),
+    ('5', 'Services', 'Extra work only, e.g. boring or grooving — see Services below. Do NOT add cutting or edge banding: they are computed.'),
     ('6', 'Grey columns', 'Area (m²) and the Summary tab compute themselves. Do not type in them.'),
     ('7', 'Rows and columns', 'Add as many rows as you need. Do not rename the column headings.'),
 ]
@@ -108,6 +102,23 @@ for n, t, d in steps:
     how.row_dimensions[r].height = 22
     r += 1
 r += 1
+how.cell(row=r, column=2, value='Services (column K)').font = Font(bold=True, size=12, color=NAVY)
+svc_help = [
+    ('Pick from the list', 'The dropdown lists every service in the price list that you may need to add. Cutting and edge banding are not there: they are computed from the size and edge code.'),
+    ('Several on one part', 'Type them in one cell, separated by commas, e.g.  Boring 35mm (Hinges) x 4 holes, Handgrab Groove'),
+    ('Boring', 'Add the number of holes on ONE piece after the name, e.g.  Boring 35mm (Hinges) x 4 holes'),
+    ('Grooving, tapering, special cut', 'Just pick the service. After upload, Modcraft asks where the groove or taper runs, or what is cut, and computes the metres.'),
+    ('Other services', 'Just pick the service. Modcraft asks for the quantity after upload if it needs one.'),
+]
+for t, d in svc_help:
+    r += 1
+    a = how.cell(row=r, column=2, value=t)
+    a.font, a.alignment = Font(bold=True, color=NAVY), Alignment(vertical='center')
+    c = how.cell(row=r, column=4, value=d)
+    c.alignment = Alignment(wrap_text=True, vertical='center')
+    how.merge_cells(start_row=r, start_column=4, end_row=r, end_column=13)
+    how.row_dimensions[r].height = 22
+r += 2
 how.cell(row=r, column=2, value='Example rows').font = Font(bold=True, size=12, color=NAVY)
 r += 1
 ex_hdr = ['Group (cabinet/area)', 'Part', 'Material SKU', 'Thickness (mm)', 'Qty', 'Width (mm)', 'Length (mm)',
