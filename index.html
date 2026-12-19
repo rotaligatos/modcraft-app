@@ -23949,7 +23949,7 @@ function _svcCountKind(name){
   if(/^(sqm|m2)$/.test(u)) return 'sqm';
   return 'total';
 }
-var SVC_KIND_UNIT={hole:'holes/panel',pc:'pc/panel',lm:'lm total',sqm:'sqm total',total:'total for this row'};
+var SVC_KIND_UNIT={hole:'holes/panel',pc:'pc/panel',lm:'lm total',sqm:'sqm total',total:'total for this row',sc:'lm total for the whole row'};
 // The quantity written on a service: "Sanding × 4 lm" -> {base:'Sanding', n:4, u:'lm'}; n null = none.
 var SVC_QTY_RE=/\s*[x\u00d7]\s*(\d+(?:\.\d+)?|\.\d+)\s*(holes?|pcs?|pieces?|lm|sqm|total)\s*$/i;
 function _svcQtyOf(chip){
@@ -24039,6 +24039,172 @@ function _grvCalc(o){
   } else r.why=o.taper?'pick the tapered side':'pick where the groove runs';
   r.lm=Math.round(r.lm*1000)/1000;
   return r;
+}
+// SPECIAL CUT computes from what is cut on ONE piece (Rommel, 2026-12-19). The box took a typed total
+// for the whole row and staff typed one piece, or less: 16 table tops with R25 corners went out at
+// 0.24 m (QT-W00000508). A chip now lists the cuts: "\u00d7 R25(4)+C100x50(2)+E300x80(1)+O400x200(1)+X0.3 cut/pc".
+// R = rounded corners (radius, how many) · C = notch at a corner (width x depth) · E = notch along an
+// edge (width x depth) · O = opening inside the panel (width x height) · X = any other shape, metres.
+// The metres are the router's path for ONE piece, times the quantity. An older "\u00d7 N lm" stays the
+// row's total.
+var SC_RE=/\s+\u00d7\s+([^\u00d7]*?)\s*cut\s*\/\s*pc\s*$/i;
+var SC_KINDS={
+  R:{name:'Rounded corners',short:'rounded corners',a:'R',b:'',how:'Radius and how many corners',path:'the curve of each corner (R \u00d7 1.57)'},
+  C:{name:'Notch at a corner',short:'corner notches',a:'Width',b:'Depth',how:'Width \u00d7 depth, how many',path:'width + depth'},
+  E:{name:'Notch along an edge',short:'edge notches',a:'Width',b:'Depth',how:'Width \u00d7 depth, how many',path:'depth + width + depth'},
+  O:{name:'Opening inside the panel',short:'openings',a:'Width',b:'Height',how:'Width \u00d7 height, how many',path:'the full outline of the opening'},
+  X:{name:'Other shape',short:'other cut',a:'m',b:'',how:'Metres for ONE piece, from the drawing',path:'the length from the drawing'}
+};
+var SC_HELP='Describe what the router cuts on ONE piece. The panel saw already cuts the overall rectangle (normal cutting); special cut is only what it cannot do. '
+  +'Rounded corners: radius and how many corners. Notch at a corner and notch along an edge: width and depth. Opening inside the panel (a sink cut-out): width and height. '
+  +'Anything else: Other shape, with the metres from the drawing. A piece can have several. The app adds them up and multiplies by the quantity.';
+function _isScName(n){ return /special\s*cut|irregular/i.test(n||'')&&!_isMinChargeName(n); }
+function _scBase(s){ return String(s||'').replace(SC_RE,'').replace(/\s*[x\u00d7]\s*[\d.]+\s*lm\s*$/i,'').trim(); }
+// One cut in mm, or null when it is not complete yet.
+function _scItemMm(it){
+  if(it.k==='X') return it.a>0?it.a*1000:null;
+  if(!(it.n>0)) return null;
+  if(it.k==='R') return it.a>0?it.a*Math.PI/2:null;
+  if(!(it.a>0&&it.b>0)) return null;
+  return it.k==='C'?it.a+it.b:it.k==='E'?it.a+2*it.b:2*(it.a+it.b);
+}
+function _scItemWhy(it){
+  var k=SC_KINDS[it.k];
+  if(it.k==='X') return 'type the metres of the other cut';
+  if(it.k==='R') return it.a>0?'how many corners are R'+it.a+'?':'type the radius (R) of the corners';
+  if(!(it.a>0&&it.b>0)) return 'type the '+k.a.toLowerCase()+' and '+k.b.toLowerCase()+' of the '+k.short;
+  return 'how many '+k.short+' on one piece?';
+}
+// {base, items:[{k,a,b,n}], lm (per piece), why} of a special cut chip in the new form; null otherwise.
+function _scParse(s){
+  var t=String(s||''), m=t.match(SC_RE); if(!m||!_isScName(t)) return null;
+  var r={base:_scBase(t),items:[],lm:0,why:''};
+  m[1].split('+').forEach(function(tk){
+    tk=tk.trim(); if(!tk) return;
+    var c=tk.match(/^([RCEO])([\d.]*)(?:x([\d.]*))?\((\d*)\)$/i), x=tk.match(/^X?([\d.]*)$/i);
+    if(c) r.items.push({k:c[1].toUpperCase(),a:+c[2]||0,b:+c[3]||0,n:+c[4]||0});
+    else if(x) r.items.push({k:'X',a:+x[1]||0,b:0,n:1});
+  });
+  var mm=0;
+  r.items.forEach(function(it){ var v=_scItemMm(it); if(v===null){ if(!r.why) r.why=_scItemWhy(it); } else mm+=it.k==='X'?v:v*it.n; });
+  r.lm=Math.round(mm)/1000;
+  if(!r.items.length) r.why='add what is cut on one piece';
+  return r;
+}
+function _scText(items){
+  return ' \u00d7 '+(items||[]).map(function(it){
+    if(it.k==='X') return 'X'+(it.a||'');
+    return it.k+(it.a||'')+(it.k==='R'?'':'x'+(it.b||''))+'('+(it.n||'')+')';
+  }).join('+')+' cut/pc';
+}
+// The words production reads on the Job Order and in PMES.
+function _scDesc(r){
+  return (r&&r.items||[]).map(function(it){
+    if(it.k==='R') return 'rounded corners R'+it.a+' \u00d7'+it.n;
+    if(it.k==='C') return 'corner notch '+it.a+' \u00d7 '+it.b+(it.n>1?' \u00d7'+it.n:'');
+    if(it.k==='E') return 'edge notch '+it.a+' \u00d7 '+it.b+(it.n>1?' \u00d7'+it.n:'');
+    if(it.k==='O') return 'opening '+it.a+' \u00d7 '+it.b+(it.n>1?' \u00d7'+it.n:'');
+    return 'other shape '+it.a+' m';
+  }).join(' + ');
+}
+// Something that cannot be right for this piece. '' = fine.
+function _scCheck(r,L,W){
+  if(!r) return '';
+  var big=Math.max(+L||0,+W||0), small=Math.min(+L||0,+W||0), corners=0, it;
+  for(var i=0;i<r.items.length;i++){
+    it=r.items[i];
+    if(it.k==='R'||it.k==='C') corners+=it.n||0;
+    if(it.k==='R'&&small>0&&it.a>small/2) return 'R'+it.a+' is bigger than half of this piece \u2014 check the radius';
+    if((it.k==='C'||it.k==='E')&&small>0&&(it.b>=small||it.a>=big)) return 'the '+SC_KINDS[it.k].short+' are bigger than the piece \u2014 check the sizes';
+    if(it.k==='O'&&small>0&&(Math.min(it.a,it.b)>=small||Math.max(it.a,it.b)>=big)) return 'the opening is as big as the piece \u2014 check its size';
+    if(it.k==='X'&&big>0&&it.a>2*(+L+ +W)/1000*1.5) return it.a+' m is longer than the outline of one piece \u2014 type the cut of ONE piece';
+  }
+  if(corners>4) return corners+' corners are rounded or notched, but a piece has 4';
+  return '';
+}
+// An older list's typed special cut total that is less than 0.1 m a piece. '' = looks right.
+function _scTypedLow(lm,q){
+  q=Math.max(1,+q||1);
+  return q>1&&lm>0&&lm/q<0.1?'only '+lm+' lm for '+q+' pieces ('+Math.round(lm/q*1000)+' mm each) \u2014 describe the cut of ONE piece instead':'';
+}
+// A sketch of ONE piece with its cuts in red. Long side across. o.print = fixed colours (Job Order).
+// Which corner is round or notched is not stated, so they are drawn top-left, top-right, bottom-right,
+// bottom-left in that order; notches along an edge sit on the top edge; openings in the middle.
+function _scPieceSvg(L,W,r,o){
+  o=o||{}; L=+L||0; W=+W||0; if(!(L>0&&W>0)||!r) return '';
+  var w=Math.max(L,W), h=Math.min(L,W), maxW=o.w||160, maxH=o.h||90, s=Math.min(maxW/w,maxH/h), pw=w*s, ph=h*s, pad=6;
+  var fill=o.print?'#eef0f3':'var(--bg,#eef0f3)', line=o.print?'#555':'var(--text2,#555)', red='#D85A30';
+  var lim=function(v,m){ return Math.max(1.5,Math.min(v*s,m)); }, f=function(v){ return Math.round(v*10)/10; };
+  var corner=[null,null,null,null], ci=0, edges=[], holes=[], other=0;
+  r.items.forEach(function(it){
+    if(it.k==='R'||it.k==='C'){ for(var n=0;n<(it.n||0)&&ci<4;n++) corner[ci++]=it; }
+    else if(it.k==='E'){ for(var m=0;m<Math.min(it.n||0,4);m++) edges.push(it); }
+    else if(it.k==='O'){ for(var q=0;q<Math.min(it.n||0,3);q++) holes.push(it); }
+    else other+=it.a||0;
+  });
+  var cs=function(it){ return it.k==='R'?{r:Math.min(Math.max(6,lim(it.a||0,Math.min(pw,ph)/2)),Math.min(pw,ph)/2.5)}:{a:lim(it.a||0,pw/2.2),b:lim(it.b||0,ph/2.2)}; };
+  var d='', red_d='', P=function(x,y){ return f(x+pad)+' '+f(y+pad); };
+  // top-left
+  var c0=corner[0]&&cs(corner[0]), c1=corner[1]&&cs(corner[1]), c2=corner[2]&&cs(corner[2]), c3=corner[3]&&cs(corner[3]);
+  if(c0&&c0.r){ d+='M'+P(0,c0.r)+' A'+f(c0.r)+' '+f(c0.r)+' 0 0 1 '+P(c0.r,0); red_d+='M'+P(0,c0.r)+' A'+f(c0.r)+' '+f(c0.r)+' 0 0 1 '+P(c0.r,0); }
+  else if(c0){ d+='M'+P(0,c0.b)+' L'+P(c0.a,c0.b)+' L'+P(c0.a,0); red_d+='M'+P(0,c0.b)+' L'+P(c0.a,c0.b)+' L'+P(c0.a,0); }
+  else d+='M'+P(0,0);
+  // notches along the top edge
+  edges.forEach(function(it,k){
+    var a=lim(it.a||0,pw/(edges.length+1)/1.4), b=lim(it.b||0,ph/2.2), cx=pw*(k+1)/(edges.length+1);
+    var seg=' L'+P(cx-a/2,0)+' L'+P(cx-a/2,b)+' L'+P(cx+a/2,b)+' L'+P(cx+a/2,0);
+    d+=seg; red_d+=' M'+P(cx-a/2,0)+seg.replace(/^ L[^L]*/,'');
+  });
+  // top-right
+  if(c1&&c1.r){ d+=' L'+P(pw-c1.r,0)+' A'+f(c1.r)+' '+f(c1.r)+' 0 0 1 '+P(pw,c1.r); red_d+=' M'+P(pw-c1.r,0)+' A'+f(c1.r)+' '+f(c1.r)+' 0 0 1 '+P(pw,c1.r); }
+  else if(c1){ d+=' L'+P(pw-c1.a,0)+' L'+P(pw-c1.a,c1.b)+' L'+P(pw,c1.b); red_d+=' M'+P(pw-c1.a,0)+' L'+P(pw-c1.a,c1.b)+' L'+P(pw,c1.b); }
+  else d+=' L'+P(pw,0);
+  // bottom-right
+  if(c2&&c2.r){ d+=' L'+P(pw,ph-c2.r)+' A'+f(c2.r)+' '+f(c2.r)+' 0 0 1 '+P(pw-c2.r,ph); red_d+=' M'+P(pw,ph-c2.r)+' A'+f(c2.r)+' '+f(c2.r)+' 0 0 1 '+P(pw-c2.r,ph); }
+  else if(c2){ d+=' L'+P(pw,ph-c2.b)+' L'+P(pw-c2.a,ph-c2.b)+' L'+P(pw-c2.a,ph); red_d+=' M'+P(pw,ph-c2.b)+' L'+P(pw-c2.a,ph-c2.b)+' L'+P(pw-c2.a,ph); }
+  else d+=' L'+P(pw,ph);
+  // bottom-left
+  if(c3&&c3.r){ d+=' L'+P(c3.r,ph)+' A'+f(c3.r)+' '+f(c3.r)+' 0 0 1 '+P(0,ph-c3.r); red_d+=' M'+P(c3.r,ph)+' A'+f(c3.r)+' '+f(c3.r)+' 0 0 1 '+P(0,ph-c3.r); }
+  else if(c3){ d+=' L'+P(c3.a,ph)+' L'+P(c3.a,ph-c3.b)+' L'+P(0,ph-c3.b); red_d+=' M'+P(c3.a,ph)+' L'+P(c3.a,ph-c3.b)+' L'+P(0,ph-c3.b); }
+  else d+=' L'+P(0,ph);
+  d+=' Z';
+  var holesSvg=holes.map(function(it,k){
+    var a=lim(it.a||0,pw/(holes.length+1)/1.3), b=lim(it.b||0,ph/1.8), cx=pw*(k+1)/(holes.length+1);
+    return '<rect x="'+f(cx-a/2+pad)+'" y="'+f(ph/2-b/2+pad)+'" width="'+f(a)+'" height="'+f(b)+'" fill="none" stroke="'+red+'" stroke-width="2"/>';
+  }).join('');
+  var tw=f(pw+2*pad), th=f(ph+2*pad);
+  var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+tw+'" height="'+th+'" viewBox="0 0 '+tw+' '+th+'" style="display:block">'
+    +'<path d="'+d+'" fill="'+fill+'" stroke="'+line+'" stroke-width="0.8"/>'
+    +(red_d?'<path d="'+red_d+'" fill="none" stroke="'+red+'" stroke-width="2"/>':'')+holesSvg+'</svg>';
+  return svg+(other>0?'<div style="font-size:10px;color:'+(o.print?'#555':'var(--text2)')+'">+ other shape '+other+' m (see drawing)</div>':'');
+}
+// The five kinds, drawn, for anyone choosing a cut (the cutting list's \u24d8, the analysis).
+function _scRefSvg(){
+  var red='#D85A30', pan=function(d){ return '<path d="'+d+'" fill="var(--bg,#eef0f3)" stroke="var(--text2,#555)" stroke-width="0.8"/>'; };
+  var cut=function(d){ return '<path d="'+d+'" fill="none" stroke="'+red+'" stroke-width="3"/>'; };
+  var lbl=function(x,t,s){ return '<text x="'+x+'" y="128" text-anchor="middle" font-size="13" font-weight="600" fill="currentColor">'+t+'</text><text x="'+x+'" y="145" text-anchor="middle" font-size="11" fill="currentColor" opacity=".7">'+s+'</text>'; };
+  return '<svg viewBox="0 0 680 160" width="100%" style="max-width:680px;color:var(--text)" role="img" aria-label="Five kinds of special cut">'
+    +pan('M20 30 H104 A14 14 0 0 1 118 44 V96 A14 14 0 0 1 104 110 H20 A14 14 0 0 1 6 96 V44 A14 14 0 0 1 20 30 Z')
+    +cut('M6 44 A14 14 0 0 1 20 30 M104 30 A14 14 0 0 1 118 44 M118 96 A14 14 0 0 1 104 110 M20 110 A14 14 0 0 1 6 96')
+    +lbl(62,'Rounded corners','R25 \u00d7 4 corners')
+    +pan('M146 30 H226 V60 H258 V110 H146 Z')+cut('M226 30 V60 H258')+lbl(202,'Corner notch','width \u00d7 depth')
+    +pan('M286 30 H326 V54 H366 V30 H398 V110 H286 Z')+cut('M326 30 V54 H366 V30')+lbl(342,'Edge notch','width \u00d7 depth')
+    +pan('M426 30 H538 V110 H426 Z')+'<rect x="458" y="52" width="48" height="36" fill="none" stroke="'+red+'" stroke-width="3"/>'+lbl(482,'Opening','width \u00d7 height')
+    +pan('M566 56 Q620 18 674 56 V110 H566 Z')+cut('M566 56 Q620 18 674 56')+lbl(620,'Other shape','metres from drawing')
+    +'</svg>';
+}
+function _scShowRef(){
+  var ov=el('ov-sc-ref');
+  if(!ov){ ov=document.createElement('div'); ov.className='overlay'; ov.id='ov-sc-ref'; document.body.appendChild(ov); }
+  ov.innerHTML='<div class="modal" style="max-width:740px"><div class="modal-head"><h3><i class="ti ti-shape"></i> Special cut \u2014 what is cut</h3>'
+    +'<button class="modal-close" onclick="closeModal(\'ov-sc-ref\')">\u00d7</button></div><div class="modal-body">'
+    +_scRefSvg()
+    +'<div style="font-size:12px;margin-top:10px;line-height:1.5">The red line is what the router cuts; its length is charged per metre. '+SC_HELP+'</div>'
+    +'<table style="width:100%;font-size:12px;margin-top:10px;border-collapse:collapse">'
+    +['R','C','E','O','X'].map(function(k){ var x=SC_KINDS[k]; return '<tr style="border-top:.5px solid var(--border)"><td style="padding:4px 0;font-weight:600">'+x.name+'</td><td>'+x.how+'</td><td style="color:var(--text2)">counts '+x.path+'</td></tr>'; }).join('')
+    +'</table><div style="font-size:12px;margin-top:8px;color:var(--text2)">Example: a vanity top with R25 on 2 corners, a 500 \u00d7 400 sink opening and a 100 \u00d7 50 wall notch = 0.08 + 1.80 + 0.15 = 2.03 m a piece.</div>'
+    +'</div><div class="modal-foot"><button class="btn" onclick="closeModal(\'ov-sc-ref\')">Close</button></div></div>';
+  openModal('ov-sc-ref');
 }
 // HANDGRAB INSTALLATION (Rommel, 2026-12-16): the price covers one handgrab up to 1 metre; the excess
 // over 1 metre is charged per metre at the same price. So a 0.6 m handgrab counts 1 and a 1.68 m one
@@ -24247,11 +24413,22 @@ function _cutListToAnalysis(cl,order){
     var svcs=pn.svcs||[];
     var svcMissing=[], glueAsked='', whereSvc=String(pn.part||'')+(pn.group?' - '+pn.group:'');
     var taperedRow=svcs.some(function(x){ return /taper/i.test(String(x||'')); }), meb=null, mebTyped=0, mebCurve=0;
+    var scCut=null;
     var mebCurves=svcs.map(_mebCurveParse).filter(Boolean), roundCorners=[].concat.apply([],mebCurves.map(function(x){ return x.corners; }));
     var mebGrain=pn.grain||(cl&&cl.grain)||'';
     for(var v=0;v<svcs.length;v++){
       var sv=String(svcs[v]||'').trim(); if(!sv) continue;
-      var cv=_mebCurveParse(sv), gv=_grvParse(sv);
+      var cv=_mebCurveParse(sv), gv=_grvParse(sv), scv=_scParse(sv);
+      if(scv){
+        // Special cut: what is cut on ONE piece, added up and times the quantity.
+        var scLm=Math.round(scv.lm*(+pn.qty||1)*1000)/1000;
+        if(scLm>0&&!scv.why){
+          var scBad=_scCheck(scv,L,W); if(scBad) review.push('"'+scv.base+'": '+scBad);
+          extraSvcs.push({service:scv.base,qty:scLm,unit:'lm',side:_scDesc(scv),notes:whereSvc});
+          scCut=scv;
+        } else svcMissing.push({service:scv.base,kind:'sc'});
+        continue;
+      }
       if(gv){
         var gc=_grvCalc({pick:gv.pick,other:gv.other,mm:gv.mm,n:gv.n,L:L,W:W,qty:+pn.qty||1,grain:mebGrain,taper:gv.taper}), gvName=gv.base;
         if(gv.taper){
@@ -24374,6 +24551,9 @@ function _cutListToAnalysis(cl,order){
             mebTyped+=+lmMatch[1];
             var lowM=_mebTypedLow(+lmMatch[1],{ebt:pn.ebt,L:L,W:W,qty:+pn.qty||1,grain:mebGrain,tapered:taperedRow});
             if(lowM) review.push('"'+svcName+'": '+lowM);
+          } else if(_isScName(svcName)&&!lmPer){
+            var lowS=_scTypedLow(+lmMatch[1],+pn.qty||1);
+            if(lowS) review.push('"'+svcName+'": '+lowS);
           } else if(/taper/i.test(svcName)&&!lmPer){
             var lowT=_taperTypedLow(+lmMatch[1],L,W,+pn.qty||1);
             if(lowT) review.push('"'+svcName+'": '+lowT);
@@ -24382,7 +24562,7 @@ function _cutListToAnalysis(cl,order){
             notes:String(pn.part||'')+(pn.group?' - '+pn.group:'')});
         } else if(lmMatch&&+lmMatch[1]===0&&String(lmMatch[1]).trim()!==''){
           notes.push('service: '+svcName+' (counted on another row)');
-        } else svcMissing.push({service:svcName,kind:_isLmGroove(svcName)?'grv':_isLmTaper(_grvBase(svcName))?'tpr':'lm'});
+        } else svcMissing.push({service:svcName,kind:_isScName(svcName)?'sc':_isLmGroove(svcName)?'grv':_isLmTaper(_grvBase(svcName))?'tpr':'lm'});
       } else if(_isAutoListService(sv)){
         // Older lists and client files can still carry one. Already priced from the row itself, so
         // it must not ask for a second one -- unless edge banding is asked for with no edge code.
@@ -24437,7 +24617,8 @@ function _cutListToAnalysis(cl,order){
     // edges included), not the overall rectangle. A Manual Edgebanding chip on the row (typed, or
     // filled by Read drawing) is that length; without one the overall size stands in and is flagged.
     var manualEb=false, manualEbLm=0;
-    if(!String(pn.specialCut||'').trim()&&svcs.some(function(x){ return /special\s*cut|irregular/i.test(String(x||'')); })) pn=Object.assign({},pn,{specialCut:'SPECIAL CUT'});
+    if(scCut&&(!String(pn.specialCut||'').trim()||/^special\s*cut$/i.test(String(pn.specialCut).trim()))) pn=Object.assign({},pn,{specialCut:'SPECIAL CUT \u2014 '+_scDesc(scCut)});
+    else if(!String(pn.specialCut||'').trim()&&svcs.some(function(x){ return /special\s*cut|irregular/i.test(String(x||'')); })) pn=Object.assign({},pn,{specialCut:'SPECIAL CUT'});
     // A straight piece with an edge code AND a Manual Edgebanding chip is priced twice — machine
     // banding for the code, hand banding for the chip — and production gets only the hand
     // banding. Ask which (end-to-end test, 2026-10-18).
@@ -24486,7 +24667,7 @@ function _cutListToAnalysis(cl,order){
       thickness:lam?lam.bt:th, length:L, width:W, qty:rowQty,
       faces:lam?1:faces, grain:gr||jobGrain, grainLock:!!gr||jobGrain==='none',
       ebt:eb.ebt, edgeTape:edgeTape, grooving:grooving, catalogName:catalogName, hplSku:hplSku, hplSkuB:hplSkuB, hplName:(b&&b.name)||'', hplOrdered:(b&&!pn.__lamOnly&&b.ordered)||0,
-      outsourceName:String(pn.outsource||''), specialCut:String(pn.specialCut||''),
+      outsourceName:String(pn.outsource||''), specialCut:String(pn.specialCut||''), scCuts:scCut?scCut.items:undefined,
       manualEb:manualEb, manualEbLm:manualEbLm,
       manualPart:(meb&&!meb.full)?(taperedRow?'add':'swap'):curveOnly?'add':'', manualCurveLm:mebCurve||undefined, roundCorners:roundCorners.length?roundCorners:undefined, manualEdges:(meb&&!meb.full)?meb.hand:undefined, mebPick:meb?(meb.pick||'all'):'', mebId:meb?meb.id:'',
       needsReview:review.length>0||svcMissing.length>0, reviewNote:review.join('; '), svcMissing:svcMissing.length?svcMissing:undefined,
@@ -46580,7 +46761,7 @@ var MCL=(function(){
   // svcOptions(), which lists real SERVICES names, not a generic 4-item fallback), so the only
   // missing piece is the RUN LENGTH, exactly the same gap the holes count closed for Boring.
   var LM_RE=/\s*[x×]\s*[\d.]+\s*lm\s*$/i, LMPC_RE=/\s*[x×]\s*[\d.]*\s*lm(?:\s*\/\s*pc)?\s*$/i;
-  function svcBase(s){ s=_svcQtyOf(String(s).replace(HOLES_RE,'').replace(LM_RE,'')).base; if(/manual\s*edge|hand\s*grab.*\bins?tal/i.test(s)) s=s.replace(MEB_CURVE_RE,'').replace(LMPC_RE,'').replace(MEB_PICK_RE,''); if(/groov|taper/i.test(s)) s=_grvBase(s); return s.trim(); }
+  function svcBase(s){ s=_svcQtyOf(String(s).replace(HOLES_RE,'').replace(LM_RE,'')).base; if(/manual\s*edge|hand\s*grab.*\bins?tal/i.test(s)) s=s.replace(MEB_CURVE_RE,'').replace(LMPC_RE,'').replace(MEB_PICK_RE,''); if(/groov|taper/i.test(s)) s=_grvBase(s); if(_isScName(s)) s=_scBase(s); return s.trim(); }
   // What Handgrab Installation counts on this row, or the edge it still needs.
   function hgInfo(p,sv){
     var c=_hgCalc({pick:mebPick(sv),remark:p.remark,ebt:p.ebt,L:p.L,W:p.W,qty:p.qty||1,grain:p.grain||S.grain});
@@ -46595,7 +46776,17 @@ var MCL=(function(){
     var g=_grvParse(sv)||{}, c=_grvCalc({pick:g.pick,other:g.other,mm:g.mm,n:g.n,L:p.L,W:p.W,qty:p.qty||1,grain:p.grain||S.grain,taper:tp}), a=tp?_taperAngle(g.ang,p.remark):null;
     return c.why?warn(c.why):'= <b>'+c.lm+' lm</b> for '+(p.qty||1)+' pc'+((p.qty||1)>1?'s':'')+(a&&a.from?', '+esc(a.txt)+' (from '+a.from+')':'');
   }
-  function svcInfo(p,sv){ return isGrv(sv)?grvInfo(p,sv):_svcCountKind(svcBase(sv))==='hg'?hgInfo(p,sv):mebInfo(p,sv); }
+  function isSc(s){ return _isScName(svcBase(s)); }
+  // What the special cut comes to on this row, or what is still missing.
+  function scInfo(p,sv){
+    var warn=function(t){ return '<span style="color:var(--pill-coral,var(--coral));font-weight:600">'+esc(t)+'</span>'; };
+    var r=_scParse(sv), n=p.qty||1;
+    if(!r){ var low=_scTypedLow(+svcLm(sv),n); return low?warn(low):svcLm(sv)?'lm total, all pieces':warn('add what is cut on one piece'); }
+    if(r.why) return warn(r.why);
+    var bad=_scCheck(r,p.L,p.W);
+    return (bad?warn(bad)+' ':'')+'= <b>'+r.lm+' m</b> a piece, <b>'+(Math.round(r.lm*n*1000)/1000)+' lm</b> for '+n+' pc'+(n>1?'s':'');
+  }
+  function svcInfo(p,sv){ return isSc(sv)?scInfo(p,sv):isGrv(sv)?grvInfo(p,sv):_svcCountKind(svcBase(sv))==='hg'?hgInfo(p,sv):mebInfo(p,sv); }
   function isMeb(s){ return /manual\s*edge/i.test(s)&&!/min(imum)?\s*charge/i.test(s); }
   function mebPick(s){ return ((String(s).match(MEB_PICK_RE)||[])[1]||'').toUpperCase(); }
   // A manual banding chip is for straight edges (computed), for a curve ("lm/pc", typed for one piece),
@@ -46633,7 +46824,10 @@ var MCL=(function(){
   }
   function markMeb(i){
     var p=S.panels[i]; if(!p) return;
-    for(var s=0;s<p.svcs.length;s++){ var x=document.getElementById('mcl-meb-'+i+'-'+s); if(x) x.innerHTML=svcInfo(p,p.svcs[s]); }
+    for(var s=0;s<p.svcs.length;s++){
+      var x=document.getElementById('mcl-meb-'+i+'-'+s); if(x) x.innerHTML=svcInfo(p,p.svcs[s]);
+      var g=document.getElementById('mcl-sc-'+i+'-'+s); if(g) g.innerHTML=_scPieceSvg(p.L,p.W,_scParse(p.svcs[s]),{w:150,h:70});
+    }
   }
   function svcHoles(s){ var m=String(s).match(/[x×]\s*(\d+)\s*holes?\s*$/i); return m?m[1]:''; }
   function svcLm(s){ var m=String(s).match(/[x×]\s*([\d.]+)\s*lm(?:\s*\/\s*pc)?\s*$/i); return m?m[1]:''; }
@@ -46657,7 +46851,7 @@ var MCL=(function(){
     if(msg) h+='<div style="padding:10px 0;font-size:13px">'+esc(msg)+'</div>';
     if(j){
       if(j.found===false) h+='<div class="alert alert-warn" style="margin-bottom:8px">The AI could not tell which piece this row is'+(j.notes?': '+esc(j.notes):'.')+'</div>';
-      var cur=svcLm((p.svcs.filter(function(x){ return /special\s*cut|irregular/i.test(x); })[0])||'');
+      var cur=(function(x){ var r=_scParse(x); return r?(r.lm>0?Math.round(r.lm*(p.qty||1)*1000)/1000:''):svcLm(x||''); })(p.svcs.filter(function(x){ return /special\s*cut|irregular/i.test(x); })[0]);
       var cuts=Array.isArray(j.special_cuts)?j.special_cuts.filter(function(c){ return c&&(c.what||+c.mm>0); }):[];
       var cutSum=cuts.reduce(function(a,c){ return a+(+c.mm>0?+c.mm:0); },0);
       if(cutSum>0) j.special_cut_lm_per_piece=Math.round(cutSum)/1000;
@@ -46722,6 +46916,31 @@ var MCL=(function(){
           +(typed&&!old?curveBoxes(i,s,_mebCurveParse(sv)):'')
           +(old?'<input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" placeholder="?" title="Total metres for ALL pieces in this row" style="width:56px;font-size:11px;padding:0 3px;border:.5px solid var(--border);border-radius:4px;font-family:inherit" oninput="MCL.setLm('+i+','+s+',this.value)"> ':'')
           +'<span id="mcl-meb-'+i+'-'+s+'" style="display:inline">'+mebInfo(p,sv)+'</span></span>';
+      } else if(isSc(sv)){
+        // What is cut on ONE piece; the app adds them and multiplies by the quantity (Rommel, 2026-12-19).
+        var sp=_scParse(sv), sOld=!sp&&!!svcLm(sv), sIn='font-size:11px;padding:0 3px;height:20px;box-sizing:border-box;border:.5px solid var(--border);border-radius:4px;font-family:inherit';
+        var sb=function(v,w,ttl,x,f){ return '<input type="number" min="0" step="any" value="'+(v>0?v:'')+'" placeholder="?" title="'+ttl+'" style="width:'+w+'px;'+sIn+'" oninput="MCL.setSc('+i+','+s+','+x+',\''+f+'\',this.value)">'; };
+        h+='<span style="'+chip+'">'+esc(svcBase(sv))
+          +' <button type="button" class="svc-rule-tip" title="See the kinds of special cut" onclick="_scShowRef()" style="border:none;background:none;cursor:help;color:var(--blue,#2563eb);padding:0 2px;font-size:13px;line-height:1">\u24d8</button>'
+          +' <a href="#" style="color:var(--coral);text-decoration:none" title="Remove" onclick="MCL.removeSvc('+i+','+s+');return false">\u00d7</a>';
+        if(sOld){
+          h+='<span style="display:block;white-space:nowrap;margin-top:2px">Typed total for the row <input type="number" min="0" step="0.1" value="'+esc(svcLm(sv))+'" title="Total metres for ALL pieces in this row" style="width:52px;'+sIn+'" oninput="MCL.setLm('+i+','+s+',this.value)"> lm</span>'
+            +'<a href="#" style="display:block;font-size:11px;color:inherit" title="Describe what is cut on one piece; the app computes the metres" onclick="MCL.scFromOld('+i+','+s+');return false">Describe the cut instead</a>';
+        } else {
+          (sp?sp.items:[]).forEach(function(it,x){
+            var rm=' <a href="#" style="color:var(--coral);text-decoration:none" title="Remove this cut" onclick="MCL.removeScItem('+i+','+s+','+x+');return false">\u00d7</a>';
+            h+='<span style="display:block;white-space:normal;margin-top:3px;line-height:22px">';
+            if(it.k==='R') h+='Rounded R '+sb(it.a,40,'Corner radius in mm (R25 = 25)',x,'a')+' \u00d7 '+sb(it.n,30,'How many corners of ONE piece',x,'n')+' corners';
+            else if(it.k==='X') h+='Other shape '+sb(it.a,44,'Metres the router cuts on ONE piece, from the drawing',x,'a')+' m';
+            else h+=SC_KINDS[it.k].name.replace(/ (at a corner|along an edge|inside the panel)/,function(m){ return {' at a corner':' (corner)',' along an edge':' (edge)',' inside the panel':''}[m]; })+' '
+              +sb(it.a,36,SC_KINDS[it.k].a+' in mm',x,'a')+' \u00d7 '+sb(it.b,36,SC_KINDS[it.k].b+' in mm',x,'b')+' <span style="white-space:nowrap">mm \u00d7 '+sb(it.n,26,'How many on ONE piece',x,'n')+'</span>';
+            h+=rm+'</span>';
+          });
+          h+='<select title="Add what the router cuts on ONE piece" style="display:block;width:100%;margin-top:3px;font-size:11px;padding:1px 2px;border:.5px dashed var(--border);border-radius:4px;font-family:inherit;background:transparent" onchange="MCL.addScItem('+i+','+s+',this.value);this.value=\'\'">'
+            +'<option value="">+ Add what is cut\u2026</option>'+['R','C','E','O','X'].map(function(k){ return '<option value="'+k+'">'+SC_KINDS[k].name+'</option>'; }).join('')+'</select>'
+            +'<span id="mcl-sc-'+i+'-'+s+'" style="display:block;margin-top:3px">'+_scPieceSvg(p.L,p.W,sp,{w:150,h:70})+'</span>';
+        }
+        h+='<span id="mcl-meb-'+i+'-'+s+'" style="display:inline">'+scInfo(p,sv)+'</span></span>';
       } else if(isGrv(sv)){
         // Where the groove runs: sides as in Edges, or a groove that does not run the full side.
         var gt=/taper/i.test(sv), gg=_grvParse(sv)||{}, gOld=!gg.base&&!!svcLm(sv), gIn='font-size:11px;padding:0 3px;border:.5px solid var(--border);border-radius:4px;font-family:inherit';
@@ -47480,7 +47699,8 @@ var MCL=(function(){
         if(curve&&straight) showToast('This row already has Manual Edgebanding for its straight edges and for a curve.');
         else if(straight){ sv.push(v+' \u00d7 lm/pc'); showToast('The first Manual Edgebanding already covers the straight edges: pick them in its box. The second one is for a curved or rounded edge.'); }
         else sv.push(v);
-      } else if(sv.some(function(x){ return svcBase(x)===v; })) showToast(v+(_isLmGroove(v)||_isLmTaper(v)?' is already on this row. Pick all its sides in the same box, for example 1L 1S.':' is already on this row. Change its quantity instead of adding it again.'));
+      } else if(sv.some(function(x){ return svcBase(x)===v; })) showToast(v+(_isLmGroove(v)||_isLmTaper(v)?' is already on this row. Pick all its sides in the same box, for example 1L 1S.':_isScName(v)?' is already on this row. Add every cut of the piece in the same box.':' is already on this row. Change its quantity instead of adding it again.'));
+      else if(_isScName(v)) sv.push(v+_scText(rowCorners(S.panels[i]).map(function(k){ return {k:'R',a:k.r,b:0,n:k.n}; })));
       else { var rs=_isLmTaper(v)?_taperSideIn(S.panels[i].remark):''; sv.push(rs?v+' \u00d7 '+rs:v); }
       rerender();
     },
@@ -47491,6 +47711,22 @@ var MCL=(function(){
       rerender();
     },
     removeSvc:function(i,s){ S.panels[i].svcs.splice(s,1); rerender(); },
+    // Special cut: one cut per line; no re-render while typing, so the box keeps focus.
+    setSc:function(i,s,x,f,v){
+      var p=S.panels[i], r=_scParse(p.svcs[s]); if(!r||!r.items[x]) return;
+      r.items[x][f]=f==='n'?(parseInt(v,10)||0):(parseFloat(v)||0);
+      p.svcs[s]=r.base+_scText(r.items); markMeb(i);
+    },
+    addScItem:function(i,s,k){
+      if(!SC_KINDS[k]) return;
+      var p=S.panels[i], r=_scParse(p.svcs[s])||{base:svcBase(p.svcs[s]),items:[]};
+      r.items.push({k:k,a:0,b:0,n:k==='R'?0:1}); p.svcs[s]=r.base+_scText(r.items); rerender();
+    },
+    removeScItem:function(i,s,x){
+      var p=S.panels[i], r=_scParse(p.svcs[s]); if(!r) return;
+      r.items.splice(x,1); p.svcs[s]=r.base+_scText(r.items); rerender();
+    },
+    scFromOld:function(i,s){ var p=S.panels[i]; p.svcs[s]=svcBase(p.svcs[s])+_scText([]); rerender(); },
     // Rewrites the chip in place; no re-render, so the number keeps focus while
     // it is being typed.
     setHoles:function(i,s,v){
@@ -47605,7 +47841,7 @@ var MCL=(function(){
         var tot=Math.round(+j.special_cut_lm_per_piece*(p.qty||1)*1000)/1000, k=-1;
         for(var s2=0;s2<p.svcs.length;s2++) if(/special\s*cut|irregular/i.test(p.svcs[s2])){ k=s2; break; }
         if(k<0){ var nm=(svcOptions().filter(function(x){ return /special\s*cut|irregular/i.test(x); })[0])||'Routing Special Cut (irregular)'; p.svcs.push(nm); k=p.svcs.length-1; }
-        p.svcs[k]=svcBase(p.svcs[k])+' × '+tot+' lm'; done.push('special cut '+tot+' lm');
+        p.svcs[k]=svcBase(p.svcs[k])+_scText([{k:'X',a:Math.round(+j.special_cut_lm_per_piece*1000)/1000,b:0,n:1}]); done.push('special cut '+tot+' lm');
       }
       if(tick('ebt')&&EBT.indexOf(String(j.ebt||''))>=0){ p.ebt=String(j.ebt||''); done.push('edges '+(p.ebt||'none')); }
       if(tick('meb')&&+j.banded_lm_per_piece>0){
@@ -49776,6 +50012,7 @@ function _joBuild(result,ctx){
     // Only when true, so an unchanged plain-board job keeps the same Job Order signature.
     if(_isGrainedMaterial([c.material,c.color,c.texture].concat(two||[]).join(' '))) parts[parts.length-1].grained=true;
     if(c.hplName) parts[parts.length-1].hplName=String(c.hplName);   // the short build name (not in _joSig)
+    if(Array.isArray(c.scCuts)&&c.scCuts.length) parts[parts.length-1].scCuts=c.scCuts;   // drawn on the Job Order
     if(two) parts[parts.length-1].hplColors=two;   // only when two, so other jobs keep their signature
     if(String(c.remark||'').trim()) parts[parts.length-1].remark=String(c.remark).trim();
     // The exact catalogue SKU, so the printout names the board in full (left out of _joSig).
@@ -50348,7 +50585,8 @@ function _joDocHtml(jo,status){
     h+='<tr'+(p.flags.length?' style="background:#fff7ed"':'')+'><td><b>'+p.p+'</b></td><td>'+e(p.area)+'</td><td>'+e(p.name)+'</td>'
       +(g.mixed?'<td>'+e(_joMatText(p))+'</td><td>'+(p.thickness||'')+'</td>':'')+'<td>'+(!anyCut?p.W+' × '+p.L:'<b>'+p.cutW+' × '+p.cutL+'</b>'+(diff?'<div style="color:#777;font-size:10.5px">Finished Size '+p.W+' × '+p.L+'</div>':''))+'</td><td>'+p.qty+'</td><td>'+e(_ebtLSCounts(p.sc,p.lc,p.L,p.W,p.grain)||'—')+'</td>'
       +'<td>'+e(p.tape)+(p.tapeMm&&cut?' ('+p.tapeMm+'mm)':'')+'</td><td>'+e(p.grain)+'</td><td>'+e(p.grooving)+'</td>'
-      +'<td'+(p.special||_joWorkSvcs(p).length?' style="font-weight:700"':'')+'>'+e([p.special||''].concat(_joWorkSvcs(p).map(_joSvcLabel)).filter(Boolean).join(' · '))+'</td>'
+      +'<td'+(p.special||_joWorkSvcs(p).length?' style="font-weight:700"':'')+'>'+e([p.special||''].concat(_joWorkSvcs(p).map(_joSvcLabel)).filter(Boolean).join(' · '))
+        +(p.scCuts&&p.scCuts.length?_scPieceSvg(p.L,p.W,{items:p.scCuts},{print:true,w:110,h:50}):'')+'</td>'
       +'<td style="font-size:9px">'+e(p.remark||'')+'</td>'
       +'<td style="font-family:monospace;font-size:9px">'+e((p.route||[]).filter(function(s){return s!=='ASM'&&s!=='QC'&&s!=='PACK';}).join(' → '))+'</td>'
       +'<td style="white-space:nowrap'+(p.pmesArea==='MISC'||p.pmesPart==='MISC'?';color:#b45309':'')+'">'+e((p.pmesArea||'')+' / '+(p.pmesPart||''))+'</td>'
@@ -53183,7 +53421,7 @@ function _prodNormalizeComponent(c){
     width:+c.width||0,qty:+c.qty||1,faces:+c.faces||0,
     grain:(c.grain==='length'||c.grain==='width')?c.grain:'none', grainLock:!!c.grainLock,
     ebt:String(c.ebt||''),edgeTape:String(c.edgeTape||''),grooving:String(c.grooving||''),
-    specialCut:String(c.specialCut||''),catalogName:String(c.catalogName||''),outsourceName:String(c.outsourceName||''),boardText:String(c.boardText||''),hplSku:String(c.hplSku||''),hplSkuB:String(c.hplSkuB||''),hplName:String(c.hplName||''),colorEdited:c.colorEdited?true:undefined,hplOrdered:+c.hplOrdered||0,
+    specialCut:String(c.specialCut||''),scCuts:Array.isArray(c.scCuts)&&c.scCuts.length?c.scCuts.map(function(x){ return {k:String(x.k||''),a:+x.a||0,b:+x.b||0,n:+x.n||0}; }):undefined,catalogName:String(c.catalogName||''),outsourceName:String(c.outsourceName||''),boardText:String(c.boardText||''),hplSku:String(c.hplSku||''),hplSkuB:String(c.hplSkuB||''),hplName:String(c.hplName||''),colorEdited:c.colorEdited?true:undefined,hplOrdered:+c.hplOrdered||0,
     needsReview:!!c.needsReview,reviewNote:String(c.reviewNote||''),notes:String(c.notes||''),
     noCut:!!c.noCut, remark:String(c.remark||''), manualEb:!!c.manualEb, manualEbLm:+c.manualEbLm||0,
     manualPart:c.manualPart?String(c.manualPart):undefined, manualCurveLm:+c.manualCurveLm||undefined, roundCorners:Array.isArray(c.roundCorners)&&c.roundCorners.length?c.roundCorners.map(function(k){ return {r:+k.r||0,n:+k.n||0}; }):undefined, manualEdges:Array.isArray(c.manualEdges)?c.manualEdges.slice(0,2):undefined, mebPick:c.mebPick?String(c.mebPick):undefined, mebId:c.mebId?String(c.mebId):undefined,
@@ -53958,6 +54196,7 @@ function _prodSvcMissingHtml(c,idx){
         +' <button class="btn" style="font-size:11px;padding:2px 8px" onclick="(function(v,g){ _prodSvcMissingSet('+idx+','+k+',v===\'other\'?document.getElementById(g+\'-mm\').value+\'mm(\'+document.getElementById(g+\'-n\').value+\')\':v); })(document.getElementById(\''+gid+'\').value,\''+gid+'\')">Set</button>';
     } else {
       var per=m.kind==='hole'||m.kind==='pc';
+      if(m.kind==='sc') h+='Best: describe what is cut on one piece in the Cutting List, and the app computes it (<a href="#" onclick="_scShowRef();return false">see the kinds</a>). Or type the total: ';
       h+='<input type="number" min="0" step="'+(per?1:0.1)+'" id="svc-miss-'+idx+'-'+k+'" placeholder="?" style="width:64px;font-size:12px;padding:1px 4px"> '
         +(SVC_KIND_UNIT[m.kind]||SVC_KIND_UNIT.total)
         +' <button class="btn" style="font-size:11px;padding:2px 8px" onclick="_prodSvcMissingSet('+idx+','+k+',document.getElementById(\'svc-miss-'+idx+'-'+k+'\').value)">Set</button>'
@@ -53984,7 +54223,7 @@ function _prodSvcMissingSet(idx,k,val){
     (r.holeSchedule=r.holeSchedule||[]).push({component:String(c.name||''),area:String(c.area||'General'),holeType:kd?kd[1].trim():'boring',service:m.service,
       qty:q,diameter:dia?+dia[1]:0,position:'',notes:m.service+(c.area?' - '+c.area:''),row:c.rowId});
   } else if(q>0){
-    var u=m.kind==='lm'||m.kind==='grv'||m.kind==='tpr'?'lm':m.kind==='sqm'?'sqm':'pc';
+    var u=m.kind==='lm'||m.kind==='grv'||m.kind==='tpr'||m.kind==='sc'?'lm':m.kind==='sqm'?'sqm':'pc';
     (r.extraServices=r.extraServices||[]).push({service:m.service,qty:q,unit:u,side:gSide||undefined,notes:where,row:c.rowId,tot:tot?1:undefined});
     var cs={service:m.service,qty:q,unit:u}; if(gSide) cs.side=gSide; if(tot) cs.tot=1;
     (c.services=Array.isArray(c.services)?c.services:[]).push(cs);
@@ -58266,6 +58505,7 @@ var LAMI_APP_MANUAL=
   +'- QUANTITY OF CUTTING LIST SERVICES: per-piece services count 1 per panel times the row quantity (editable); per-metre, sqm and carcass services need the total for the row, and 0 means it is counted on another row. In the analysis, a service with no quantity asks for it and cannot be confirmed away.\n'
   +'- VAT IN MATERIAL PRICES (from 17 Dec 2026): the price list prices of boards, edge band, HPL, compact laminate, raw boards and outsourced materials INCLUDE VAT; hardware and services do not. A new quotation takes the VAT out when the item is picked (2,910 shows as 2,598.21) and adds VAT once at the bottom, so it is correct for the line price to be lower than the price list. Quotations made before that keep their old prices, also after an unlock, a revision, a new option or an additional order. A typed outsourced price asks "Does this typed price include VAT?": press Yes, remove the VAT if the supplier quoted with VAT. The analysis summary in Designers Support still shows price list prices.\n'
   +'- MANUAL EDGEBANDING on the cutting list: never typed in metres. Set Edges on the row, add Manual Edgebanding under Additional services; the app computes edges x size x quantity, and the edge tape follows. Pick specific edges in its box when only some are by hand (the machine keeps the rest). On a tapered piece pick the tapered edge: the machine still bands all sides first, then that edge is banded again by hand. Curved or rounded edge = only for an edge that is not a straight side (rounded corner, curved top, round cut-out); For rounded corners type the radius and the number of corners as the drawing writes them (R27, 4 corners; + another R for a different radius): the app computes the curve (radius x 1.57 each), multiplies by the quantity and shortens the straight edges to where the curve starts, so nothing is charged twice. For a curved side or round cut-out type Other curve = metres of ONE piece along the edge, from where the straight side ends to where the next straight side begins (corners on that stretch included), and take that side out of Edges (a curved long side: 1L 2S, not 4S). Only one box is needed for any mix of straight sides (pick 1L 1S for one long and one short). Adding Manual Edgebanding a second time on the same row is only for a curve; adding any other service twice is refused with a message. An older list may still show "Typed total for the row".\n'
+  +'- SPECIAL CUT on the cutting list (Routering (Special Cut)): never typed in metres. Add what the router cuts on ONE piece: Rounded corners (radius and how many corners), Notch at a corner (width x depth), Notch along an edge (width x depth), Opening inside the panel (width x height, e.g. a sink cut-out), or Other shape (metres from the drawing). A piece can have several; the app adds them and multiplies by the quantity, and draws the piece with its cuts in red (also on the Job Order). The i beside it shows a picture of each kind. The panel saw cuts the overall rectangle as normal cutting; special cut is only what it cannot do.\n'
   +'- TAPERING on the cutting list (Handgrab tapering, Tapering 45 degrees): never typed in metres. Pick which side is tapered (1L = one long side, 1S = one short side); the app computes side x size x quantity. Not the full side = length of one taper in mm and how many on one piece. Angle is 45 unless typed, or read from Remarks (30 deg); it shows on the Job Order and labels. On a handgrab taper, + Band this edge again by hand adds Manual Edgebanding on the same side, because cutting the taper removes the banding; a mitered joint does not need it.\n'
   +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Additional services column of that row (cutting and edge banding are not in that list: they are computed from the size, edges and tape). Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
   +'- HPL WITH TWO COLOURS: Designers Support > Cutting List > HPL builds: choose 2F, put the first colour in HPL finish and the other colour in the "other side" box below it. Blank means the same colour on both sides. The quotation then has one line per colour, one sheet of each per board; lamination stays the 2 Face rate. If it matters which side faces out, say so in the panel\'s Remarks.\n'
@@ -59445,6 +59685,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-19-special-cut', date:'19 Dec 2026', items:[
+    {id:'special-cut', icon:'ti-shape', title:'Special cut computes itself',
+     text:'In Designers Support, Cutting List, you no longer type the metres for a special cut. Add what is cut on ONE piece (rounded corners, notches, an opening, or another shape) and the app computes the metres times the quantity, and draws the piece. Click the i beside it to see each kind. Practise it in Training, scenario 27.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-17-taper', date:'17 Dec 2026', items:[
     {id:'taper', icon:'ti-angle', title:'Tapering computes itself',
      text:'In Designers Support, Cutting List, you no longer type the metres for tapering. Pick the tapered side and the app computes size x quantity. The angle is 45 unless you type another one. The side and the angle show on the Job Order and labels. Practise it in Training, scenario 26.',
@@ -61020,7 +61265,23 @@ window.sendChat=function(){
       {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
        why:'Tapering is in the services with the full metres. The Job Order shows the side and the angle.',
        why_tl:'Nasa services na ang tapering na kumpleto ang metro. Nakalagay sa Job Order ang side at angle.',
-       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return /taper/i.test(x.service)&&x.side&&x.qty>0; })); }}]}
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return /taper/i.test(x.service)&&x.side&&x.qty>0; })); }}]},
+   {id:'specialcut',title:'27. Special cut on the cutting list',title_tl:'27. Special cut sa cutting list',
+    goal:'Describe what is cut on one piece. The app computes the metres and draws the piece.',
+    goal_tl:'Ilarawan kung ano ang pinuputol sa isang piraso. Ang app ang magkukuwenta ng metro at gagawa ng drawing.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'On the first row, open + service and pick the special cut service',t_tl:'Sa unang row, buksan ang + service at piliin ang special cut',
+       why:'It asks what is cut on ONE piece. The i beside it shows a picture of each kind.',why_tl:'Tatanungin kung ano ang pinuputol sa ISANG piraso. May larawan ng bawat uri sa i sa tabi nito.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] select[onchange^="MCL.addSvc("]',ok:function(){ return MCL.state().panels.some(function(p){ return (p.svcs||[]).some(function(x){ return _isScName(x); }); }); }},
+      {t:'Add Rounded corners: R 25 on 4 corners, and change Qty to 16',t_tl:'Magdagdag ng Rounded corners: R 25 sa 4 na corner, at gawing 16 ang Qty',
+       why:'One table top has 4 rounded corners. The app multiplies by the 16 pieces and draws the piece.',
+       why_tl:'May 4 na rounded corner ang isang table top. Imu-multiply ng app sa 16 na piraso at ido-drawing ang piraso.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] select[onchange^="MCL.addScItem("]',ok:function(){ return MCL.state().panels.some(function(p){ var r=null; (p.svcs||[]).forEach(function(x){ r=r||_scParse(x); }); return +p.qty===16&&r&&r.items.some(function(it){ return it.k==='R'&&it.a===25&&it.n===4; }); }); }},
+      {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
+       why:'Special cut is in the services with the full metres. The Job Order lists each cut and draws the piece.',
+       why_tl:'Nasa services na ang special cut na kumpleto ang metro. Nakalista sa Job Order ang bawat cut at may drawing ng piraso.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return _isScName(x.service)&&x.side&&x.qty>0; })); }}]}
   ];
   window._TRN_SCENARIOS=S;
 

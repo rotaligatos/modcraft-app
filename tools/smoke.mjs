@@ -304,7 +304,7 @@ const PROFILES = {
         } catch (e) { res = String(e); }
         finally { S.panels = keepP; S.drawings = keepD; window.fetch = keepF; window.prodSettings.claudeKey = keepK; window.showToast = keepT; }
         check('Read drawing: AI figures applied only where ticked, lm for the whole row', () => res,
-              ['image', 2110, 500, '', 'Routeriing (Special Cut) × 10.8 lm', false]);
+              ['image', 2110, 500, '', 'Routeriing (Special Cut) × X5.4 cut/pc', false]);
       }
       // 2026-10-17: the AI read the WRONG piece on a 2-piece page and gave 0.261 lm for a U-shaped rail
       // (339 + 2010 + 339). The prompt now names this row's size and the other rows on the page, and the
@@ -329,7 +329,7 @@ const PROFILES = {
         } catch (e) { res = String(e); }
         finally { S.panels = keepP; S.drawings = keepD; window.fetch = keepF; window.prodSettings.claudeKey = keepK; window.showToast = keepT; }
         check('Read drawing: prompt names the row size and the other rows; lm = sum of the listed cuts', () => res,
-              [true, true, 'Routeriing (Special Cut) × 2.688 lm']);
+              [true, true, 'Routeriing (Special Cut) × X2.688 cut/pc']);
       }
       // 2026-10-17: the grain decides turning, not the machine (Rommel: the only limit is the grain).
       // A plain board may turn; woodgrain, stone, granite, textile and unknown colours keep the
@@ -9689,6 +9689,17 @@ const PROFILES = {
           check('override approval holds (no stale pending, no second approval)', function(){
       var src=String(window._markOverrideApproved||'')+String(window.openApprovalAction||'');
       return /_localActions\[n\.reqId\]=\{action:'approved'/.test(src) && /already '\+n\.status/.test(src);
+    }, true);
+    check('special cut computes from what is cut on one piece', function(){
+      if(typeof window._scParse!=='function') return 'missing';
+      var r=_scParse('Routering (Special Cut) \u00d7 R25(2)+O500x400(1)+C100x50(1) cut/pc');
+      var ok=r&&r.items.length===3&&Math.abs(r.lm-2.029)<0.002&&!r.why;
+      var e=_scParse('Routering (Special Cut) \u00d7 E300x80(2)+X0.3 cut/pc'), x=_scParse('Routering (Special Cut) \u00d7 R25() cut/pc');
+      ok=ok&&e&&Math.abs(e.lm-1.22)<0.002&&x&&/how many corners/.test(x.why);
+      ok=ok&&/5 corners/.test(_scCheck(_scParse('Routering (Special Cut) \u00d7 R25(4)+C100x50(1) cut/pc'),1200,600));
+      ok=ok&&_scTypedLow(0.24,16)!==''&&_scTypedLow(2.5,16)==='';
+      ok=ok&&_scParse('Routering (Special Cut) \u00d7 0.24 lm')===null&&_scBase('Routering (Special Cut) \u00d7 R25(4) cut/pc')==='Routering (Special Cut)';
+      return ok&&/<svg/.test(_scPieceSvg(1200,600,r,{print:true}))&&!/var\(/.test(_scPieceSvg(1200,600,r,{print:true}));
     }, true);
 return out;
     }
