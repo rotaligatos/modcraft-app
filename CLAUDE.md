@@ -15647,6 +15647,9 @@ Impact simulated first on real data: 44 mixed quotations since September, typica
   goes to Customer-Supplied Materials). `prodBuildSummary` tags service rows (`_ck`) and `_svcClientShare` sets `cmShare` from
   the pieces on client boards (HPL builds with Client supplies: whole lamination line); Reflect writes `cmQty`.
   Not in the Excel template upload, and not on the MSSI website cutting list.
+- Same day, wording (Rommel found "Client qty" confusing): columns are **Total qty** and **On client material ×1.20**; under each line
+  `_cmLineNote` says "5 lm on client material at ₱19.80 · 5 lm on our material at ₱16.50" and the Services header
+  (`_svcUplHdrHtml`, id `svc-upl-hdr-<a>`) both update while typing (it used to say "no add-on yet" until a redraw).
 - Cost Report: snapshot `cmAddOn` (`_cmAddOnBase`, peso add-on before markups) + `cmSplit`; stated under Fabrication (`_crCmNote`).
 - Tests: 6 new smoke checks; the 5 older client-supplied checks now set `qCmSplit=null` (old rule). Old vs new build on 75 real
   saved quotations: totals (both stages) and By area / itemized printouts identical. On the 45 client-supplied ones, filling
