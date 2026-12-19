@@ -1544,6 +1544,12 @@ th.dir-actions-col{position:sticky;right:0;z-index:4;background:var(--card2);
         <span id="sent-status-txt" style="color:var(--text2)"></span>
         <button class="btn" id="unlock-btn" onclick="requestUnlock()" style="font-size:11px;padding:3px 8px;margin-left:4px"><i class="ti ti-lock-open"></i>Request unlock</button>
       </div>
+      <div class="card" id="q-files-card" style="margin-top:14px">
+        <div class="card-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px"><h3><i class="ti ti-paperclip"></i>Files</h3>
+          <button class="btn" id="qf-add" type="button" data-lock-exempt="1" onclick="_qfPick()" style="font-size:11.5px;padding:3px 10px"><i class="ti ti-paperclip"></i>Add file</button></div>
+        <input type="file" id="qf-input" multiple data-lock-exempt="1" style="display:none" onchange="_qfFiles(this.files)" accept="image/*,.pdf,.xls,.xlsx,.csv,.doc,.docx,.dwg,.dxf,.skp,.zip,.txt">
+        <div class="card-body" id="qf-body" style="padding:6px 16px 10px"></div>
+      </div>
       <div class="card" id="activity-card" style="margin-top:14px">
         <div class="card-head"><h3><i class="ti ti-history"></i>Activity log</h3></div>
         <div class="card-body" id="activity-log-body" style="padding:10px 16px;font-size:12px;max-height:220px;overflow-y:auto">
@@ -8387,6 +8393,213 @@ function _renderNoteCards(force){
     [['-note',lock],['-note-print',lock],['-int-note',ro]].forEach(function(b){ var e=el(x[0]+b[0]); if(e) e.disabled=!!b[1]; });
   });
 }
+// ══ QUOTATION FILES (2026-12-19) ═══════════════════════════════════════════════════════════════
+// Drawings, photos, PDFs, Excel and CAD files the team attaches for reference. The FILE is kept in
+// Google Drive only, in the quotation's own folder: Modcraft Quotations/<serial>/Attachments.
+// Supabase table quotation_files keeps a small record of each (name, label, who, the For production
+// tick, the Drive file id), so it stores and serves no file data. One set per quotation: options,
+// revisions and both stages share it (keyed by the base serial). Files never reach the client's
+// printout. Ticked "For production" ones are listed on the Job Order and in PMES / KEYSTONE.
+// Removal: whoever added a file, on the same (Philippine) day, else an Admin; nothing is deleted,
+// an Admin can restore. The database enforces the same rules (quotation_files_guard).
+var qFiles=[], _qfFor='', _qfBusy=false, _qfFolderCache={}, _qfTrn={};
+var QF_MAX=25*1024*1024;
+function _qfSerial(){ return (qSerial&&!qDraftKey)?_serialRoot(qSerial):''; }
+function _qfLink(f){ return f._url||('https://drive.google.com/file/d/'+encodeURIComponent(f.drive_id||'')+'/view'); }
+function _qfMe(){ return ((gUser&&gUser.email)||'').trim().toLowerCase(); }
+function _qfIsAdmin(){ return currentRole==='Admin'; }
+function _qfPhDay(d){ try{ return new Date(d).toLocaleDateString('en-CA',{timeZone:'Asia/Manila'}); }catch(e){ return ''; } }
+function _qfCanRemove(f){
+  return _qfIsAdmin()||(String(f.added_by||'').trim().toLowerCase()===_qfMe()&&_qfPhDay(f.added_at)===_qfPhDay(new Date()));
+}
+function _qfCanEdit(){ return !(typeof isViewOnly==='function'&&isViewOnly())&&!qVoided; }
+function _qfSize(n){ n=+n||0; return n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'; }
+function _qfIcon(f){
+  var m=(f.mime||'')+' '+(f.name||'').toLowerCase();
+  if(/image\//.test(m)) return 'ti-photo';
+  if(/pdf/.test(m)) return 'ti-file-type-pdf';
+  if(/sheet|excel|\.xlsx?\b|\.csv\b/.test(m)) return 'ti-file-spreadsheet';
+  if(/\.dwg\b|\.dxf\b|\.skp\b/.test(m)) return 'ti-ruler-2';
+  return 'ti-file';
+}
+// Files ticked for production, for a quotation (the open one from memory, others from the database).
+function _qfProdOf(list){ return (list||[]).filter(function(f){ return f.for_production&&!f.removed_at; }); }
+function _qfProdFiles(serial){
+  serial=_serialRoot(serial||'');
+  if(serial&&serial===_qfFor) return Promise.resolve(_qfProdOf(qFiles));
+  if(!serial||window._TRN||typeof supaReady!=='function'||!supaReady()) return Promise.resolve([]);
+  return supa.from('quotation_files').select('*').eq('serial',serial).eq('for_production',true).is('removed_at',null).order('added_at')
+    .then(function(r){ return (r&&r.data)||[]; },function(){ return []; });
+}
+function _qfLoad(force){
+  var s=_qfSerial();
+  if(!s){ qFiles=[]; _qfFor=''; _qfRender(); return Promise.resolve(); }
+  if(!force&&_qfFor===s){ _qfRender(); return Promise.resolve(); }
+  _qfFor=s; qFiles=[];
+  if(window._TRN){ qFiles=_qfTrn[s]||[]; _qfRender(); return Promise.resolve(); }
+  if(typeof supaReady!=='function'||!supaReady()){ _qfRender(); return Promise.resolve(); }
+  _qfRender();
+  return supa.from('quotation_files').select('*').eq('serial',s).order('added_at').then(function(r){
+    if(_qfFor!==s) return;
+    qFiles=(r&&r.data)||[]; _qfRender();
+  },function(){ _qfRender(); });
+}
+function _qfRender(){
+  var b=el('qf-body'), add=el('qf-add'), inp=el('qf-input'); if(!b) return;
+  var s=_qfSerial();
+  if(_qfFor!==s){ _qfLoad(); return; }
+  var can=_qfCanEdit(), e=escHtml;
+  if(inp) inp.disabled=false;
+  if(add){
+    add.disabled=!s||!can||_qfBusy;
+    add.title=!s?'Save the quotation first: files are kept under its number.':(_qfBusy?'Uploading…':'Add a drawing, photo, PDF, Excel or CAD file (up to 25 MB each)');
+    add.innerHTML=_qfBusy?'<i class="ti ti-loader-2"></i>Uploading…':'<i class="ti ti-paperclip"></i>Add file';
+  }
+  if(!s){ b.innerHTML='<div style="color:var(--text2);font-size:12px;padding:6px 0">Save the quotation first. Files are kept under its number.</div>'; return; }
+  var live=qFiles.filter(function(f){ return !f.removed_at; }), gone=qFiles.filter(function(f){ return f.removed_at; });
+  var h='';
+  if(!live.length) h+='<div style="color:var(--text2);font-size:12px;padding:6px 0">No files yet. Drawings, photos, PDFs, Excel or CAD files for reference. Tick <b>For production</b> to send one with the Job Order.</div>';
+  live.forEach(function(f){
+    var id=e(String(f.id));
+    h+='<div class="qf-row" style="display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-top:.5px solid var(--border)">'
+      +'<a href="'+e(_qfLink(f))+'" target="_blank" rel="noopener" title="Open '+e(f.name)+'" style="font-size:20px;color:var(--navy);line-height:1;padding-top:2px"><i class="ti '+_qfIcon(f)+'"></i></a>'
+      +'<div style="flex:1;min-width:0">'
+        +'<input class="qf-label" data-lock-exempt="1" value="'+e(f.label||'')+'" placeholder="What is it? e.g. Kitchen elevation rev B"'
+          +(can?'':' disabled')+' onchange="_qfSetLabel(\''+id+'\',this.value)" style="width:100%;font-size:12.5px;font-weight:600;padding:3px 6px;border:.5px solid var(--border);border-radius:5px;background:var(--card);color:var(--text)">'
+        +'<div style="font-size:11px;color:var(--text2);margin-top:3px;overflow-wrap:anywhere">'
+          +'<a href="'+e(_qfLink(f))+'" target="_blank" rel="noopener" style="color:var(--blue,#2563eb)">'+e(f.name)+'</a>'
+          +' · '+_qfSize(f.size)+' · '+e(f.added_by_name||f.added_by||'')+' · '+e(fmtDT(f.added_at))+'</div>'
+        +'<div style="display:flex;gap:10px;align-items:center;margin-top:4px">'
+          +'<label style="font-size:11.5px;display:flex;gap:4px;align-items:center;cursor:pointer"><input type="checkbox" data-lock-exempt="1"'
+            +(f.for_production?' checked':'')+(can?'':' disabled')+' onchange="_qfSetProd(\''+id+'\',this.checked)">For production</label>'
+          +(can&&_qfCanRemove(f)?'<button class="btn" type="button" data-lock-exempt="1" onclick="_qfRemove(\''+id+'\')" style="font-size:11px;padding:2px 8px;margin-left:auto"><i class="ti ti-trash"></i>Remove</button>':'')
+        +'</div>'
+      +'</div></div>';
+  });
+  if(gone.length){
+    h+='<details style="margin-top:8px;font-size:11.5px"><summary style="cursor:pointer;color:var(--text2)">Removed files ('+gone.length+')</summary>';
+    gone.forEach(function(f){
+      h+='<div style="padding:5px 0;border-top:.5px solid var(--border);color:var(--text2)">'
+        +'<a href="'+e(_qfLink(f))+'" target="_blank" rel="noopener" style="color:var(--text2)">'+e(f.label||f.name)+'</a>'
+        +' · removed by '+e(f.removed_by||'')+' '+e(fmtDT(f.removed_at))+(f.removed_reason?' — '+e(f.removed_reason):'')
+        +(_qfIsAdmin()&&can?' <button class="btn" type="button" data-lock-exempt="1" onclick="_qfRestore(\''+e(String(f.id))+'\')" style="font-size:11px;padding:1px 7px">Restore</button>':'')
+        +'</div>';
+    });
+    h+='</details>';
+  }
+  if(window._TRN&&live.length) h+='<div style="font-size:11px;color:var(--amber);margin-top:6px">Practice: files stay in this browser and are not uploaded.</div>';
+  b.innerHTML=h;
+}
+function _qfPick(){
+  if(!_qfSerial()) return showToast('Save the quotation first. Files are kept under its number.');
+  var i=el('qf-input'); if(!i) return; i.disabled=false; i.value=''; i.click();
+}
+// Google Drive, resumable upload: the simple upload takes only 5 MB, and drawings run larger.
+function _qfDriveUpload(folderId,name,file){
+  var type=file.type||'application/octet-stream';
+  var tokP=(typeof gValidToken==='function'&&gValidToken())?Promise.resolve(gToken):gRefreshToken();
+  return tokP.then(function(tok){
+    return fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type},
+      body:JSON.stringify({name:name,parents:[folderId],mimeType:type})
+    });
+  }).then(function(r){
+    var loc=r.headers.get('Location');
+    if(!r.ok||!loc) return r.text().then(function(t){ throw new Error('Google Drive refused the upload ('+r.status+')'+(t?': '+t.slice(0,160):'')); });
+    return fetch(loc,{method:'PUT',headers:{'Content-Type':type},body:file});
+  }).then(function(r){
+    return r.json().then(function(j){ if(!r.ok||!j||!j.id) throw new Error('Google Drive did not keep the file'+(j&&j.error?': '+j.error.message:'')); return j; });
+  });
+}
+function _qfAttachFolder(s){
+  if(_qfFolderCache[s]) return Promise.resolve(_qfFolderCache[s]);
+  return ensureDriveFolder().then(function(root){ return ensureQuotationFolder(s,root); }).then(function(qid){
+    var q=encodeURIComponent("name='Attachments' and mimeType='application/vnd.google-apps.folder' and '"+qid+"' in parents and trashed=false");
+    return _driveGet('files?q='+q+'&fields=files(id)&'+_DRIVE_FLAGS).then(function(d){
+      if(d&&d.files&&d.files.length) return d.files[0].id;
+      return _drivePost('files?supportsAllDrives=true',{name:'Attachments',mimeType:'application/vnd.google-apps.folder',parents:[qid]})
+        .then(function(r){ if(!r||!r.id) throw new Error('Could not make the Attachments folder in Google Drive'+(r&&r.error?': '+r.error.message:'')); return r.id; });
+    });
+  }).then(function(id){ _qfFolderCache[s]=id; return id; });
+}
+function _qfUploadOne(s,f){
+  var label=String(f.name||'').replace(/\.[^.]+$/,'');
+  var base={serial:s,name:f.name,label:label,mime:f.type||'',size:f.size||0,for_production:false,
+            added_by:_qfMe(),added_by_name:(gUser&&gUser.name)||''};
+  if(window._TRN){
+    var rec=Object.assign({id:'trn-'+Date.now()+'-'+Math.random().toString(36).slice(2,7),drive_id:'',added_at:new Date().toISOString(),_url:URL.createObjectURL(f)},base);
+    (_qfTrn[s]=_qfTrn[s]||[]).push(rec); return Promise.resolve(rec);
+  }
+  return _qfAttachFolder(s).then(function(fid){ return _qfDriveUpload(fid,s+' — '+f.name,f); }).then(function(d){
+    return supa.from('quotation_files').insert(Object.assign({drive_id:d.id},base)).select().single().then(function(r){
+      if(r&&r.error) throw new Error('The file is in Google Drive, but its record was not saved: '+r.error.message);
+      return r.data;
+    });
+  });
+}
+function _qfFiles(list){
+  var s=_qfSerial(); if(!s) return showToast('Save the quotation first. Files are kept under its number.');
+  if(!_qfCanEdit()) return;
+  var files=[].slice.call(list||[]); if(!files.length) return;
+  var big=files.filter(function(f){ return f.size>QF_MAX; });
+  files=files.filter(function(f){ return f.size<=QF_MAX; });
+  if(big.length) showToast(big.map(function(f){ return f.name; }).join(', ')+': over 25 MB, not added.');
+  if(!files.length) return;
+  if(!window._TRN){
+    if(!gToken) return showToast('Sign in with Google first: files are kept in Google Drive.');
+    if(typeof supaReady!=='function'||!supaReady()) return showToast('Connect to the fast database first (Settings › Company & DB › Connect now): the file list is kept there.');
+  }
+  _qfBusy=true; _qfRender();
+  var ok=0, chain=Promise.resolve();
+  files.forEach(function(f){
+    chain=chain.then(function(){ return _qfUploadOne(s,f); }).then(function(rec){
+      ok++; if(_qfFor===s&&!_qfFind(rec.id)) qFiles.push(rec);
+      try{ logActivity('File attached: '+(rec.label||rec.name)+' ('+rec.name+')',s); }catch(e){}
+      _qfRender();
+    },function(err){ showToast((f.name||'File')+' was not added: '+((err&&err.message)||err)); });
+  });
+  chain.then(function(){ _qfBusy=false; _qfRender(); if(ok) showToast(ok+' file'+(ok===1?'':'s')+' added'); });
+}
+function _qfFind(id){ for(var i=0;i<qFiles.length;i++) if(String(qFiles[i].id)===String(id)) return qFiles[i]; return null; }
+function _qfUpdate(f,patch,logText){
+  if(window._TRN||String(f.id).indexOf('trn-')===0){ Object.assign(f,patch); if(logText) try{ logActivity(logText,f.serial); }catch(e){} _qfRender(); return Promise.resolve(true); }
+  if(typeof supaReady!=='function'||!supaReady()){ showToast('Connect to the fast database first.'); _qfRender(); return Promise.resolve(false); }
+  return supa.from('quotation_files').update(patch).eq('id',f.id).select().single().then(function(r){
+    if(r&&r.error){ showToast(r.error.message||'Not saved'); _qfRender(); return false; }
+    Object.assign(f,r.data||patch); if(logText) try{ logActivity(logText,f.serial); }catch(e){} _qfRender(); return true;
+  },function(err){ showToast('Not saved: '+((err&&err.message)||err)); _qfRender(); return false; });
+}
+function _qfSetLabel(id,v){
+  var f=_qfFind(id); if(!f) return; v=String(v||'').trim(); if(v===(f.label||'')) return;
+  _qfUpdate(f,{label:v},'File renamed: '+(f.label||f.name)+' → '+(v||f.name));
+}
+function _qfSetProd(id,on){
+  var f=_qfFind(id); if(!f) return;
+  _qfUpdate(f,{for_production:!!on},(on?'File sent to production: ':'File no longer for production: ')+(f.label||f.name));
+}
+function _qfRemove(id){
+  var f=_qfFind(id); if(!f) return;
+  if(!_qfCanRemove(f)) return showToast('Only the person who added this file can remove it, on the day it was added. After that, ask an Admin.');
+  var why=prompt('Remove "'+(f.label||f.name)+'"?\n\nIt is kept in Google Drive and an Admin can restore it.\nReason (optional):','');
+  if(why===null) return;
+  _qfUpdate(f,{removed_at:new Date().toISOString(),removed_by:_qfMe(),removed_reason:String(why).trim()||null},
+    'File removed: '+(f.label||f.name)+(String(why).trim()?' — '+String(why).trim():''));
+}
+function _qfRestore(id){
+  var f=_qfFind(id); if(!f||!_qfIsAdmin()) return;
+  _qfUpdate(f,{removed_at:null,removed_by:null,removed_reason:null},'File restored: '+(f.label||f.name));
+}
+// One card for both stages, moved like the Activity log so there is one element and one list.
+function _placeFilesCard(stage){
+  var card=el('q-files-card'); if(!card) return;
+  var dest=(stage===2)?el('s2-rail'):el('s1-rail'); if(!dest) return;
+  var act=el('activity-card');
+  if(act&&act.parentNode===dest){ if(card.nextSibling!==act) dest.insertBefore(card,act); }
+  else if(card.parentNode!==dest) dest.appendChild(card);
+  _qfRender();
+}
+
 // Goes into a standalone document: plain colours only, never var().
 function _notePrintHtml(){
   var n=_noteOf(qStage===2), t=(n.text||'').trim(); if(!t||!n.print) return '';
@@ -31246,6 +31459,7 @@ function updateLockUI() {
   if(typeof renderSignatureBar==='function') renderSignatureBar();
   if(typeof _refreshUndoIqApprovalBtn==='function') _refreshUndoIqApprovalBtn();
   _renderNoteCards();   // after the sweep above: the internal note stays editable on a locked quotation
+  try{ _qfRender(); }catch(e){}   // files stay addable on a locked quotation: they are reference, not price
 }
 // ── Reactivation (Archived → Draft) ───────────────────────────────────────
 function _qIsArchived(){
@@ -31602,7 +31816,7 @@ function requestClientApprove(){
 // ══════════════════════════════════════════════════════════════════════════
 var Q_RAIL_CARDS=['fabcont-card','carcass-count-card','project-size-card','assembly-card',
                   'cl-charge-card','dc-charge-card','site-visit-card','bond-ins-card',
-                  'other-cost-card','sched-card','activity-card'];
+                  'other-cost-card','sched-card','q-files-card','activity-card'];
 var qStep=1;
 
 function _buildQuotationLayout(){
@@ -31623,7 +31837,7 @@ function _buildQuotationLayout(){
   var client=el('client-card'); if(client&&client.parentNode!==step1) step1.appendChild(client);
   // named cards to the rail
   Q_RAIL_CARDS.forEach(function(id){
-    if(id==='activity-card'&&qStage===2) return;   // on the Final Quotation for now — see _placeActivityCard
+    if((id==='activity-card'||id==='q-files-card')&&qStage===2) return;   // on the Final Quotation for now — see _placeActivityCard
     var n=el(id); if(n&&n.parentNode!==rail) rail.appendChild(n);
   });
   // everything else that is still a loose child of s1-wrap goes to the main column,
@@ -31665,6 +31879,7 @@ function _placeActivityCard(stage){
   var dest=(stage===2)?el('s2-rail'):el('s1-rail');
   if(dest&&card.parentNode!==dest) dest.appendChild(card);
   try{ renderActivityLog(); }catch(e){}
+  try{ _placeFilesCard(stage); }catch(e){}
 }
 function qGoStep(n){
   qStep=(n===2)?2:1;
@@ -50633,6 +50848,15 @@ function _joDocHtml(jo,status){
       +(uses.length?'<div class="sub">For: <b>'+e(uses.join(', '))+'</b></div>':'')
       +'<img data-jo-dwg="'+di+'" src="'+e(_joDrawingSrc(d))+'" alt="Drawing — loading from the quotation folder…" style="max-width:100%;border:1px solid #bbb"></div>';
   });
+  // Files the office ticked "For production" on the quotation (2026-12-19). Read live, not stored in
+  // the Job Order, so a file added after the Job Order was reserved still reaches the line.
+  var qfl=jo._qfList||(_serialRoot(jo.serial||'')===_qfFor?_qfProdOf(qFiles):[]);
+  if(qfl.length) h+='<div style="margin:10px 0"><h2>Files for production</h2><table style="border-collapse:collapse;font-size:11px">'
+    +'<tr><th style="border:1px solid #999;padding:3px 6px;text-align:left">File</th><th style="border:1px solid #999;padding:3px 6px;text-align:left">Name</th><th style="border:1px solid #999;padding:3px 6px;text-align:left">Added by</th></tr>'
+    +qfl.map(function(f){ return '<tr><td style="border:1px solid #999;padding:3px 6px">'+e(f.label||'')+'</td>'
+      +'<td style="border:1px solid #999;padding:3px 6px"><a href="'+e(_qfLink(f))+'">'+e(f.name)+'</a></td>'
+      +'<td style="border:1px solid #999;padding:3px 6px">'+e(f.added_by_name||f.added_by||'')+'</td></tr>'; }).join('')
+    +'</table><div class="sub">Open the links in Google Drive (Modcraft Quotations › '+e(_serialRoot(jo.serial||''))+' › Attachments).</div></div>';
   jo.boards.forEach(function(bm){
     if(!(bm.layout&&bm.layout.length)) return;
     var t=[bm.material,bm.color,(bm.thickness?bm.thickness+'mm':'')].filter(Boolean).join(' · ');
@@ -58520,6 +58744,7 @@ var LAMI_APP_MANUAL=
   +'- QUANTITY OF CUTTING LIST SERVICES: per-piece services count 1 per panel times the row quantity (editable); per-metre, sqm and carcass services need the total for the row, and 0 means it is counted on another row. In the analysis, a service with no quantity asks for it and cannot be confirmed away.\n'
   +'- VAT IN MATERIAL PRICES (from 17 Dec 2026): the price list prices of boards, edge band, HPL, compact laminate, raw boards and outsourced materials INCLUDE VAT; hardware and services do not. A new quotation takes the VAT out when the item is picked (2,910 shows as 2,598.21) and adds VAT once at the bottom, so it is correct for the line price to be lower than the price list. Quotations made before that keep their old prices, also after an unlock, a revision, a new option or an additional order. A typed outsourced price asks "Does this typed price include VAT?": press Yes, remove the VAT if the supplier quoted with VAT. The analysis summary in Designers Support still shows price list prices.\n'
   +'- MANUAL EDGEBANDING on the cutting list: never typed in metres. Set Edges on the row, add Manual Edgebanding under Additional services; the app computes edges x size x quantity, and the edge tape follows. Pick specific edges in its box when only some are by hand (the machine keeps the rest). On a tapered piece pick the tapered edge: the machine still bands all sides first, then that edge is banded again by hand. Curved or rounded edge = only for an edge that is not a straight side (rounded corner, curved top, round cut-out); For rounded corners type the radius and the number of corners as the drawing writes them (R27, 4 corners; + another R for a different radius): the app computes the curve (radius x 1.57 each), multiplies by the quantity and shortens the straight edges to where the curve starts, so nothing is charged twice. For a curved side or round cut-out type Other curve = metres of ONE piece along the edge, from where the straight side ends to where the next straight side begins (corners on that stretch included), and take that side out of Edges (a curved long side: 1L 2S, not 4S). Only one box is needed for any mix of straight sides (pick 1L 1S for one long and one short). Adding Manual Edgebanding a second time on the same row is only for a curve; adding any other service twice is refused with a message. An older list may still show "Typed total for the row".\n'
+  +'- FILES ON A QUOTATION: the Files card (beside the Activity log, both stages) holds drawings, photos, PDFs, Excel and CAD files for reference, up to 25 MB each. Add them after the quotation is first saved; they stay addable after locking. They are kept in Google Drive, in Modcraft Quotations > the quotation number > Attachments; the app keeps only the list. One set per quotation: every option and revision shares it. Give each a short label. Tick For production to send it with the Job Order: it is listed on the Job Order printout, in PMES (job Overview and each process Job Order) and in KEYSTONE View quotation. Files never appear on the client printout. Whoever added a file can remove it the same day; after that only an Admin can. Removed files are kept and an Admin can restore them. Production staff need view access to the Modcraft Quotations Drive folder to open them.\n'
   +'- SPECIAL CUT on the cutting list (Routering (Special Cut)): never typed in metres. Add what the router cuts on ONE piece: Rounded corners (radius and how many corners), Notch at a corner (width x depth), Notch along an edge (width x depth), Opening inside the panel (width x height, e.g. a sink cut-out), or Other shape (metres from the drawing). A piece can have several; the app adds them and multiplies by the quantity, and draws the piece with its cuts in red (also on the Job Order). The i beside it shows a picture of each kind. The panel saw cuts the overall rectangle as normal cutting; special cut is only what it cannot do.\n'
   +'- TAPERING on the cutting list (Handgrab tapering, Tapering 45 degrees): never typed in metres. Pick which side is tapered (1L = one long side, 1S = one short side); the app computes side x size x quantity. Not the full side = length of one taper in mm and how many on one piece. Angle is 45 unless typed, or read from Remarks (30 deg); it shows on the Job Order and labels. On a handgrab taper, + Band this edge again by hand adds Manual Edgebanding on the same side, because cutting the taper removes the banding; a mitered joint does not need it.\n'
   +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Additional services column of that row (cutting and edge banding are not in that list: they are computed from the size, edges and tape). Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
@@ -59700,6 +59925,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-19-quote-files', date:'19 Dec 2026', items:[
+    {id:'quote-files', icon:'ti-paperclip', title:'Attach files to a quotation',
+     text:'A Files card is on the quotation, beside the Activity log: add drawings, photos, PDFs, Excel or CAD files (up to 25 MB each) for everyone\'s reference. They are kept in Google Drive, in the quotation\'s folder under Attachments. Tick For production to send a file with the Job Order to KEYSTONE and PMES. Practise it in Training, scenario 28.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-19-special-cut', date:'19 Dec 2026', items:[
     {id:'special-cut', icon:'ti-shape', title:'Special cut computes itself',
      text:'In Designers Support, Cutting List, you no longer type the metres for a special cut. Add what is cut on ONE piece (rounded corners, notches, an opening, or another shape) and the app computes the metres times the quantity, and draws the piece. Click the i beside it to see each kind. Practise it in Training, scenario 27.',
@@ -61296,7 +61526,27 @@ window.sendChat=function(){
       {t:'Pick a board on every row and press Load into analysis',t_tl:'Pumili ng board sa bawat row at pindutin ang Load into analysis',
        why:'Special cut is in the services with the full metres. The Job Order lists each cut and draws the piece.',
        why_tl:'Nasa services na ang special cut na kumpleto ang metro. Nakalista sa Job Order ang bawat cut at may drawing ng piraso.',
-       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return _isScName(x.service)&&x.side&&x.qty>0; })); }}]}
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.extraServices||[]).some(function(x){ return _isScName(x.service)&&x.side&&x.qty>0; })); }}]},
+   {id:'quotefiles',title:'28. Attach files to a quotation',title_tl:'28. Mag-attach ng files sa quotation',
+    goal:'Attach a drawing to a quotation and send it to production with the Job Order.',
+    goal_tl:'Mag-attach ng drawing sa quotation at ipadala ito sa production kasama ng Job Order.',
+    start:function(){
+      freshQuotation();
+      try{ qFabMode='carcass'; qAreas[0].items[0].qty=2; renderItems(); recalc(); }catch(e){}
+    },
+    steps:[
+      {t:'Fill in the client name and press Save draft',t_tl:'Ilagay ang pangalan ng client at pindutin ang Save draft',
+       why:'Files are kept under the quotation number, so the quotation must be saved first.',
+       why_tl:'Naka-save ang files sa ilalim ng quotation number, kaya kailangang naka-save muna ang quotation.',
+       go:Q2,sel:'#s1-savedraft-btn',ok:function(){ return T(); }},
+      {t:'In the Files card, press Add file and pick any drawing or photo from this PC',t_tl:'Sa Files card, pindutin ang Add file at pumili ng kahit anong drawing o larawan sa PC na ito',
+       why:'In real use it goes to Google Drive, in the quotation\'s folder under Attachments. In practice it stays in this browser.',
+       why_tl:'Sa totoong gamit, napupunta ito sa Google Drive, sa folder ng quotation sa ilalim ng Attachments. Sa practice, nananatili lang ito sa browser na ito.',
+       go:Q2,sel:'#qf-add',ok:function(){ return (window.qFiles||[]).some(function(f){ return !f.removed_at; }); }},
+      {t:'Give it a short label and tick For production',t_tl:'Lagyan ng maikling label at i-tick ang For production',
+       why:'Ticked files go with the Job Order to KEYSTONE and PMES. Unticked ones stay with the office. None print on the client copy.',
+       why_tl:'Ang mga naka-tick ay kasama ng Job Order papunta sa KEYSTONE at PMES. Ang hindi naka-tick ay para lang sa office. Wala sa mga ito ang lalabas sa printout ng client.',
+       go:Q2,sel:'#qf-body input[type=checkbox]',ok:function(){ return (window.qFiles||[]).some(function(f){ return f.for_production&&!f.removed_at; }); }}]}
   ];
   window._TRN_SCENARIOS=S;
 

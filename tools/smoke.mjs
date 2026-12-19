@@ -9718,6 +9718,34 @@ const PROFILES = {
         return JSON.stringify([x,(r.holeSchedule||[]).reduce(function(a,h){ return a+(+h.qty||0); },0),!!(r.components[0].svcMissing)]);
       } finally { window.SERVICES=keep; }
     }, JSON.stringify([['Groove (Backing) 0.8','Handle Installation 2','Lipping 1.4'],12,false]));
+    if (typeof window._qfFiles === 'function') { let qfRes;
+      var keep={supaReady:window.supaReady,supa:window.supa,fetch:window.fetch,ensureDriveFolder:window.ensureDriveFolder,ensureQuotationFolder:window.ensureQuotationFolder,_driveGet:window._driveGet,_drivePost:window._drivePost,logActivity:window.logActivity,gUser:window.gUser,gToken:window.gToken,gTokenExpiry:window.gTokenExpiry,qSerial:window.qSerial,qDraftKey:window.qDraftKey};
+      var calls=[], rows=[];
+      try{
+        gUser={email:'karen@x.ph',name:'Karen'}; gToken='t'; gTokenExpiry=Date.now()+3e6;
+        qSerial='QT-W00000999.R1'; qDraftKey='';
+        window.supaReady=function(){ return true; };
+        window.ensureDriveFolder=function(){ return Promise.resolve('ROOT'); };
+        window.ensureQuotationFolder=function(s){ calls.push('folder '+s); return Promise.resolve('Q'); };
+        window._driveGet=function(){ return Promise.resolve({files:[]}); };
+        window._drivePost=function(p,b){ calls.push('mkdir '+b.name); return Promise.resolve({id:'ATT'}); };
+        window.fetch=function(u){ calls.push(/resumable/.test(u)?'start':'put'); return Promise.resolve(/resumable/.test(u)?new Response('',{status:200,headers:{Location:'https://up/x'}}):new Response('{"id":"D1"}',{status:200})); };
+        window.logActivity=function(){};
+        window.supa={from:function(){ var q={select:function(){return q;},eq:function(){return q;},is:function(){return q;},
+          order:function(){ return Promise.resolve({data:rows.slice()}); },
+          insert:function(o){ q.ins=Object.assign({id:'r1',added_at:new Date().toISOString()},o); rows.push(q.ins); return q; },
+          update:function(p){ q.up=p; return q; },
+          single:function(){ return Promise.resolve({data:q.up?Object.assign({},rows[0],q.up):q.ins}); }}; return q; }};
+        _qfFor=''; await _qfLoad(true);
+        _qfFiles([new File(['x'],'Elev.pdf',{type:'application/pdf'})]);
+        await new Promise(function(r){ setTimeout(r,200); });
+        _qfSetProd(qFiles[0].id,true); await new Promise(function(r){ setTimeout(r,50); });
+        var jo=_joDocHtml({joNumber:'JO-1',serial:'QT-W00000999-2',parts:[],boards:[],drawings:[],bander:'',services:{},hardware:[],holes:[],hpl:[]},'reserved');
+        qfRes = JSON.stringify([calls.join(','),qFiles.length,qFiles[0].serial,qFiles[0].drive_id,/Files for production[\s\S]*D1/.test(jo),
+          _qfCanRemove(qFiles[0]),_qfCanRemove(Object.assign({},qFiles[0],{added_by:'other@x.ph'})),
+          _qfCanRemove(Object.assign({},qFiles[0],{added_at:new Date(Date.now()-2*864e5).toISOString()}))]);
+      } finally { Object.keys(keep).forEach(function(k){ window[k]=keep[k]; }); _qfFor=''; qFiles=[]; }
+      check('quotation files: Drive Attachments folder, one record, For production on the Job Order, remove rules', () => qfRes, JSON.stringify(['folder QT-W00000999,mkdir Attachments,start,put',1,'QT-W00000999','D1',true,true,false,false])); }
 return out;
     }
   },
