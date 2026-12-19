@@ -38,6 +38,7 @@ await page.evaluate(() => {
 await W(2000); await page.evaluate(() => { try { trnDemoEnd(); } catch (e) {} }); await W(400);
 console.log('start      ', await steps());
 await page.evaluate(() => { el('cl-name').value = 'Practice Client'; saveDraftS1(); }); await W(3500); console.log('1 save     ', await steps(), await page.evaluate(() => qSerial));
+await page.click('#q-files-top'); await W(400);
 await page.setInputFiles('#qf-input', { name: 'Kitchen elevation.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 practice') });
 await W(1200); console.log('2 add file ', await steps(), await page.evaluate(() => el('qf-body').textContent.replace(/\s+/g,' ').slice(0,80)));
 await page.check('#qf-body input[type=checkbox]'); await W(1200); console.log('3 for prod ', await steps());
