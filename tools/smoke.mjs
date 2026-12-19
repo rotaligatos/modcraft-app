@@ -9686,7 +9686,11 @@ const PROFILES = {
           return { s: run(row('Handgrab tapering × 1S')), deg: run(row('Handgrab tapering × 1L @30°')), rem: run(row('Handgrab tapering × 300mm(2)', '22 deg')), none: run(row('Handgrab tapering')), old: run(row('Handgrab tapering (along width) × 1.341 lm')), low: run(row('Handgrab tapering × 0.447 lm')), grv: run(row('Grooving (3mm width melamine) × 1L')), side: [_taperSideIn('handgrab tapering 1S'), _taperSideIn('EB 1L, handgrab 1S'), _taperSideIn('2W 1L tapering')].join('/') };
         } finally { SERVICES = keep; }
       }, { s: 'Handgrab tapering|1.341|1S at 45°||false', deg: 'Handgrab tapering|4.5|1L at 30°||false', rem: 'Handgrab tapering|1.8|300 mm × 2 at 22°||false', none: '|0||tpr|false', old: 'Handgrab tapering|1.341|width||false', low: 'Handgrab tapering|0.447|||true', grv: 'Grooving (3mm width melamine)|4.5|1L||false', side: '1S//' });
-      return out;
+          check('override approval holds (no stale pending, no second approval)', function(){
+      var src=String(window._markOverrideApproved||'')+String(window.openApprovalAction||'');
+      return /_localActions\[n\.reqId\]=\{action:'approved'/.test(src) && /already '\+n\.status/.test(src);
+    }, true);
+return out;
     }
   },
 
