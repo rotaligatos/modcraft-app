@@ -15576,3 +15576,8 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
   0.05 lm for 10 sides) were NOT changed; Rommel to decide.
 - Review of the cutting-list services is now done (grooving, tapering, special cut). Still paused from earlier: Groove for
   Insert output 8,395 m/shift, Handgrab tapering has no output, Wall Cladding typed price, ₱0 partition items.
+- **Decided (Rommel, 2026-12-19): contingency on per-board services stays in the QUANTITY, as is.** A lamination line can read
+  one more than the boards (8 boards → 9 laminations at 10%), most visibly when the boards are not charged (Subsidiary) and
+  keep their exact count. Offered and declined: put the contingency back in the service rate (8 × ₱772.20), drop it when the
+  client supplies the boards, or show the allowance on uncharged materials. When a client questions it, set the quotation's
+  contingency to 0 (Contingency & charges card). Do not re-raise.
