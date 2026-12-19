@@ -9709,6 +9709,15 @@ const PROFILES = {
         return JSON.stringify([a,b]);
       } finally { window.SERVICES=keep; }
     }, JSON.stringify([['Routered Handgrab / Finger handgrab','Boring 15mm, 10mm, 8mm dia (Minifix) x 8 holes','Handgrab Groove'],['Sanding','Trimming']]));
+    check('website services added 2026-12-19 arrive with their quantities', function(){
+      var keep=window.SERVICES; window.SERVICES=[{name:'Lipping',unit:'lm',price:1},{name:'Groove (Backing)',unit:'lm',price:1},{name:'Handle Installation',unit:'pc',price:1},{name:'Boring 4mm',unit:'lm',price:1}];
+      try{
+        var r=_cutListToAnalysis({grain:'L',hardware:[],hpl:[],panels:[{group:'K',part:'Door',mat:'Real White PB 4x8 2F (18mm, Matte)',L:700,W:400,th:18,qty:2,ebt:'',
+          svcs:['Lipping (L)','Groove (Backing) (W)','Handle Installation \u00d7 1 pcs','Boring 4mm \u00d7 6 holes'],remarks:''}]});
+        var x=(r.extraServices||[]).map(function(e){ return e.service+' '+e.qty; }).sort();
+        return JSON.stringify([x,(r.holeSchedule||[]).reduce(function(a,h){ return a+(+h.qty||0); },0),!!(r.components[0].svcMissing)]);
+      } finally { window.SERVICES=keep; }
+    }, JSON.stringify([['Groove (Backing) 0.8','Handle Installation 2','Lipping 1.4'],12,false]));
 return out;
     }
   },
