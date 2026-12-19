@@ -83,7 +83,7 @@ const dl = await page.evaluate(async () => {
            panelHeader: window.XLSX.utils.sheet_to_json(wb.Sheets['Cutting List'], { header: 1 })[0] };
 });
 step('template file fetches and parses as a real workbook', dl.ok && dl.size > 5000, JSON.stringify({ size: dl.size, sheets: dl.sheets }));
-step('template "Cutting List" header matches MCL\'s own XL_PANEL_HDR', dl.ok && dl.panelHeader && dl.panelHeader[0] === 'Group (cabinet/area)' && dl.panelHeader.length === 12, JSON.stringify(dl.panelHeader));
+step('template "Cutting List" header matches MCL\'s own XL_PANEL_HDR', dl.ok && dl.panelHeader && dl.panelHeader[0] === 'Group (cabinet/area)' && dl.panelHeader.length === 13 && /^Area/.test(dl.panelHeader[12]), JSON.stringify(dl.panelHeader));
 
 // Also drive the REAL button + REAL Playwright download event, not just fetch().
 const [download] = await Promise.all([
