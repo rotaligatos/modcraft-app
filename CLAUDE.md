@@ -15554,9 +15554,6 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 - **Override approval held** (`1c94e21`): `_markOverrideApproved` now sets the 30 s `_localActions` guard like every
   other approval; a poll before the save landed copied the stale "pending" back and Rommel approved QT-M00000269 twice
   (applied twice, Raven told twice, no price harm). `openApprovalAction` refuses an override that is no longer pending.
-- **QT-W00000521 (mandriva builders)**: 9 laminations for 8 boards is the new contingency-in-quantity (8 x 1.10 = 8.8 → 9);
-  materials not charged (Subsidiary WCLI) get no allowance, so they show 8 and 16. Rommel zeroed the contingency himself
-  and tells production; no code change. Any rate 1–12.5% gives 9.
 - **Special cut computes itself** (`0122aa5`), approved by Rommel ("Build both" — reference pictures + piece drawing).
   Chip: `Routering (Special Cut) × R25(4)+C100x50(2)+E300x80(1)+O400x200(1)+X0.3 cut/pc` (`SC_RE`, `_scParse`, `_scText`,
   `_scDesc`, `_scCheck`, `_scTypedLow`, `_isScName`). Per piece: R = R x 1.5708 per corner, C = w+d, E = w+2d, O = 2(w+h),
