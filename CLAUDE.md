@@ -15613,8 +15613,9 @@ Rommel: each price is entered in one place. Plan: (1) prices, done here; (2) a r
 Team request: attach drawings, photos, PDFs to a quotation for everyone's reference and for production. Rommel's
 choices: stored in **Google Drive only** (not Supabase), **one folder per quotation** with the team's files in an
 **Attachments** sub-folder (Modcraft Quotations › <serial> › Attachments).
-- **Files card** (`#q-files-card`) on both stages, moved with the Activity log (`_placeFilesCard`, called from
-  `_placeActivityCard`; in `Q_RAIL_CARDS`). Add after the first save (keyed by `_serialRoot`, so options and revisions
+- **Files button** (`#q-files-top`, beside Job Order at the top) opens window `#ov-qfiles` (`openQuotFiles`); shows
+  "Files (N)". First built as a rail card, moved the same day at Rommel's request. **Notes** moved the same day to the
+  right column above Scheduling (Stage 1 via `s1-note-slot` in `Q_RAIL_CARDS`; Stage 2 slot inside `r` before `sched`). Add after the first save (keyed by `_serialRoot`, so options and revisions
   share one set); stays addable when locked (`_qfRender` runs after `updateLockUI`'s sweep). 25 MB per file.
 - Upload: `_qfAttachFolder` (finds/creates Attachments) + `_qfDriveUpload` = Drive **resumable** upload (simple
   multipart takes only 5 MB). Drive file name `<serial> — <original name>`.
