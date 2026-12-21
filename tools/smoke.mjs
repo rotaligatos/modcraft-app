@@ -4361,18 +4361,18 @@ const PROFILES = {
             const asmQ = (cs.extraServicesByName.find(x => /board assembl/i.test(x.service)) || {}).qty;
             const comp = { layers: c.components.map(x => [x.thickness, x.length, x.width]), cutNet: r(cs.cuttingLMNet), asm: r(asmQ),
               ebThick: (cs.edgebandingByService.find(x => /38mm/.test(x.service)) || {}).lm > 0, ebNet: Math.round(cs.edgebandingLM / (1 + (w.prodSettings.ebtWastage || 0) / 100) * 100) / 100,
-              part: [jo.parts[0].L, jo.parts[0].W, jo.parts[0].cutL, jo.parts[0].cutW], route: jo.parts[0].route.slice(0, 3).join('>') };
+              part: [jo.parts[0].L, jo.parts[0].W, jo.parts[0].cutL, jo.parts[0].cutW], route: jo.parts[0].route.slice(0, 5).join('>') };
             const wh = run('whole', { L: 1200, W: 600, qty: 4 });
             const ws = w.prodComputeServices(wh.components, [], wh.extraServices || []);
             const wb = w.prodComputeBom(wh.components);
             const wjo = w._joBuild(Object.assign({}, wh, { _bom: wb }), { joNumber: 'JO-T' });
             const whole = { cutNet: r(ws.cuttingLMNet), asm: r((ws.extraServicesByName.find(x => /board assembl/i.test(x.service)) || {}).qty), boards: wb.map(b => b.boardsNeeded),
-              route: wjo.parts[0].route.slice(0, 2).join('>') };
+              route: wjo.parts[0].route.slice(0, 3).join('>') };
             const nob = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], panels: [{ group: 'K', part: 'Top', mat: l1, th: 36, L: 600, W: 400, qty: 1, ebt: '', svcs: [], remarks: '' }] });
             return { comp, whole, noBuildFlag: /pick a board assembly build/.test(nob.components[0].reviewNote || '') };
           } finally { w.SERVICES = keep; w.prodSettings.asmAllowance = keepA; }
-        }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>EBB' },
-             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>CUT' }, noBuildFlag: true });
+        }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
+             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>GCR>TRM' }, noBuildFlag: true });
       if (typeof window._buildCostReportSnapshot === 'function' && typeof window._cmAddOnBase === 'function')
         check('client-supplied split: the Cost Report states the add-on in the price', () => {
           const w = window;

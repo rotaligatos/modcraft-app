@@ -15750,3 +15750,9 @@ Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), mad
 - `_prodNormalizeComponent` keeps asm/finL/finW/asmTrim/asmNoCut (without it the trim was lost on load).
 - MSSI website template: Board Assembly per lm (lists.json, published). HPL on an assembled board: NOT built yet (Rommel: assembly first).
 - What's new, Lami guide, training scenario 30 (`tools/sim_trn30.mjs`), smoke check.
+- **Route corrected same day (Rommel):** cut components = CUT (each layer, normal cutting rate for its board) → GLU → GCR (glue curing)
+  → TRM (cut to finished size) → edge banding ONLY when the boards are laminated (layer 1 faces ≥ 1, normally 1F); raw boards
+  are banded after they are laminated (route has no bander, part flagged, row flagged if it has an edge code). Whole boards = GLU → GCR → TRM.
+  New PMES stages **GCR** (sort 26) and **TRM** (27) in `pmes_stage_types`; `adm_release_gate` stage list now
+  `…'GLU','GCR','TRM','MHPL'…` (migration `pmes_stages_board_assembly_cure_trim`). PMES `schedule.js`: GCR takes no days,
+  the step after GLU starts the next day (overnight cure — an assumption; confirm glue cure time). TRM capacity must be set in PMES.
