@@ -7110,6 +7110,21 @@ const PROFILES = {
           return { single: c({ qty: 1 }), pueblo: c({ qty: 4, endWalls: 2 }), setsShelf: c({ qty: 16, endWalls: 2, perSet: 4, addons: { 'Floating shelf': true } }),
                    urinal: window._partitionComponents({ type: 'Urinal Partition', qty: 2 }), other: window._partitionComponents({ type: 'Kitchen Base Cabinet', qty: 3 }) };
         }, { single: 5, pueblo: 12, setsShelf: 64, urinal: 2, other: null });
+      /* 2026-12-21: QT-W00000523, an additional order for edge tape only, could not be locked: it has
+         no components, so no project size. Materials/hardware only = no project size needed; an empty
+         quotation and one with services still need it. */
+      if (typeof window._projectSizeGateOk === 'function')
+        check('Lock: materials-only quotation needs no project size', () => {
+          const w = window, keep = { m: w.qFabMode, a: w.qAreas, p: w.qProjectSize, d: w.qDrawingAnalysis };
+          try {
+            w.qFabMode = 'services'; w.qProjectSize = 0; w.qDrawingAnalysis = null;
+            const base = { items: [{ type: 'Kitchen Base Cabinet', qty: 0 }], bomItems: [{ type: 'Kitchen Base Cabinet', qty: 0 }], svcItems: [], hwItems: [], matItems: [] };
+            w.qAreas = [Object.assign({}, base, { matItems: [{ name: 'Edge tape', unit: 'lm', qty: 90, price: 20 }] })]; const tape = w._projectSizeGateOk();
+            w.qAreas = [Object.assign({}, base)]; const empty = w._projectSizeGateOk();
+            w.qAreas = [Object.assign({}, base, { matItems: [{ name: 'Edge tape', unit: 'lm', qty: 90, price: 20 }], svcItems: [{ svcIdx: 0, qty: 5 }] })]; const svc = w._projectSizeGateOk();
+            return { tape, empty, svc };
+          } finally { w.qFabMode = keep.m; w.qAreas = keep.a; w.qProjectSize = keep.p; w.qDrawingAnalysis = keep.d; }
+        }, { tape: true, empty: false, svc: false });
       /* 2026-10-14: whole units per kind across the quotation. White 3.3 + 2x1 = 5.3 -> 6, black
          4.1 -> 5, hinge 2.5 -> 3: +P1,605 when charged; P0 (still rounded) when not charged. */
       if (typeof window._materialRoundingTopUps === 'function')
