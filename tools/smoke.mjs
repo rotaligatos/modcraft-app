@@ -2459,7 +2459,7 @@ const PROFILES = {
             w._applyAppSettings({ prodAllowances: { cutAllowance: 12, ebtWastage: 6 } });
             return { collected: out, applied: [w.prodSettings.cutAllowance, w.prodSettings.ebtWastage] };
           } finally { w.prodSettings.cutAllowance = saved.c; w.prodSettings.ebtWastage = saved.e; }
-        }, { collected: { hgBaseM: 1, cutAllowance: 7, ebtWastage: 4, offcutRule: {} }, applied: [12, 6] });
+        }, { collected: { hgBaseM: 1, cutAllowance: 7, asmAllowance: 10, ebtWastage: 4, offcutRule: {} }, applied: [12, 6] });
       /* 2026-09-26 — plant: a 2F board takes 2 HPL sheets and a 1F board 1; lamination is priced
          per board. Both used to be the panels' area in sqm against a per-piece price. */
       if (typeof window.prodBuildSummary === 'function' && typeof window.prodComputeBom === 'function')
@@ -4343,6 +4343,36 @@ const PROFILES = {
           const reflectCarries = /if\(sv\.cmShare>0\) _nsi\.cmQty=/.test(w._prodReflectFill.toString());
           return { flags, cuttingShare: Math.round(cli / full * 100) / 100, noClient, reflectCarries };
         }, { flags: [true, false], cuttingShare: 0.25, noClient: null, reflectCarries: true });
+      if (typeof window._asmBuildLabel === 'function')
+        check('board assembly: cut components cut bigger and trimmed, whole boards glued then cut once, over 25mm with no build is flagged', () => {
+          const w = window, keep = w.SERVICES, keepA = w.prodSettings.asmAllowance;
+          try {
+            w.SERVICES = [{ name: 'Cutting MDF/PB/Plywood', unit: 'lm', price: 15 }, { name: 'Board Assembly', unit: 'lm', price: 150 },
+              { name: 'Edgebanding (thk.38mm to 50mm) EVA', unit: 'lm', price: 50 }, { name: 'Edgebanding EVA', unit: 'lm', price: 20 }];
+            w.prodSettings.asmAllowance = 10;
+            const l1 = 'Real White PB 4x8 1F (18mm, Matte)', l2 = 'Real White PB 4x8 1F (25mm, Matte)';
+            const run = (mode, p) => { const a = { l1, l2, mode }; const lab = w._asmBuildLabel(a);
+              const o = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], asm: [a], panels: [Object.assign({ group: 'K', part: 'Top', mat: lab, th: 43, ebt: '', svcs: [], remarks: '' }, p)] });
+              o.components = o.components.map(w._prodNormalizeComponent); return o; };   // the loader's own path keeps the new fields
+            const r = (x, n) => Math.round(x * 1000) / 1000;
+            const c = run('comp', { L: 490, W: 390, qty: 2, ebt: '4S', emat: 'White tape' });
+            const cs = w.prodComputeServices(c.components, [], c.extraServices || []);
+            const jo = w._joBuild(Object.assign({}, c, { _bom: w.prodComputeBom(c.components) }), { joNumber: 'JO-T' });
+            const asmQ = (cs.extraServicesByName.find(x => /board assembl/i.test(x.service)) || {}).qty;
+            const comp = { layers: c.components.map(x => [x.thickness, x.length, x.width]), cutNet: r(cs.cuttingLMNet), asm: r(asmQ),
+              ebThick: (cs.edgebandingByService.find(x => /38mm/.test(x.service)) || {}).lm > 0, ebNet: Math.round(cs.edgebandingLM / (1 + (w.prodSettings.ebtWastage || 0) / 100) * 100) / 100,
+              part: [jo.parts[0].L, jo.parts[0].W, jo.parts[0].cutL, jo.parts[0].cutW], route: jo.parts[0].route.slice(0, 3).join('>') };
+            const wh = run('whole', { L: 1200, W: 600, qty: 4 });
+            const ws = w.prodComputeServices(wh.components, [], wh.extraServices || []);
+            const wb = w.prodComputeBom(wh.components);
+            const wjo = w._joBuild(Object.assign({}, wh, { _bom: wb }), { joNumber: 'JO-T' });
+            const whole = { cutNet: r(ws.cuttingLMNet), asm: r((ws.extraServicesByName.find(x => /board assembl/i.test(x.service)) || {}).qty), boards: wb.map(b => b.boardsNeeded),
+              route: wjo.parts[0].route.slice(0, 2).join('>') };
+            const nob = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], panels: [{ group: 'K', part: 'Top', mat: l1, th: 36, L: 600, W: 400, qty: 1, ebt: '', svcs: [], remarks: '' }] });
+            return { comp, whole, noBuildFlag: /pick a board assembly build/.test(nob.components[0].reviewNote || '') };
+          } finally { w.SERVICES = keep; w.prodSettings.asmAllowance = keepA; }
+        }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>EBB' },
+             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>CUT' }, noBuildFlag: true });
       if (typeof window._buildCostReportSnapshot === 'function' && typeof window._cmAddOnBase === 'function')
         check('client-supplied split: the Cost Report states the add-on in the price', () => {
           const w = window;
@@ -6958,7 +6988,7 @@ const PROFILES = {
             return { n: c.length, th: c.map((x) => x.thickness), faces: c.map((x) => x.faces), ebt: c.map((x) => x.ebt),
                      sku: c[0].catalogName, ba: ba && ba.qty, review: c[0].needsReview };
           } finally { w.dbMaterials = keep; }
-        }, { n: 2, th: [18, 18], faces: [1, 1], ebt: ['4s', ''], sku: 'Real White PB 4x8 1F (18mm, Matte)', ba: 6, review: false });
+        }, { n: 2, th: [18, 18], faces: [1, 1], ebt: ['4s', ''], sku: 'Real White PB 4x8 1F (18mm, Matte)', ba: 6, review: true });   // 2026-12-21: still estimated, but flagged to pick a board assembly build
         check('Client wording: long descriptions read to colour/substrate/texture; HPL raw boards never get a coloured board', () => {
           const w = window, keep = w.dbMaterials;
           w.dbMaterials = ['Segatto Coffee/Warm White PB 4x8 (15mm, Crosscut)', 'Warm White PB 4x8 2F (15mm, Matte)',

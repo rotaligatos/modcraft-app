@@ -5061,6 +5061,7 @@ var prodSettings = {
   ebtWastage: 5,
   // Production allowance added to cutting length (%). Plant default is 12; Rommel chose 10.
   cutAllowance: 10,
+  asmAllowance: 10,
   // Handgrab Installation: the price covers one handgrab up to this many metres; the excess is charged
   // per metre at the same price (Rommel, 2026-12-16).
   hgBaseM: 1,
@@ -24664,6 +24665,32 @@ function _hgCalc(o){
   return r;
 }
 var MEB_PICK_RE=/\s*[x\u00d7]\s*(4S|[12][LS](?:\s+[12][LS])?)\s*$/i;
+// ── Board assembly (Rommel, 2026-12-21) ─────────────────────────────────────────────────────────
+// Two boards glued into a thicker one (18mm + 25mm = 43mm). Declared once in the Cutting List, then
+// picked as a panel's material, like an HPL build. Two ways to make it:
+//  whole: the two 4x8 boards are glued first, then cut once at the finished size (no allowance);
+//         Board Assembly = the glued board's edge, per glued board.
+//  comp:  each layer is cut at the finished size + the allowance, glued, then trimmed to the finished
+//         size, because the layers never glue flush. Boards are counted at the cut size, cutting is
+//         charged on each layer and again for the trim; Board Assembly = each piece's edge.
+function _asmAllowance(){ var v=+prodSettings.asmAllowance; return isFinite(v)&&v>=0?v:10; }
+function _asmLayerTh(sku){ return (typeof _prodParseMaterialDescriptor==='function'&&_prodParseMaterialDescriptor(String(sku||'')).thickness)||0; }
+function _asmBuildLabel(a){
+  if(!a||!String(a.l1||'').trim()||!String(a.l2||'').trim()) return '';
+  var t1=_asmLayerTh(a.l1), t2=_asmLayerTh(a.l2);
+  return 'Glued '+(t1&&t2?(t1+t2)+'mm ('+t1+' + '+t2+')':'board')+' · '+String(a.l1).trim()+' + '+String(a.l2).trim()
+    +' · '+(a.mode==='whole'?'whole boards':'cut components');
+}
+function _asmServiceName(){
+  for(var i=0;i<(SERVICES||[]).length;i++){ var n=(SERVICES[i]&&SERVICES[i].name)||''; if(/^board\s*assembl/i.test(n)) return n; }
+  return 'Board Assembly';
+}
+// Edge banding on a glued piece 38 to 50mm thick has its own rate.
+function _asmEdgeService(th){
+  if(!(th>=38&&th<=50)) return '';
+  for(var i=0;i<(SERVICES||[]).length;i++){ var n=(SERVICES[i]&&SERVICES[i].name)||''; if(/^edge\s*banding/i.test(n)&&/38\s*mm/i.test(n)&&!_isMinChargeName(n)) return n; }
+  return '';
+}
 function _cutListToAnalysis(cl,order){
   var panels=(cl&&cl.panels)||[], hplRows=(cl&&cl.hpl)||[], hw=(cl&&cl.hardware)||[];
   var jobGrain=_webGrainToModcraft(cl&&cl.grain)||'length';
@@ -24700,6 +24727,9 @@ function _cutListToAnalysis(cl,order){
       svcs:[], remark:'lamination only — whole board, no cutting', __lamOnly:true});
   }
   var allPanels=panels.concat(lamPanels);
+  var asmBuilds={};
+  ((cl&&cl.asm)||[]).forEach(function(a){ var k=_asmBuildLabel(a); if(k) asmBuilds[k]={l1:String(a.l1).trim(),l2:String(a.l2).trim(),mode:a.mode==='whole'?'whole':'comp',
+    t1:_asmLayerTh(a.l1),t2:_asmLayerTh(a.l2),label:k}; });
   var comps=[], warn=[], facesUnknown=0, holes=[], extraSvcs=[];
   for(var p=0;p<allPanels.length;p++){
     var pn=allPanels[p];
@@ -24710,6 +24740,9 @@ function _cutListToAnalysis(cl,order){
     var notes=[], review=[], svcStart=extraSvcs.length;
     var L=+pn.L||0, W=+pn.W||0;
     var label=String(pn.mat||'').trim();
+    // A board assembly is read as its first layer; the second layer is added after the panel.
+    var ab=asmBuilds[label]||null;
+    if(ab){ pn=Object.assign({},pn,{mat:ab.l1,th:ab.t1||+pn.th||0}); label=ab.l1; }
     var b=builds[label];
     var material='', color='', faces=0, catalogName='', hplSku='', colorB='', hplSkuB='';
     var boardText=b?String(b.sub||''):label;   // the board's own name: its size (4x8, 6x8 …) is read from it
@@ -24929,7 +24962,7 @@ function _cutListToAnalysis(cl,order){
         // Priced per piece, no count typed: one on each panel. (A length typed on it before
         // 2026-12-16, when these wrongly asked for metres, is not a count.)
         extraSvcs.push({service:_svcQtyOf(sv).base,qty:+pn.qty||1,unit:'pc',notes:whereSvc});
-      } else if(/board\s*assembl/i.test(sv)&&(+pn.th||0)>25){
+      } else if(/board\s*assembl/i.test(sv)&&(ab||(+pn.th||0)>25)){
         glueAsked=_svcQtyOf(sv).base;   // a glued panel: the app adds it from the panel's perimeter
       } else if(/manual\s*edge/i.test(sv)&&!/min(imum)?\s*charge/i.test(sv)&&!/[x\u00d7]\s*[\d.]*\s*lm\b/i.test(sv)
           &&!/\(\s*(?:[LW]|[\d.]+\s*mm)\s*\)\s*$/i.test(sv)){
@@ -25027,6 +25060,7 @@ function _cutListToAnalysis(cl,order){
           +'mm boards; set which boards make it up');
       } else {
         lam={boards:nb,bt:bt};
+        review.push(th+'mm is not a board: pick a board assembly build for this row (Cutting List, Board assembly builds). Until then it is estimated as '+nb+' × '+bt+'mm boards glued, with no allowance or trim cut');
         if(nb>2) review.push(th+'mm = '+nb+' × '+bt+'mm boards — the inner board'+(nb>3?'s have':' has')
           +' no face to show; confirm the board for '+(nb>3?'them':'it'));
         // Only when the label describes the finished panel (its own thickness): a mapped 18mm board
@@ -25043,7 +25077,15 @@ function _cutListToAnalysis(cl,order){
           +(eb.ebt?' — edge tape must be at least '+th+'mm wide':''));
       }
     }
-    if(glueAsked){ if(lam) notes.push('service: '+glueAsked+' (computed from the glued boards)'); else svcMissing.push({service:glueAsked,kind:'lm'}); }
+    if(glueAsked){ if(lam||ab) notes.push('service: '+glueAsked+' (computed from the glued boards)'); else svcMissing.push({service:glueAsked,kind:'lm'}); }
+    var asmTot=ab?(ab.t1+ab.t2):0;
+    if(ab){
+      if(!(ab.t1>0&&ab.t2>0)) review.push('board assembly: a layer does not state its thickness — check the build');
+      if(asmTot>50) review.push('glued '+asmTot+'mm is over 50mm — the price list has no edge banding rate that thick; check the banding');
+      // Cut components: Board Assembly per metre of each piece's edge. Whole boards: per glued board, from the layout (prodComputeServices).
+      if(ab.mode!=='whole') extraSvcs.push({service:_asmServiceName(),qty:Math.round(2*(L+W)/1000*(+pn.qty||1)*1000)/1000,unit:'lm',side:'glued '+asmTot+'mm',notes:whereSvc});
+      notes.push('board assembly: '+ab.l1+' + '+ab.l2+' glued to '+asmTot+'mm'+(eb.ebt?' — edge tape must be at least '+asmTot+'mm wide':''));
+    }
     // Special cut + edge banding = MANUAL EDGEBANDING for the whole piece (Rommel, 2026-10-17): an
     // irregular piece is banded by hand, and its banded length follows the real outline (cut-out
     // edges included), not the overall rectangle. A Manual Edgebanding chip on the row (typed, or
@@ -25112,12 +25154,36 @@ function _cutListToAnalysis(cl,order){
       services:extraSvcs.slice(svcStart).map(function(x){ var o={service:x.service,qty:x.qty,unit:x.unit||'lm'}; if(x.side) o.side=x.side; if(x.tot) o.tot=1; return o; }), rowId:rowId
     };
     if(pn.drawing&&pn.drawing.source) baseComp.drawing={source:String(pn.drawing.source),page:+pn.drawing.page||0};
+    if(ab){
+      var aw=ab.mode==='whole', al=aw?0:_asmAllowance();
+      baseComp.asm={label:ab.label,mode:ab.mode,layer:1,total:asmTot};
+      baseComp.finL=L; baseComp.finW=W;
+      if(!aw){ baseComp.length=L+al; baseComp.width=W+al; baseComp.asmTrim=true; }
+      baseComp.remark=[baseComp.remark,aw?'glued as whole boards ('+ab.t1+' + '+ab.t2+'mm), then cut to '+L+' × '+W
+        :'layer 1 of 2: cut '+(L+al)+' × '+(W+al)+', glue to layer 2, then trim to '+L+' × '+W].filter(Boolean).join(' · ');
+    }
     if(b&&b.csHpl) baseComp.clientHpl=true;
     if(b&&b.csBoard) baseComp.clientBoard=true;
     if(pn.cs&&!b) baseComp.clientBoard=true;   // the client's own board on a plain row (2026-12-19)
     // A whole board handed over laminated has no cutting direction: 1220 × 2440 and 2440 × 1220 are the same board.
     if(pn.__lamOnly){ baseComp._lamOnly=true; baseComp.grain='none'; baseComp.grainLock=true; }
     comps.push(baseComp);
+    if(ab){
+      // Layer 2: its own board, same size as layer 1. Edges, grooves, holes and services stay on layer 1.
+      var md2=_prodParseMaterialDescriptor(ab.l2)||{}, x2=lookupInSource(getMatSource(),ab.l2);
+      var aw2=ab.mode==='whole', al2=aw2?0:_asmAllowance();
+      comps.push(Object.assign({},baseComp,{
+        name:String(pn.part||'')+' (layer 2 of 2)', material:_webMatFamily(ab.l2)||md2.substrate||ab.l2, boardText:ab.l2,
+        color:md2.colorText||'', texture:_webTextureOf(ab.l2), colorB:'', textureB:'', thickness:ab.t2, faces:md2.faces||0,
+        catalogName:x2?x2.name:'', hplSku:'', hplSkuB:'', hplName:'', outsourceName:'',
+        ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0, rowId:undefined, manualPart:'', manualCurveLm:undefined, roundCorners:undefined, manualEdges:undefined, mebPick:'', mebId:'', svcMissing:undefined,
+        specialCut:'', scCuts:undefined, needsReview:review.length>0, asmTrim:false, asmNoCut:aw2,
+        asm:{label:ab.label,mode:ab.mode,layer:2,total:asmTot},
+        services:baseComp.services.filter(function(x){ return /board\s*assembl/i.test(x.service); }),
+        remark:aw2?'layer 2 of 2: glued to '+String(pn.part||'')+' as a whole board, cut with it'
+          :'layer 2 of 2: cut '+(L+al2)+' × '+(W+al2)+', glue to '+String(pn.part||'')+', then trim to '+L+' × '+W,
+        notes:'layer 2 of '+String(pn.part||'')+' — board assembly, see layer 1',_gluedExtra:true}));
+    }
     if(lam){
       for(var lb=2;lb<=lam.boards;lb++) comps.push(Object.assign({},baseComp,{
         name:String(pn.part||'')+' (board '+lb+' of '+lam.boards+')', ebt:'', edgeTape:'', grooving:'', manualEb:false, manualEbLm:0, rowId:undefined, manualPart:'', manualCurveLm:undefined, roundCorners:undefined, manualEdges:undefined, mebPick:'', mebId:'', svcMissing:undefined, needsReview:review.length>0,
@@ -44673,6 +44739,7 @@ function _collectAppSettings(){
     prodAllowances:{
       hgBaseM:_hgBase(),
       cutAllowance:(function(){ var v=parseFloat((el('prod-cut-allow')||{}).value); return isFinite(v)&&v>=0?v:(+prodSettings.cutAllowance||0); })(),
+      asmAllowance:(function(){ var v=parseFloat((el('prod-asm-allow')||{}).value); return isFinite(v)&&v>=0?v:_asmAllowance(); })(),
       ebtWastage:(function(){ var v=parseFloat((el('prod-ebt-waste')||{}).value); return isFinite(v)&&v>=0?v:(+prodSettings.ebtWastage||0); })(),
       offcutRule:_offcutRuleFromInputs()
     },
@@ -44699,12 +44766,14 @@ function _applyAppSettings(s){
   if(s.CF&&typeof s.CF==='object'){ for(var k in s.CF){ if(s.CF.hasOwnProperty(k)) CF[k]=s.CF[k]; } }
   if(s.prodAllowances){
     if(isFinite(+s.prodAllowances.cutAllowance)) prodSettings.cutAllowance=+s.prodAllowances.cutAllowance;
+    if(s.prodAllowances.asmAllowance!=null&&isFinite(+s.prodAllowances.asmAllowance)) prodSettings.asmAllowance=+s.prodAllowances.asmAllowance;
     if(isFinite(+s.prodAllowances.ebtWastage)) prodSettings.ebtWastage=+s.prodAllowances.ebtWastage;
     if(+s.prodAllowances.hgBaseM>0) prodSettings.hgBaseM=+s.prodAllowances.hgBaseM;
     if(s.prodAllowances.offcutRule&&typeof s.prodAllowances.offcutRule==='object'){ prodSettings.offcutRule=s.prodAllowances.offcutRule; _offcutRuleFill(); }
     var _phb=el('cbd-hg-base'); if(_phb) _phb.value=_hgBase();
     saveProdSettings();
     var _pca=el('prod-cut-allow'); if(_pca) _pca.value=prodSettings.cutAllowance;
+    var _paa=el('prod-asm-allow'); if(_paa) _paa.value=_asmAllowance();
     var _pew=el('prod-ebt-waste'); if(_pew) _pew.value=prodSettings.ebtWastage;
   }
   if(Array.isArray(s.MOB_LOCATIONS)){ MOB_LOCATIONS.length=0; for(var i=0;i<s.MOB_LOCATIONS.length;i++) MOB_LOCATIONS.push(s.MOB_LOCATIONS[i]); }
@@ -46891,6 +46960,8 @@ function renderProductionSettings() {
     +'<input type="number" id="prod-ebt-waste" value="'+prodSettings.ebtWastage+'" min="0" max="50" style="height:32px;font-size:12px"></div>'
     +'<div><label class="fld">Cutting allowance (%) <span style="font-weight:400;color:var(--text2)">— company-wide</span></label>'
     +'<input type="number" id="prod-cut-allow" value="'+(prodSettings.cutAllowance==null?10:prodSettings.cutAllowance)+'" min="0" max="50" style="height:32px;font-size:12px"></div>'
+    +'<div><label class="fld" title="Board assembly made from cut components: each layer is cut this much bigger on each side length, glued, then trimmed to the finished size.">Board assembly allowance (mm) <span style="font-weight:400;color:var(--text2)">— company-wide</span></label>'
+    +'<input type="number" id="prod-asm-allow" value="'+_asmAllowance()+'" min="0" max="50" style="height:32px;font-size:12px"></div>'
     +'</div>'
     +_offcutRuleInputsHtml()
     // Machines and their kerf. Which machine a JOB uses is picked on the Cutting List page — this
@@ -47021,6 +47092,7 @@ function saveProductionSettings() {
   }
   prodSettings.ebtWastage=waste;
   var _ca=parseFloat((el('prod-cut-allow')||{}).value); if(isFinite(_ca)&&_ca>=0) prodSettings.cutAllowance=_ca;
+  var _aa=parseFloat((el('prod-asm-allow')||{}).value); if(isFinite(_aa)&&_aa>=0) prodSettings.asmAllowance=_aa;
   prodSettings.offcutRule=_offcutRuleFromInputs();
   prodSettings.ebtLegend=ebt;
   if(bs.length) prodSettings.boardSizes=bs;
@@ -47209,7 +47281,7 @@ function setProdTab(tab){
 // live service catalogue, and a later definition silently wins. Nothing here
 // reaches global scope except the MCL namespace the inline handlers need.
 var MCL=(function(){
-  var S={grain:'length',groupBy:'cabinet',panels:[],hpl:[],hardware:[],hplFaces:0};
+  var S={grain:'length',groupBy:'cabinet',panels:[],hpl:[],asm:[],hardware:[],hplFaces:0};
 
   var PARTS=['Side panel','Top panel','Bottom panel','Top rail','Back panel','Fixed shelf',
              'Adjustable shelf','Partition','Door','Drawer front','Drawer side','Drawer back',
@@ -47328,6 +47400,24 @@ var MCL=(function(){
     var out=[]; for(var i=0;i<S.hpl.length;i++){ var l=hplLabel(S.hpl[i]); if(l) out.push(l); }
     return out;
   }
+  // Board assembly builds: picked as a panel's material by their label, like HPL builds.
+  function asmLabels(){ return (S.asm||[]).map(function(a){ return _asmBuildLabel(a); }).filter(Boolean); }
+  function asmOf(m){ m=String(m||'').trim(); return m?(S.asm||[]).filter(function(a){ return _asmBuildLabel(a)===m; })[0]:null; }
+  // A build edited afterwards takes the panels already using it along (same as editHpl).
+  function editAsm(i,f,v){
+    var a=S.asm[i]; if(!a) return;
+    var old=_asmBuildLabel(a)||a._lbl||'';
+    a[f]=v;
+    var now=_asmBuildLabel(a);
+    if(!now){ a._lbl=old; return; }
+    a._lbl=now;
+    if(!old||old===now||S.asm.some(function(x,k){ return k!==i&&_asmBuildLabel(x)===old; })) return;
+    S.panels.forEach(function(p,k){
+      if(String(p.mat||'').trim()!==old) return;
+      p.mat=now; p.th=(_asmLayerTh(a.l1)+_asmLayerTh(a.l2))||p.th;
+      var inp=document.querySelector('input[list="mcl-mat-dl-'+k+'"]'); if(inp) inp.value=now;
+    });
+  }
 
   function opts(list,sel){
     return list.map(function(v){
@@ -47422,6 +47512,16 @@ var MCL=(function(){
     if(!p||!(num(p.L)>0&&num(p.W)>0)) return '';
     var gp={grain:p.grain?_webGrainToModcraft(p.grain):(S.grain||'length'),grainLock:!!p.grain||S.grain==='none',material:p.mat||''}, pm=String(p.mat||'').trim();
     // A row on an HPL build is judged by the build's own colours and board, as the layout does.
+    // A board assembly: each layer's board must take the piece at its CUT size (finished + allowance).
+    var ab=asmOf(pm);
+    if(ab){
+      var al=ab.mode==='whole'?0:_asmAllowance(), why='';
+      [ab.l1,ab.l2].some(function(sku){
+        var g2=_prodPieceGrain({grain:gp.grain,grainLock:gp.grainLock,material:sku});
+        why=_prodPieceFitIssue(num(p.L)+al,num(p.W)+al,g2,{material:(_prodParseMaterialDescriptor(sku).substrate)||sku,boardText:sku});
+        return !!why; });
+      return why?(al?'Cut size '+(num(p.L)+al)+' × '+(num(p.W)+al)+' (with the '+al+'mm allowance): ':'')+why:'';
+    }
     var hb=S.hpl.filter(function(h){ return pm&&(hplLabel(h)===pm||_hplBuildLabel(h,'1F')===pm); })[0];
     if(hb){ gp.material='HPL'; gp.color=_hplShort(hb.fin); gp.colorB=_hplFin2(hb); gp.faces=hb.faces==='2F'?2:1; gp.boardText=hb.sub; gp.hplName=pm; }
     var gr=_prodPieceGrain(gp);
@@ -47758,6 +47858,7 @@ var MCL=(function(){
   function thicknessForMaterial(val){
     var v=String(val||'').trim();
     if(!v||typeof _prodParseMaterialDescriptor!=='function') return 0;
+    var ab=asmOf(v); if(ab) return (_asmLayerTh(ab.l1)+_asmLayerTh(ab.l2))||0;
     for(var i=0;i<S.hpl.length;i++){
       var hr=S.hpl[i];
       if(v===_hplBuildLabel(hr)||v===hplLabel(hr)) return _prodParseMaterialDescriptor(hr.sub).thickness||0;
@@ -47874,6 +47975,34 @@ var MCL=(function(){
     }
     h+='</div>';
 
+    // Board assembly builds — two boards glued into a thicker one.
+    h+='<div class="card" style="padding:14px;margin-bottom:14px">'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'
+      +'<span style="font-weight:600;font-size:13px">Board assembly builds</span>'
+      +'<span style="font-size:11px;color:var(--text2);flex:1">Two boards glued into a thicker one, e.g. 18mm + 25mm = 43mm. Declare it here and pick it as the panel material; type the <b>finished</b> size on the row. '
+      +'<b>Whole boards:</b> glued first, then cut once. <b>Cut components:</b> each layer is cut '+_asmAllowance()+'mm bigger on each side (Settings), glued, then trimmed to the finished size — the boards are counted at the cut size.</span>'
+      +'<button class="btn" style="font-size:11px;padding:4px 9px" onclick="MCL.addAsm()"><i class="ti ti-plus"></i>Add build</button></div>';
+    if(!(S.asm||[]).length){
+      h+='<div style="font-size:11px;color:var(--text2);font-style:italic">None — add one only if the job has pieces thicker than one board.</div>';
+    } else {
+      h+='<table style="width:100%;border-collapse:collapse"><colgroup><col style="width:30%"><col style="width:30%"><col style="width:150px"><col style="width:60px"><col><col style="width:40px"></colgroup><tr><th '+th+'>Layer 1 (outside)</th><th '+th+'>Layer 2</th><th '+th+'>Made from</th><th '+th+'>Total</th><th '+th+'>Selectable as</th><th></th></tr>';
+      for(var ai=0;ai<S.asm.length;ai++){
+        var ab=S.asm[ai], at=_asmLayerTh(ab.l1)+_asmLayerTh(ab.l2);
+        var ii2='style="width:100%;padding:4px 6px;border:.5px solid var(--border);border-radius:5px;font-size:12px;font-family:inherit"';
+        h+='<tr><td><input '+ii2+' list="mcl-asm1-'+ai+'" value="'+esc(ab.l1||'')+'" placeholder="board SKU, e.g. 18mm"'
+          +' oninput="MCL.asmSearch(this,'+ai+',\'l1\')" onchange="MCL.asmSearch(this,'+ai+',\'l1\')"><datalist id="mcl-asm1-'+ai+'"></datalist></td>'
+          +'<td><input '+ii2+' list="mcl-asm2-'+ai+'" value="'+esc(ab.l2||'')+'" placeholder="board SKU, e.g. 25mm"'
+          +' oninput="MCL.asmSearch(this,'+ai+',\'l2\')" onchange="MCL.asmSearch(this,'+ai+',\'l2\')"><datalist id="mcl-asm2-'+ai+'"></datalist></td>'
+          +'<td><select style="min-width:140px;padding:4px;border:.5px solid var(--border);border-radius:5px;font-size:12px;font-family:inherit" onchange="MCL.setAsm('+ai+',\'mode\',this.value)">'
+          +'<option value="comp"'+(ab.mode!=='whole'?' selected':'')+'>Cut components</option><option value="whole"'+(ab.mode==='whole'?' selected':'')+'>Whole boards</option></select></td>'
+          +'<td id="mcl-asmth-'+ai+'" style="font-size:12px;white-space:nowrap">'+(at?at+'mm':'—')+'</td>'
+          +'<td id="mcl-asmlab-'+ai+'" style="font-size:11px;color:var(--text2)">'+esc(_asmBuildLabel(ab)||'— fill both boards —')+'</td>'
+          +'<td style="text-align:center"><button class="btn" style="padding:2px 7px" onclick="MCL.removeAsm('+ai+')"><i class="ti ti-trash"></i></button></td></tr>';
+      }
+      h+='</table>';
+    }
+    h+='</div>';
+
     // Panels
     h+='<div class="card" style="padding:14px;margin-bottom:14px">'
       +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">'
@@ -47960,7 +48089,7 @@ var MCL=(function(){
   // distinct names is not a search box — which SKUs appeared came down to the
   // browser, and that is why one person could find a board and another could not.
   function fillMatList(id,q){
-    var extra=hplLabels();
+    var extra=hplLabels().concat(asmLabels());
     var dl=el(id); if(!dl) return;
     if(extra.length){
       // HPL builds first: they are the thing a person just declared, and there
@@ -47981,6 +48110,10 @@ var MCL=(function(){
       _refillDatalist('mcl-hsub-'+h,getMatSource(),S.hpl[h].sub);
       _refillDatalist('mcl-hfin-'+h,getMatSource(),S.hpl[h].fin);
       _refillDatalist('mcl-hfin2-'+h,getMatSource(),S.hpl[h].fin2);
+    }
+    for(var ai=0;ai<(S.asm||[]).length;ai++){
+      _refillDatalist('mcl-asm1-'+ai,getMatSource(),S.asm[ai].l1);
+      _refillDatalist('mcl-asm2-'+ai,getMatSource(),S.asm[ai].l2);
     }
     for(var w2=0;w2<S.hardware.length;w2++) _refillDatalist('mcl-hw-dl-'+w2,getHwSource(),S.hardware[w2].name);
     paintSel();
@@ -48010,6 +48143,7 @@ var MCL=(function(){
       +' · <b style="color:var(--text)">'+t.pieces+'</b> piece'+(t.pieces===1?'':'s')
       +' · <b style="color:var(--text)">'+t.area.toFixed(3)+'</b> m²'
       +(hplN?(' · '+hplN+' HPL build'+(hplN===1?'':'s')):'')
+      +(function(){ var n=asmLabels().length; return n?' · '+n+' board assembly build'+(n===1?'':'s'):''; })()
       +(hwN?(' · '+hwN+' hardware line'+(hwN===1?'':'s')):'')
       +(function(){ var bad=[]; S.panels.forEach(function(p,i){ var why=fitIssue(p); if(why) bad.push('Row '+(i+1)+': '+_prodFitShort(why)); });
         return bad.length?' · <b style="color:var(--bad,#dc2626)">⚠ '+bad.length+' row'+(bad.length===1?' does':'s do')+' not fit the board. '+esc(bad.slice(0,3).join('. '))+(bad.length>3?'. And '+(bad.length-3)+' more':'')+'. Hover the red size for the fix.</b>':''; })()
@@ -48605,6 +48739,13 @@ var MCL=(function(){
       showToast('Applied: '+done.join(', '));
     },
     addHpl:function(){ S.hpl.push({sub:'',fin:'',faces:'2F'}); rerender(); },
+    addAsm:function(){ (S.asm=S.asm||[]).push({l1:'',l2:'',mode:'comp'}); rerender(); },
+    removeAsm:function(i){ S.asm.splice(i,1); rerender(); },
+    setAsm:function(i,f,v){ editAsm(i,f,v); rerender(); },
+    asmSearch:function(inp,i,f){ editAsm(i,f,inp.value); var a=S.asm[i]; if(!a) return;
+      var lc=el('mcl-asmlab-'+i); if(lc) lc.textContent=_asmBuildLabel(a)||'— fill both boards —';
+      var tc=el('mcl-asmth-'+i); if(tc){ var t=_asmLayerTh(a.l1)+_asmLayerTh(a.l2); tc.textContent=t?t+'mm':'—'; }
+      _refillDatalist((f==='l1'?'mcl-asm1-':'mcl-asm2-')+i,getMatSource(),inp.value); },
     removeHpl:function(i){ S.hpl.splice(i,1); rerender(); },
     setHpl:function(i,f,v){ editHpl(i,f,v); rerender(); },
     hplSearch:function(inp,i,f){ editHpl(i,f,inp.value); var lc=el('mcl-hlab-'+i); if(lc) lc.textContent=hplLabel(S.hpl[i])||'— fill both SKUs —';
@@ -48615,14 +48756,14 @@ var MCL=(function(){
     hwSearch:function(inp,i){ S.hardware[i].name=inp.value; _refillDatalist('mcl-hw-dl-'+i,getHwSource(),inp.value); },
     clear:function(){
       var t=totals();
-      if(!t.rows&&!S.hpl.length&&!S.hardware.length) return;
+      if(!t.rows&&!S.hpl.length&&!(S.asm||[]).length&&!S.hardware.length) return;
       if(!confirm('Clear this cutting list?')) return;
       // Back to the same 10-row starting state a fresh open shows, not to zero.
-      S.panels=blankPanels(10); S.hpl=[]; S.hardware=[]; S.sourceFiles=[]; S.drawings=[]; S.hplFaces=0; rerender();
+      S.panels=blankPanels(10); S.hpl=[]; S.asm=[]; S.hardware=[]; S.sourceFiles=[]; S.drawings=[]; S.hplFaces=0; rerender();
     },
     state:function(){ return S; },
     // A saved draft brought back (Designers Support drafts). Files and drawing pages are not kept.
-    setState:function(st){ if(!st) return; ['grain','groupBy','panels','hpl','hardware','hplFaces'].forEach(function(k){ if(st[k]!==undefined) S[k]=JSON.parse(JSON.stringify(st[k])); }); S.sourceFiles=[]; S.drawings=[]; },
+    setState:function(st){ if(!st) return; if(st.asm===undefined) S.asm=[]; ['grain','groupBy','panels','hpl','asm','hardware','hplFaces'].forEach(function(k){ if(st[k]!==undefined) S[k]=JSON.parse(JSON.stringify(st[k])); }); S.sourceFiles=[]; S.drawings=[]; },
     setSourceFiles:function(files){ S.sourceFiles=(files||[]).slice(); },
     setSourceDrawings:function(d){ S.drawings=(d||[]).slice(); },
     thicknessFor:function(v){ return thicknessForMaterial(v); },
@@ -48680,6 +48821,7 @@ var MCL=(function(){
       return {origin:'typed',enteredBy:(gUser&&gUser.name)||'',hplFaces:S.hplFaces||0,
               grain:S.grain==='width'?'W':(S.grain==='none'?'N':'L'),panels:panels,
               hpl:S.hpl.filter(function(h){return h.sub&&h.fin;}),
+              asm:(S.asm||[]).filter(function(a){ return _asmBuildLabel(a); }).map(function(a){ return {l1:a.l1,l2:a.l2,mode:a.mode==='whole'?'whole':'comp'}; }),
               hardware:hw,
               _counts:t};
     },
@@ -50644,11 +50786,12 @@ function _uploadDaDrawings(base,result){
 function _joRoute(o){
   var r=[];
   if(o.hplOrder==='laminate_first') r.push('HPL','CURE');
+  if(o.gluedFirst) r.push('GLU');   // board assembly as whole boards: glued, then cut
   // A whole board ("NO CUTTING", lamination only, or a piece the size of the board) is not cut —
   // it used to go to the saw anyway (end-to-end test, 2026-10-18).
   if(!o.noCut) r.push(o.special?'SCUT':'CUT');
   // Boards glued into a thicker panel (Board Assembly) are glued before the panel is banded.
-  if(o.glued) r.push('GLU');
+  if(o.glued&&!o.gluedFirst) r.push('GLU');
   if(o.hplOrder==='cut_first') r.push('MHPL');
   if(o.bander==='manual') r.push('MEB');
   else if(o.bander==='no_trimmer') r.push('EBA');
@@ -50689,6 +50832,8 @@ function _joBuild(result,ctx){
     var c=comps[i], qty=Math.max(1,+c.qty||1), L=+c.length||0, W=+c.width||0;
     var ec=_joEdgeCounts(c.ebt), flags=[];
     var tapeMm=_joTapeMm(c.edgeTape), banded=ec.sc+ec.lc>0, cutL=L, cutW=W;
+    // Board assembly, cut components: cut at finished + allowance, trimmed to finished after gluing.
+    if(c.finL>0&&c.finW>0){ L=+c.finL; W=+c.finW; }
     // Which edge bander this PIECE goes on. Plant (2026-09-26): tape 1mm and up always goes on the
     // trimming bander; the old no-trim machine takes only thinner tape, and only when the job is
     // set to use it (overflow). Curved/special edges are banded by hand.
@@ -50704,6 +50849,7 @@ function _joBuild(result,ctx){
       // An edge on a width side shortens the LENGTH; an edge on a length side narrows the WIDTH.
       cutL=Math.round((L-ec.sc*tapeMm)*10)/10; cutW=Math.round((W-ec.lc*tapeMm)*10)/10;
     }
+    if(c.asmTrim||(c.asm&&c.asm.mode!=='whole')){ cutL=+c.length||cutL; cutW=+c.width||cutW; }
     // Special cut: typed on the component, else read from its name/remarks.
     var special=String(c.specialCut||'').trim()||_joDetectSpecial(c);
     var mySvcs=_joExtrasFor(c,extras), svcSt={};
@@ -50723,7 +50869,8 @@ function _joBuild(result,ctx){
     var hasHoles=holes.some(function(hh){ return hh&&hh.component&&c.name&&String(hh.component).toLowerCase()===String(c.name).toLowerCase()
       &&(!hh.area||!c.area||String(hh.area).toLowerCase()===String(c.area).toLowerCase()); });
     var route=_joRoute({hplOrder:hplOrder,special:!!special,bander:pieceBander,holes:hasHoles,noCut:!special&&_prodIsWholeBoard(c),
-      grooved:!!String(c.grooving||'').trim()||!!svcSt.GRV,handEdges:!!c.manualPart,tapered:!!svcSt.TPR||_joMentionsTaper(c),routed:!!svcSt.RTR,glued:!!svcSt.GLU});
+      grooved:!!String(c.grooving||'').trim()||!!svcSt.GRV,handEdges:!!c.manualPart,tapered:!!svcSt.TPR||_joMentionsTaper(c),routed:!!svcSt.RTR,glued:!!svcSt.GLU||!!c.asm,
+      gluedFirst:!!(c.asm&&c.asm.mode==='whole')});
     if(!ec.known) flags.push('edge code "'+c.ebt+'" not understood');
     if(!(L>0&&W>0)) flags.push('no size — cannot be cut from this list');
     if(c.needsReview) flags.push(c.reviewNote||'flagged for review');
@@ -50755,6 +50902,7 @@ function _joBuild(result,ctx){
     // Only when true, so an unchanged plain-board job keeps the same Job Order signature.
     if(_isGrainedMaterial([c.material,c.color,c.texture].concat(two||[]).join(' '))) parts[parts.length-1].grained=true;
     if(c.hplName) parts[parts.length-1].hplName=String(c.hplName);   // the short build name (not in _joSig)
+    if(c.asm) parts[parts.length-1].asm={mode:c.asm.mode,layer:c.asm.layer,total:c.asm.total};
     if(Array.isArray(c.scCuts)&&c.scCuts.length) parts[parts.length-1].scCuts=c.scCuts;   // drawn on the Job Order
     if(two) parts[parts.length-1].hplColors=two;   // only when two, so other jobs keep their signature
     if(String(c.remark||'').trim()) parts[parts.length-1].remark=String(c.remark).trim();
@@ -54197,7 +54345,10 @@ function _prodNormalizeComponent(c){
     drawing:(c.drawing&&c.drawing.source)?{source:String(c.drawing.source),page:+c.drawing.page||0}:undefined,
     services:Array.isArray(c.services)?c.services.map(function(x){ var o={service:String(x&&x.service||''),qty:+(x&&x.qty)||0,unit:String(x&&x.unit||'lm')}; if(x&&x.side) o.side=String(x.side); if(x&&x.tot) o.tot=1; return o; }):undefined, rowId:c.rowId?String(c.rowId):undefined,
     svcMissing:Array.isArray(c.svcMissing)&&c.svcMissing.length?c.svcMissing.map(function(x){ return {service:String(x&&x.service||''),kind:String(x&&x.kind||'total')}; }):undefined,
-    clientHpl:c.clientHpl?true:undefined, clientBoard:c.clientBoard?true:undefined
+    clientHpl:c.clientHpl?true:undefined, clientBoard:c.clientBoard?true:undefined,
+    // Board assembly (2026-12-21): which build and layer, and the finished size when the piece is cut bigger.
+    asm:(c.asm&&c.asm.label)?{label:String(c.asm.label),mode:c.asm.mode==='whole'?'whole':'comp',layer:+c.asm.layer||1,total:+c.asm.total||0}:undefined,
+    finL:+c.finL||undefined, finW:+c.finW||undefined, asmTrim:c.asmTrim?true:undefined, asmNoCut:c.asmNoCut?true:undefined
   };
 }
 
@@ -55229,6 +55380,25 @@ function prodComputeServices(comps,holes,extraServices){
     if(extraByName[esName]===undefined){ extraByName[esName]=0; extraOrder.push(esName); extraUnit[esName]=(es&&es.unit)||'lm'; }
     extraByName[esName]+=esQty;
   }
+  // Board assembly as whole boards: the glued boards are laid out like the layout does (same pieces,
+  // same board, same machine), and each glued board is charged its own edge.
+  var asmG={}, asmK=[];
+  (comps||[]).forEach(function(c,ci){
+    if(!(c&&c.asm&&c.asm.mode==='whole'&&c.asm.layer===1&&c.length>0&&c.width>0)) return;
+    var bd=_prodBoardFor(c), k=c.asm.label+'|'+bd.w+'x'+bd.h;
+    if(!asmG[k]){ asmG[k]={bd:bd,pieces:[]}; asmK.push(k); }
+    var pg=_prodPieceGrain(c); for(var q=0;q<(c.qty||1);q++) asmG[k].pieces.push({length:c.length,width:c.width,grain:pg,ref:ci});
+  });
+  if(asmK.length){
+    var mk=prodMachine(), an=_asmServiceName();
+    asmK.forEach(function(k){
+      var g=asmG[k], sim=guillotinePackBoards(g.pieces,g.bd.w,g.bd.h,mk.kerf,true);
+      var lm=(sim.boardsNeeded||0)*2*(g.bd.w+g.bd.h)/1000;
+      if(!(lm>0)) return;
+      if(extraByName[an]===undefined){ extraByName[an]=0; extraOrder.push(an); extraUnit[an]='lm'; }
+      extraByName[an]+=lm;
+    });
+  }
   var extraServicesByName=extraOrder.map(function(n){ return {service:n,qty:Math.round(extraByName[n]*100)/100,unit:extraUnit[n]||'lm'}; });
   var waste=1+(prodSettings.ebtWastage||0)/100;
   for(var i=0;i<comps.length;i++){
@@ -55237,12 +55407,20 @@ function prodComputeServices(comps,holes,extraServices){
     var boardTxt=[c.catalogName,c.material,c.color,c.texture].filter(Boolean).join(' ');
     // Rommel, 2026-09-25: the plant counts cutting as ALL FOUR SIDES of every piece (full
     // perimeter), not length + width once. The half-perimeter figure under-quoted cutting by half.
-    if(!_prodIsWholeBoard(c)){
+    if(!_prodIsWholeBoard(c)&&!c.asmNoCut){
       var pcut=2*(l+w)*qty; cutLM+=pcut;
       var cs=_cutServiceForBoard(boardTxt);
       if(cutBy[cs]===undefined){ cutBy[cs]=0; cutOrder.push(cs); }
       cutBy[cs]+=pcut;
     }
+    // Board assembly, cut components: the glued piece is cut again, to its finished size.
+    if(c.asmTrim&&c.finL>0&&c.finW>0){
+      var tcut=2*(c.finL+c.finW)/1000*qty; cutLM+=tcut;
+      var tcs=_cutServiceForBoard(boardTxt);
+      if(cutBy[tcs]===undefined){ cutBy[tcs]=0; cutOrder.push(tcs); }
+      cutBy[tcs]+=tcut;
+    }
+    if(c.finL>0&&c.finW>0){ l=c.finL/1000; w=c.finW/1000; }   // banded at the finished size
     var ebtRaw=(c.ebt||'').trim();
     var ebtKey=ebtRaw.toLowerCase();
     var sc=0,lc=0;
@@ -55267,7 +55445,7 @@ function prodComputeServices(comps,holes,extraServices){
     if(c.manualEb){ pieceLM=(+c.manualEbLm||0)*waste; }
     else {
       ebtLM+=pieceLM;
-      var es2=pieceLM>0?_edgeServiceForBoard(boardTxt):'';
+      var es2=pieceLM>0?((c.asm&&_asmEdgeService(c.asm.total))||_edgeServiceForBoard(boardTxt)):'';
       if(es2){ if(ebBy[es2]===undefined){ ebBy[es2]=0; ebOrder.push(es2); } ebBy[es2]+=pieceLM; }
       if(c.manualPart) pieceLM+=(+c.manualEbLm||0)*waste;   // tape for the hand-banded edges too
     }
@@ -55658,7 +55836,10 @@ function prodComputeBom(comps){
     var key=[c.material||'Unknown',c.color||'',c.texture||'',c.thickness||0,c.faces||0,c.colorB||'',c.textureB||'',isHpl].join('|')
       +(c.clientHpl||c.clientBoard?'|cs'+(c.clientHpl?'H':'')+(c.clientBoard?'B':''):'');
     var _cb=_prodBoardFor(c); key+='|'+_cb.w+'x'+_cb.h;   // a 2x8 and a 4x8 of one colour are different boards
-    if(!groups[key]) groups[key]={board:_cb,material:c.material||'Unknown',color:c.color||'',texture:c.texture||'',thickness:c.thickness||0,faces:c.faces||0,colorB:c.colorB||'',textureB:c.textureB||'',hpl:isHpl,totalAreaMm2:0,areas:{},pieces:[],catalogName:undefined};
+    // A glued-first board assembly is its own stock: those boards are glued, then cut together.
+    if(c.asm&&c.asm.mode==='whole') key+='|asm:'+c.asm.label+':'+c.asm.layer;
+    if(!groups[key]) groups[key]={board:_cb,material:c.material||'Unknown',color:c.color||'',texture:c.texture||'',thickness:c.thickness||0,faces:c.faces||0,colorB:c.colorB||'',textureB:c.textureB||'',hpl:isHpl,totalAreaMm2:0,areas:{},pieces:[],catalogName:undefined,
+      asmWhole:(c.asm&&c.asm.mode==='whole')?c.asm.label:undefined};
     // The exact SKU chosen for these pieces. Every piece in the group must name the same one;
     // if they disagree, or some have none, the group falls back to catalogue matching.
     var cn=c.catalogName||'';
@@ -55695,7 +55876,7 @@ function prodComputeBom(comps){
     bom.push({
       material:g.material,color:g.color,texture:g.texture,thickness:g.thickness,faces:g.faces,
       colorB:g.colorB,textureB:g.textureB,hpl:g.hpl,catalogName:g.catalogName||'',outsourceName:g.outsourceName||'',hplSku:g.hplSku||'',hplSkuB:g.hplSkuB||'',hplOrdered:g.hplOrdered||0,
-      clientHpl:g.clientHpl||undefined,clientBoard:g.clientBoard||undefined,
+      clientHpl:g.clientHpl||undefined,clientBoard:g.clientBoard||undefined,asmWhole:g.asmWhole,
       totalArea:Math.round(g.totalAreaMm2/10000)/100,
       boardSize:boardW+'×'+boardH+'mm',boardsNeeded:sim.boardsNeeded,areas:areaList,
       utilizationPct:Math.round(sim.utilization*1000)/10,
@@ -59468,6 +59649,7 @@ var LAMI_APP_MANUAL=
   +'- TAPERING on the cutting list (Handgrab tapering, Tapering 45 degrees): never typed in metres. Pick which side is tapered (1L = one long side, 1S = one short side); the app computes side x size x quantity. Not the full side = length of one taper in mm and how many on one piece. Angle is 45 unless typed, or read from Remarks (30 deg); it shows on the Job Order and labels. On a handgrab taper, + Band this edge again by hand adds Manual Edgebanding on the same side, because cutting the taper removes the banding; a mitered joint does not need it.\n'
   +'- CUTTING LIST SERVICES (boring, grooving, tapering...): can be entered in either place. On the part: Cutting List tab, the Additional services column of that row (cutting and edge banding are not in that list: they are computed from the size, edges and tape). Or in Designers Support, the Editable Summary, Services, + Add: pick the service, then Choose parts and type how many on ONE piece. Both go to the quotation and the Job Order. Without parts it is still priced and listed on the Job Order as "no part stated", but production will not know which pieces.\n'
   +'- HPL WITH TWO COLOURS: Designers Support > Cutting List > HPL builds: choose 2F, put the first colour in HPL finish and the other colour in the "other side" box below it. Blank means the same colour on both sides. The quotation then has one line per colour, one sheet of each per board; lamination stays the 2 Face rate. If it matters which side faces out, say so in the panel\'s Remarks.\n'
+  +'- BOARD ASSEMBLY: a piece thicker than one board is a Board assembly build in Designers Support, Cutting List: two boards (e.g. 18mm + 25mm = 43mm) and how it is made. Cut components: each layer is cut bigger by the allowance (Settings, default 10mm per side), glued, then trimmed to the finished size; boards are counted at the cut size, cutting is charged on each layer and again for the trim, and Board Assembly is charged per metre of each finished piece\'s edge. Whole boards: the two boards are glued first and cut once at the finished size; Board Assembly is charged per glued board (its whole edge). Type the FINISHED size on the row. Edge banding on 38 to 50mm uses the thick edge banding rate. A row over 25mm with no build is flagged.\n'
   +'- CUTTING LIST GRAIN: Job grain has Along length, Along width and No grain (turn freely). Choose No grain for plain boards so pieces may be turned to save boards; the Grain box on a row (L, W or N) overrides the job setting. Woodgrain and patterned boards should keep a grain direction. Load into analysis asks about any colour the app does not know: Has grain, Plain colour (pieces may turn) or Not sure (keeps its direction). Answers are shared and remembered; correct one with Check colours beside Job grain.\n'
   +'- NEW-QUOTATION PRICING (from 13 Dec 2026): on new quotations (Cutting list and BOM modes) the fabrication contingency is in the QUANTITY, rounded up to whole units per item for the whole quotation; the buffers are in the RATE (Fabrication only = price-list rate; with installation = rate x fab buffer x discount buffer). Real quantities stay in the quotation, so the warehouse request, Order Form, PMES, cutting list and Job Order use the real amounts. A minimum charge shows on its service line, e.g. "Cutting (min. charge P500)". Older, revised and unlocked quotations keep the old method. With installation the printout opens on Summary; the Services, Materials & Hardware view needs a manager to allow it (Detailed printout request, or a Manager/Director/Admin PIN) and stays allowed for that quotation; every print/share of it is logged. Generate BOM has Show allowances (contingency and buffer as quantities, total rounded up).\n'
   +'- APPROVED OVERRIDE OR DISCOUNT ON A LOCKED QUOTATION: a locked price does not change, so the approval unlocks the quotation (signatures are cleared, a new revision is owed). The preparer checks the price, locks it again and requests the signatures again; only then do the Project List and Cost Report show the new total. A quotation the client has already approved is not unlocked.\n'
@@ -60647,6 +60829,11 @@ var WHATS_NEW=[
   {id:'2026-12-21-kb', date:'21 Dec 2026', items:[
     {id:'kb', icon:'ti-book', title:'Standards & rules in Reports',
      text:'Reports › Standards & rules explains how each part of the app works (pricing, VAT, minimum charges, approvals, cutting-list services, leftovers, Job Order, installation, orders) with the live values from Settings, and can be printed for a presentation.'}
+  ]},
+  {id:'2026-12-21-board-assembly', date:'21 Dec 2026', items:[
+    {id:'board-assembly', icon:'ti-stack-2', title:'Board assembly builds',
+     text:'In Designers Support, Cutting List, a piece thicker than one board (e.g. 18mm + 25mm = 43mm) is now a Board assembly build: pick the two boards and how it is made, then pick the build as the row\'s material and type the finished size. Cut components: each layer is cut 10mm bigger on each side (Settings), glued, then trimmed, so the boards are counted at the cut size and cutting is charged twice. Whole boards: glued first, then cut once. Board Assembly is charged per metre of edge and the Job Order shows cut and finished sizes. A row over 25mm with no build is flagged. Practise it in Training, scenario 30.',
+     show:'quotations'}
   ]},
   {id:'2026-12-21-excess-scrap', date:'21 Dec 2026', items:[
     {id:'excess-scrap', icon:'ti-recycle', title:'Excess and scrap on the Job Order',
@@ -62305,6 +62492,27 @@ window.sendChat=function(){
        why:'One line for the client material, one for ours. Choose One line in the Client-supplied materials card if the client prefers it combined.',
        why_tl:'Isang line para sa material ng client, isa para sa amin. Piliin ang One line sa Client-supplied materials card kung gusto ng client na pinagsama.',
        go:Q2,sel:'#s1-preview-btn',ok:function(){ var o=$('ov-print'); return !!(o&&o.classList.contains('show'))&&/Client-supplied material/.test(($('print-body')||{}).innerHTML||''); }}]}
+  ,
+   {id:'asmbuild',title:'30. Board assembly (glued boards)',title_tl:'30. Board assembly (pinagdikit na boards)',
+    goal:'Quote a 43mm piece made by gluing an 18mm and a 25mm board.',
+    goal_tl:'Mag-quote ng 43mm na piraso na gawa sa pinagdikit na 18mm at 25mm na board.',
+    start:function(){ var c=S.filter(function(x){ return x.id==='cutlist'; })[0]; if(c) c.start(); },
+    steps:[
+      {t:'Under Board assembly builds press Add build, then pick an 18mm board for Layer 1 and a 25mm board for Layer 2',t_tl:'Sa Board assembly builds pindutin ang Add build, tapos pumili ng 18mm na board sa Layer 1 at 25mm sa Layer 2',
+       why:'Made from Cut components: each layer is cut 10mm bigger, glued, then trimmed to the finished size.',
+       why_tl:'Kapag Cut components: pinuputol nang 10mm na mas malaki ang bawat layer, pinagdidikit, saka tine-trim sa finished size.',
+       go:{page:'production',prodTab:'cutlist'},sel:function(){ return (MCL.state().asm||[]).length?'input[list="mcl-asm1-0"]':'button[onclick="MCL.addAsm()"]'; },
+       ok:function(){ return (MCL.state().asm||[]).some(function(a){ return !!_asmBuildLabel(a); }); }},
+      {t:'On the first row, pick the Glued build as the material and type the finished size, e.g. 490 × 390',t_tl:'Sa unang row, piliin ang Glued build bilang material at i-type ang finished size, hal. 490 × 390',
+       why:'Type the FINISHED size. The app adds the allowance and counts the boards at the cut size.',
+       why_tl:'I-type ang FINISHED size. Ang app ang magdadagdag ng allowance at magbibilang ng boards sa cut size.',
+       go:{page:'production',prodTab:'cutlist'},sel:'#prod-wrap tr[data-i="0"] input[list="mcl-mat-dl-0"]',
+       ok:function(){ var st=MCL.state(); return st.panels.some(function(p){ return /^Glued /.test(String(p.mat||''))&&+p.L>0&&+p.W>0; }); }},
+      {t:'Press Load into analysis and find Board Assembly in the services',t_tl:'Pindutin ang Load into analysis at hanapin ang Board Assembly sa services',
+       why:'Two layers are listed, cutting includes the trim, and Board Assembly is per metre of edge. The Job Order shows cut and finished sizes.',
+       why_tl:'Dalawang layer ang nakalista, kasama na ang trim sa cutting, at per metro ng gilid ang Board Assembly. Makikita sa Job Order ang cut at finished size.',
+       go:{page:'production',prodTab:'cutlist'},sel:'button[onclick="MCL.load()"]',
+       ok:function(){ var r=window.prodState&&prodState.result; return !!(r&&(r.components||[]).some(function(c){ return c.asm; })); }}]}
   ];
   window._TRN_SCENARIOS=S;
 

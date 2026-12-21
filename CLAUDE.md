@@ -15733,3 +15733,20 @@ Team request: clients may claim their excess and scrap, so the Job Order lists t
 - ⚠ **STANDING RULE (Rommel): shipping a feature or changing a rule = update its `KB_SECTIONS` entry and `KB_UPDATED`,** together
   with What's new, Lami's guide and a training scenario. Read values from live settings in the section, never type a number.
 - Smoke check: every section renders, no `var(--`, search finds a section.
+
+## What was changed on 2026-12-21 (session — board assembly builds in the cutting list)
+Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), made either from whole boards or cut components.
+- Cutting List card **Board assembly builds** (`S.asm` = [{l1,l2,mode:'comp'|'whole'}], `_asmBuildLabel` = "Glued 43mm (18 + 25) · L1 + L2 · cut components"),
+  picked as the row's material like an HPL build; Th fills with the total; the row takes the FINISHED size. Sent as `cl.asm`.
+- `_cutListToAnalysis`: the row becomes layer 1 + layer 2 components (`asm:{label,mode,layer,total}`, `finL/finW`).
+  **Cut components:** both layers at finished + `_asmAllowance()` (Settings › Designers Support, `prodSettings.asmAllowance`,
+  default 10mm, saved in `prodAllowances`), `asmTrim` on layer 1 = a second cut at finished size; Board Assembly = 2(L+W) × qty, per lm.
+  **Whole boards:** no allowance, layer 2 `asmNoCut`, both layers pack as their own stock (`|asm:` in the BOM key), Board Assembly =
+  glued boards × board edge (prodComputeServices packs layer 1 the same way). Banding at finished size; 38–50mm uses
+  "Edgebanding (thk.38mm to 50mm)" (`_asmEdgeService`). Over 50mm is flagged.
+- A row over 25mm with NO build is still estimated as 18mm boards glued, but flagged to pick a build (the agreed "flag").
+- Job Order: part L/W = finished, cutL/cutW = cut size; route CUT>GLU (cut components, trim noted in Remarks) or GLU>CUT (whole).
+  No separate trim stage in PMES.
+- `_prodNormalizeComponent` keeps asm/finL/finW/asmTrim/asmNoCut (without it the trim was lost on load).
+- MSSI website template: Board Assembly per lm (lists.json, published). HPL on an assembled board: NOT built yet (Rommel: assembly first).
+- What's new, Lami guide, training scenario 30 (`tools/sim_trn30.mjs`), smoke check.
