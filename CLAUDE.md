@@ -15762,3 +15762,8 @@ Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), mad
 - **2026-12-22:** Board assembly builds card sits ABOVE HPL builds. Build name = layer 1's name with the total thickness +
   " Assembly (t1mm, t2mm)", e.g. "Raw Boards 4x8 36mm MDF Assembly (18mm, 18mm)"; " — layer 2: <name>" when the boards differ,
   " · whole boards" for whole boards. `_asmBuildLabelOld` keeps lists saved with the 21 Dec "Glued …" name working.
+- **2026-12-22:** different board types in an assembly are named "(MDF18mm, PB18mm)" and the type is taken out of the main name
+  ("Raw Boards 4x8 36mm Assembly (MDF18mm, PB18mm)"); " — layer 2: …" only when same type but different board (colour).
+  Checked by reflecting into a quotation: cutting (incl. trim, +10%), thick edge banding rate, Board Assembly and both boards
+  all arrive as quotation lines. NOT built yet: board assembly as an HPL substrate (plan given; Rommel to verify whether HPL
+  goes on before or after the final cut for cut components).

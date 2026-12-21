@@ -4344,6 +4344,12 @@ const PROFILES = {
           return { flags, cuttingShare: Math.round(cli / full * 100) / 100, noClient, reflectCarries };
         }, { flags: [true, false], cuttingShare: 0.25, noClient: null, reflectCarries: true });
       if (typeof window._asmBuildLabel === 'function')
+        check('board assembly: named like a board, board types shown when they differ', () => [
+          window._asmBuildLabel({ l1: 'Raw Boards 4x8 18mm MDF', l2: 'Raw Boards 4x8 18mm MDF', mode: 'comp' }),
+          window._asmBuildLabel({ l1: 'Raw Boards 4x8 18mm MDF', l2: 'Raw Boards 4x8 18mm PB', mode: 'comp' }),
+          window._asmBuildLabel({ l1: 'Raw Boards 4x8 18mm MDF', l2: 'Raw Boards 4x8 18mm MDF', mode: 'whole' })],
+        ['Raw Boards 4x8 36mm MDF Assembly (18mm, 18mm)', 'Raw Boards 4x8 36mm Assembly (MDF18mm, PB18mm)', 'Raw Boards 4x8 36mm MDF Assembly (18mm, 18mm) · whole boards']);
+      if (typeof window._asmBuildLabel === 'function')
         check('board assembly: cut components cut bigger and trimmed, whole boards glued then cut once, over 25mm with no build is flagged', () => {
           const w = window, keep = w.SERVICES, keepA = w.prodSettings.asmAllowance;
           try {
