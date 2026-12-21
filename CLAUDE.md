@@ -15713,3 +15713,12 @@ Team request: clients may claim their excess and scrap, so the Job Order lists t
 - Smoke checks: "Job Order: excess & scrap…" and "Leftover sizes come from Settings…". What's new + Lami guide updated.
 - ⚠ `index.html` and `tools/smoke.mjs` working copies are now LF (a `sed -i` converted them); git normalises, nothing to fix.
   Patch scripts must detect line endings, not assume CRLF.
+- **Follow-ups the same day** (Modcraft `fc804cb`, `8d8c739`; PMES `f081e3a`, `d27783b`):
+  - **Grand total row** under the boards table and the tape table (`_joExcessTotals`), in the Excel sheet, and in the PMES
+    whole-job summary (`_pjoExcessSummary`).
+  - **Where users check the sizes:** Settings › Designers Support › Leftovers on the Job Order (the only place to change them);
+    the note under the Job Order's Excess & scrap table names the sizes, says parts are never scrap, that contingency/buffer is
+    not listed, and where the sizes are set; PMES prints the same note under its table (`_pjoRuleNote`, from `mjo.offcutRule`).
+  - Correction to what was told to Rommel mid-session: older Job Orders do NOT need a new version — leftovers, legend and grand
+    total are worked out at print from the stored layout (with today's Settings sizes when the JO has no `offcutRule`).
+  - Designers Support shows per-board leftovers and the legend on its cutting layout; the consolidated table is Job Order only.
