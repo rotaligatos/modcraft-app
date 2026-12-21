@@ -15684,3 +15684,32 @@ Impact simulated first on real data: 44 mixed quotations since September, typica
   `push_my_devices()` = 0. His November subscription had been removed (a dead subscription is deleted by
   `send-approval-push` on 404/410 — reinstalling the app, clearing browser data or turning notifications off on the phone
   kills it). He subscribed again 2026-12-21 11:49 AM PHT; the card no longer shows. Subscriptions now: Michael, Karen, Rommel.
+
+## What was changed on 2026-12-21 (session 2 — excess & scrap on the Job Order, parts legend on cut sheets)
+Commits Modcraft `b905586`..`72e2ca3`, PMES `1e6f351`, `047a628`, `2ffdfc6`. All live.
+Team request: clients may claim their excess and scrap, so the Job Order lists them; and each board layout names its parts.
+- **Leftovers come from the cut plan.** `_prodPlanOf(bm,bi)` (plan, else the old shelves; `_prodCutSequence` uses it too) and
+  `_prodOffcuts(bm,bi)` walk the strips/segments and return the empty rectangles a saw can free: beside pieces in a segment,
+  the tail of each strip, the tail of the board. Kerf and anything not freed counts as scrap. **Parts are never graded, only
+  empty space** — a 40 mm filler on the list is a part, not scrap (Rommel asked twice; that is the answer).
+- **Three-tier rule** (Rommel shared an industry write-up): scrap = under 50 mm wide or under 300 mm long; strip = 50+ wide and
+  500+ long (rails, fillers, plinths); reusable offcut = 300×600+ (400×600 on boards 6 mm or thinner). Defaults in `OFFCUT_RULE`;
+  editable in Settings › Designers Support › Leftovers on the Job Order (`prodSettings.offcutRule`, saved in
+  `prodAllowances.offcutRule` with the company settings; `_offcutRule()`, `_offcutClass`). Each Job Order stamps the rule it was
+  built with (`jo.offcutRule`, not in `_joSig`); `_joDocHtml`/`_joExportRows` read it through `_offcutRuleOverride`.
+- **Job Order:** last page = "Excess & scrap" (`_joExcessRows`, `_joExcessHtml`): per board type and colour — boards cut,
+  reusable offcuts (count, m², sizes), strips, scrap; per edge tape — banded and trimming scrap (`jo.ebtWaste` = the wastage %
+  at build). Excel sheet "Excess & scrap". **Rommel: spare boards and tape from the quotation contingency/buffer are NOT listed**
+  — a first version compared with the quotation (`_joQuotedMaterials`, "On quotation", "Spare whole boards", "Excess tape"); all
+  removed. Do not re-add.
+- **Legend under every board** (`_prodBoardLegend`, names via `_joNamesFor(jo)` / `_prodNamesFor(comps)`): parts on that board
+  by area — "Living room — P1 Side panel ×2". Plus that board's leftovers in the utilisation box. Designers Support screen,
+  Print cut sheets and the Job Order. The QR part labels already showed area and component — unchanged.
+- **PMES `process-jo.js`:** same legend and per-board leftovers on the cutting sheet, and a whole-job excess & scrap table at the
+  end (`_pjoOffcuts`, `_pjoOffcutClass`, `_pjoLegend`, `_pjoExcessSummary`), reading `mjo.offcutRule`. **A copy of Modcraft's
+  rule — change both.**
+- Older Job Orders get the section only when a new version is reserved (the leftovers are worked out at print, so a reprint of an
+  older one shows them too, with today's Settings sizes).
+- Smoke checks: "Job Order: excess & scrap…" and "Leftover sizes come from Settings…". What's new + Lami guide updated.
+- ⚠ `index.html` and `tools/smoke.mjs` working copies are now LF (a `sed -i` converted them); git normalises, nothing to fix.
+  Patch scripts must detect line endings, not assume CRLF.
