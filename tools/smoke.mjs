@@ -2459,7 +2459,7 @@ const PROFILES = {
             w._applyAppSettings({ prodAllowances: { cutAllowance: 12, ebtWastage: 6 } });
             return { collected: out, applied: [w.prodSettings.cutAllowance, w.prodSettings.ebtWastage] };
           } finally { w.prodSettings.cutAllowance = saved.c; w.prodSettings.ebtWastage = saved.e; }
-        }, { collected: { hgBaseM: 1, cutAllowance: 7, ebtWastage: 4 }, applied: [12, 6] });
+        }, { collected: { hgBaseM: 1, cutAllowance: 7, ebtWastage: 4, offcutRule: {} }, applied: [12, 6] });
       /* 2026-09-26 — plant: a 2F board takes 2 HPL sheets and a 1F board 1; lamination is priced
          per board. Both used to be the panels' area in sqm against a per-piece price. */
       if (typeof window.prodBuildSummary === 'function' && typeof window.prodComputeBom === 'function')
@@ -9895,6 +9895,8 @@ const PROFILES = {
           x.boards[0].t.stripRects.length, (function(){ var q=guillotinePackBoards([{length:2000,width:560,ref:0,grain:'length'}],1220,2440,3,false); var r=_prodOffcuts({thickness:18,boardW:1220,boardH:2440,kerf:3,layout:q.layout,plans:q.plans},0).rects.filter(function(z){return z.cls==='remnant';}); return r.map(function(z){return Math.min(z.a,z.b)+'x'+Math.max(z.a,z.b);}).join(); })()]);
       }catch(e){ exRes='ERR '+e.message; }
       check('Job Order: excess & scrap per board and tape, area/component legend under each board', () => exRes, JSON.stringify(['scrap','strip','remnant','strip','scrap',true,1,10,0.5,4.5,true,true,true,2,"657x2440"])); }
+    { var ocR=''; var keepOc=prodSettings.offcutRule; try{ prodSettings.offcutRule={remW:200}; var c1=_offcutClass(250,700,18); _offcutRuleOverride={scrapW:50,scrapL:300,stripL:500,remW:300,remWThin:400,remL:600,thinMax:6}; var c2=_offcutClass(250,700,18); _offcutRuleOverride=null; ocR=JSON.stringify([c1,c2]); } finally { prodSettings.offcutRule=keepOc; _offcutRuleOverride=null; }
+      check('Leftover sizes come from Settings; a Job Order keeps the sizes it was built with', () => ocR, JSON.stringify(['remnant','strip'])); }
 return out;
     }
   },

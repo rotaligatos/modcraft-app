@@ -44409,7 +44409,8 @@ function _collectAppSettings(){
     prodAllowances:{
       hgBaseM:_hgBase(),
       cutAllowance:(function(){ var v=parseFloat((el('prod-cut-allow')||{}).value); return isFinite(v)&&v>=0?v:(+prodSettings.cutAllowance||0); })(),
-      ebtWastage:(function(){ var v=parseFloat((el('prod-ebt-waste')||{}).value); return isFinite(v)&&v>=0?v:(+prodSettings.ebtWastage||0); })()
+      ebtWastage:(function(){ var v=parseFloat((el('prod-ebt-waste')||{}).value); return isFinite(v)&&v>=0?v:(+prodSettings.ebtWastage||0); })(),
+      offcutRule:_offcutRuleFromInputs()
     },
     // Custom Report Export -> Revenue Trend monthly target. Reads the live input on the
     // Export tab when it's open (so an unsaved edit isn't lost), else the last-applied value.
@@ -44436,6 +44437,7 @@ function _applyAppSettings(s){
     if(isFinite(+s.prodAllowances.cutAllowance)) prodSettings.cutAllowance=+s.prodAllowances.cutAllowance;
     if(isFinite(+s.prodAllowances.ebtWastage)) prodSettings.ebtWastage=+s.prodAllowances.ebtWastage;
     if(+s.prodAllowances.hgBaseM>0) prodSettings.hgBaseM=+s.prodAllowances.hgBaseM;
+    if(s.prodAllowances.offcutRule&&typeof s.prodAllowances.offcutRule==='object'){ prodSettings.offcutRule=s.prodAllowances.offcutRule; _offcutRuleFill(); }
     var _phb=el('cbd-hg-base'); if(_phb) _phb.value=_hgBase();
     saveProdSettings();
     var _pca=el('prod-cut-allow'); if(_pca) _pca.value=prodSettings.cutAllowance;
@@ -46626,6 +46628,7 @@ function renderProductionSettings() {
     +'<div><label class="fld">Cutting allowance (%) <span style="font-weight:400;color:var(--text2)">— company-wide</span></label>'
     +'<input type="number" id="prod-cut-allow" value="'+(prodSettings.cutAllowance==null?10:prodSettings.cutAllowance)+'" min="0" max="50" style="height:32px;font-size:12px"></div>'
     +'</div>'
+    +_offcutRuleInputsHtml()
     // Machines and their kerf. Which machine a JOB uses is picked on the Cutting List page — this
     // table only defines what each machine is, so there is one source of truth for a kerf.
     +'<div class="dvdr" style="margin-top:14px"><span>Cutting machines</span></div>'
@@ -46754,6 +46757,7 @@ function saveProductionSettings() {
   }
   prodSettings.ebtWastage=waste;
   var _ca=parseFloat((el('prod-cut-allow')||{}).value); if(isFinite(_ca)&&_ca>=0) prodSettings.cutAllowance=_ca;
+  prodSettings.offcutRule=_offcutRuleFromInputs();
   prodSettings.ebtLegend=ebt;
   if(bs.length) prodSettings.boardSizes=bs;
   prodSettings.shopDrawing={
@@ -50511,7 +50515,7 @@ function _joBuild(result,ctx){
     preparedBy:ctx.preparedBy||'', createdAt:ctx.createdAt||new Date().toISOString(),
     bander:bander, hplOrder:hplOrderJob,
     machine:boards.length?{label:boards[0].machineLabel,kerf:boards[0].kerf,allowRotate:boards[0].allowRotate}:null,
-    source:ctx.source||'', parts:parts, pieceCount:pieces, flaggedParts:flagged, ebtWaste:+prodSettings.ebtWastage||0,
+    source:ctx.source||'', parts:parts, pieceCount:pieces, flaggedParts:flagged, ebtWaste:+prodSettings.ebtWastage||0, offcutRule:_offcutRule(),
     pmesMisc:{area:parts.filter(function(p){return p.pmesArea==='MISC';}).length,
               part:parts.filter(function(p){return p.pmesPart==='MISC';}).length},
     boards:boards, boardCount:boards.reduce(function(n,b){return n+(b.boardsNeeded||0);},0),
@@ -51007,6 +51011,10 @@ function _joProdState(jo,status){
   return {ok:false,reason:'Final Quotation — waiting for payment (release in KEYSTONE)'};
 }
 function _joDocHtml(jo,status){
+  var _keepRule=_offcutRuleOverride; _offcutRuleOverride=jo&&jo.offcutRule||null;
+  try{ return _joDocHtmlCore(jo,status); } finally { _offcutRuleOverride=_keepRule; }
+}
+function _joDocHtmlCore(jo,status){
   var e=escHtml, flagParts=jo.parts.filter(function(p){return p.flags.length;});
   var ps=_joProdState(jo,status);
   var cut=jo.bander==='no_trimmer';
@@ -51162,6 +51170,10 @@ function _joHplSectionHtml(jo,e){
 // Same data as the printed Job Order — read from the stored JO, nothing recomputed.
 // Excel: one sheet per section. CSV: the parts cut list only (one file, for a saw or another system).
 function _joExportRows(jo){
+  var _keepRule=_offcutRuleOverride; _offcutRuleOverride=jo&&jo.offcutRule||null;
+  try{ return _joExportRowsCore(jo); } finally { _offcutRuleOverride=_keepRule; }
+}
+function _joExportRowsCore(jo){
   var r=function(v){ return Math.round((+v||0)*100)/100; };
   var parts=[['Part','Area','Component','Material','Colour','Th (mm)','Finished W','Finished L','Cut W','Cut L','Qty','Edge code','Tape','Tape mm','Grain','Groove','Special','Remarks','Route','PMES area','PMES part','Edge bander','Board']];
   (jo.parts||[]).forEach(function(p){
@@ -56415,9 +56427,36 @@ function _prodSvcDetailHtml(svc){
 //   strip   — 50 mm+ wide and 500 mm+ long, not wide enough to be a remnant (rails, fillers, plinths)
 //   remnant — 300 x 600 mm or bigger (400 x 600 on thin 6 mm boards, which bow in the rack)
 // The leftovers come from the cut plan itself, so they are rectangles a saw can actually free.
+// The sizes are company-wide settings (Settings › Designers Support), saved with the other allowances.
+// A Job Order keeps the rule it was built with (offcutRule), so PMES and a reprint read the same sizes.
 var OFFCUT_RULE={scrapW:50,scrapL:300,stripL:500,remW:300,remWThin:400,remL:600,thinMax:6};
+var _offcutRuleOverride=null;
+function _offcutRule(){
+  if(_offcutRuleOverride) return _offcutRuleOverride;
+  var o=prodSettings&&prodSettings.offcutRule||{}, r={};
+  Object.keys(OFFCUT_RULE).forEach(function(k){ var v=+o[k]; r[k]=isFinite(v)&&v>0?v:OFFCUT_RULE[k]; });
+  return r;
+}
+// Settings inputs for the leftover sizes (mm). Blank or 0 = the default.
+var OFFCUT_FIELDS=[['scrapW','Scrap: narrower than'],['scrapL','Scrap: shorter than'],['stripL','Strip: at least this long'],
+  ['remW','Reusable offcut: at least this wide'],['remL','Reusable offcut: at least this long'],['remWThin','Reusable on thin boards: at least this wide'],['thinMax','Thin board: this thick or less']];
+function _offcutRuleInputsHtml(){
+  var r=_offcutRule();
+  return '<div class="dvdr" style="margin-top:14px"><span>Leftovers on the Job Order (mm) — company-wide</span></div>'
+    +'<p style="font-size:11px;color:var(--text2);margin-bottom:6px">How the empty space left on each board after all parts are placed is sorted into scrap, strips (rails, fillers, plinths) and reusable offcuts. Parts on the cutting list are never graded. A Job Order keeps the sizes it was made with.</p>'
+    +'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:0 12px">'
+    +OFFCUT_FIELDS.map(function(f){ return '<div><label class="fld">'+f[1]+'</label><input type="number" id="prod-oc-'+f[0]+'" value="'+r[f[0]]+'" min="1" placeholder="'+OFFCUT_RULE[f[0]]+'" style="height:32px;font-size:12px"></div>'; }).join('')
+    +'</div>';
+}
+function _offcutRuleFromInputs(){
+  var o={}, any=false;
+  OFFCUT_FIELDS.forEach(function(f){ var e=el('prod-oc-'+f[0]); if(e){ any=true; var v=parseFloat(e.value); if(isFinite(v)&&v>0) o[f[0]]=v; } });
+  if(!any) return (prodSettings&&prodSettings.offcutRule)||{};
+  return o;
+}
+function _offcutRuleFill(){ var r=_offcutRule(); OFFCUT_FIELDS.forEach(function(f){ var e=el('prod-oc-'+f[0]); if(e) e.value=r[f[0]]; }); }
 function _offcutClass(a,b,th){
-  var w=Math.min(a,b), l=Math.max(a,b), R=OFFCUT_RULE;
+  var w=Math.min(a,b), l=Math.max(a,b), R=_offcutRule();
   if(w<R.scrapW||l<R.scrapL) return 'scrap';
   if(w>=((+th||0)>0&&(+th||0)<=R.thinMax?R.remWThin:R.remW)&&l>=R.remL) return 'remnant';
   if(l>=R.stripL) return 'strip';
@@ -56554,7 +56593,7 @@ function _joExcessRows(jo){
 }
 function _joExcessHtml(jo,e){
   var x=_joExcessRows(jo); if(!x.boards.length&&!x.tapes.length) return '';
-  var m2=function(v){ return (v/1e6).toFixed(2)+' m²'; }, R=OFFCUT_RULE;
+  var m2=function(v){ return (v/1e6).toFixed(2)+' m²'; }, R=_offcutRule();
   var h='<h2>Excess &amp; scrap — for reference if the client asks for them</h2>';
   if(x.boards.length){
     h+='<table class="pl"><tr><th>Board</th><th>Boards cut</th><th>On quotation</th><th>Spare whole boards</th><th>Reusable offcuts (≥'+R.remW+'×'+R.remL+')</th><th>Strips (≥'+R.scrapW+' wide, ≥'+R.stripL+' long)</th><th>Scrap</th></tr>';
@@ -59158,7 +59197,7 @@ var LAMI_APP_MANUAL=
   +'- DESIGNERS SUPPORT (Production AI): upload a shop drawing or cutting list (PDF/image/Excel) — AI extracts each cabinet component (material, color, texture, thickness, dimensions, qty, edge-banding code, grooving spec, faces) and FLAGS anything genuinely ambiguous instead of guessing. Materials/hardware match against the real Price Database catalog; unmatched items can be marked Outsource. Corrections are remembered so the same wording auto-resolves next time (tracked in the Mapping Audit Log, Admin-only). "Reflect to quotation" pushes the result into the open quotation. The Bill-of-Materials report simulates real board-cutting layout (Panel Saw or CNC-nesting, set in Settings → Designers Support) to compute actual sheets needed, not a flat area guess.\n'
   +'- CLIENTS: full directory (B2B: contractors/architects/developers/hotels; B2C: homeowners/condo owners), autocomplete + transaction history on the quotation form.\n'
   +'- SCHEDULE: Gantt (year) and Calendar (month) views, Philippine holidays highlighted.\n'
-  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board. Under each board a legend lists its parts by area (e.g. Living room — P1 Side panel ×2), with the leftovers of that board. The Job Order has an Excess & scrap section per board type and per edge tape: spare whole boards (on the quotation minus boards cut), reusable offcuts 300×600 mm or bigger (400×600 on 6 mm boards), strips at least 50 mm wide and 500 mm long for rails/fillers/plinths, scrap (under 50 mm wide or 300 mm long, plus saw kerf), tape trimming scrap and tape left over. Use it when a client asks for their excess or scrap.\n'
+  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board. Under each board a legend lists its parts by area (e.g. Living room — P1 Side panel ×2), with the leftovers of that board. The Job Order has an Excess & scrap section per board type and per edge tape: spare whole boards (on the quotation minus boards cut), reusable offcuts 300×600 mm or bigger (400×600 on 6 mm boards), strips at least 50 mm wide and 500 mm long for rails/fillers/plinths, scrap (under 50 mm wide or 300 mm long, plus saw kerf), tape trimming scrap and tape left over. Use it when a client asks for their excess or scrap. These sizes are the defaults; they are changed in Settings › Designers Support › Leftovers on the Job Order, and each Job Order keeps the sizes it was made with.\n'
   +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only; it shows profit for the whole quotation and a Profit by company table (MSSI / WCLI / CWLI). Hardware margin uses each item\'s real discounted supplier cost from Settings › Price Database › Hardware › Supplier costs (private to Admin/Director/Manager); items with no cost count at the material margin %, normally 30%. Materials stay at that %. On a WCLI Subsidiary job with materials unticked, WCLI bills the materials and hardware in Odoo, so their margin is shown beside the profit, not in it.\n'
   +'- PROFILE: each person sets a photo and nickname in the account menu › My profile (Admin/Director can set anyone\'s in Settings → Users). Shown on screen everywhere a person is named; printouts and the activity log keep full names.\n'
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
