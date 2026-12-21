@@ -9912,6 +9912,8 @@ const PROFILES = {
       check('Job Order: excess & scrap per board and tape, area/component legend under each board', () => exRes, JSON.stringify(['scrap','strip','remnant','strip','scrap',true,false,10,0.5,false,true,true,true,true,2,"657x2440"])); }
     { var ocR=''; var keepOc=prodSettings.offcutRule; try{ prodSettings.offcutRule={remW:200}; var c1=_offcutClass(250,700,18); _offcutRuleOverride={scrapW:50,scrapL:300,stripL:500,remW:300,remWThin:400,remL:600,thinMax:6}; var c2=_offcutClass(250,700,18); _offcutRuleOverride=null; ocR=JSON.stringify([c1,c2]); } finally { prodSettings.offcutRule=keepOc; _offcutRuleOverride=null; }
       check('Leftover sizes come from Settings; a Job Order keeps the sizes it was built with', () => ocR, JSON.stringify(['remnant','strip'])); }
+    { var kbR=''; try{ var h=_kbHtml(''); kbR=JSON.stringify([KB_SECTIONS.length>=12,(h.match(/Could not load/g)||[]).length,/Reusable offcut/.test(h),h.indexOf('var(--')<0,_kbHtml('scrap kerf').indexOf('Board optimization')>=0]); }catch(e){ kbR='ERR '+e.message; }
+      check('Standards & rules: every section renders, no theme colours (prints), search finds a section', () => kbR, JSON.stringify([true,0,true,true,true])); }
 return out;
     }
   },

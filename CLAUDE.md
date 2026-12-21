@@ -15722,3 +15722,14 @@ Team request: clients may claim their excess and scrap, so the Job Order lists t
   - Correction to what was told to Rommel mid-session: older Job Orders do NOT need a new version — leftovers, legend and grand
     total are worked out at print from the stored layout (with today's Settings sizes when the JO has no `offcutRule`).
   - Designers Support shows per-board leftovers and the legend on its cutting layout; the consolidated table is Job Order only.
+
+## What was changed on 2026-12-21 (session 3 — Standards & rules page in Reports)
+- **Reports › Standards & rules** (`renderKnowledgeBase`, `KB_SECTIONS`, `_kbHtml`, `printKnowledgeBase`): one searchable,
+  printable page explaining every feature with the LIVE values from Settings — stages and numbers, pricing order, minimum
+  charges (from the price list), VAT, billing by client, discounts/approvals/signatures, cutting-list services, board
+  optimization and leftovers, Job Order, installation/mobilization/site visit, orders and response time, KPIs. Visible to
+  everyone with Reports; markups/margins show only to cost viewers (`_kbCost`). Fixed colours, so it prints as is.
+- Computation Ref's contingency line corrected (contingency in quantity since 13 Dec) and points to the new page.
+- ⚠ **STANDING RULE (Rommel): shipping a feature or changing a rule = update its `KB_SECTIONS` entry and `KB_UPDATED`,** together
+  with What's new, Lami's guide and a training scenario. Read values from live settings in the section, never type a number.
+- Smoke check: every section renders, no `var(--`, search finds a section.
