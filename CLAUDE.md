@@ -15759,3 +15759,6 @@ Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), mad
 - **2026-12-22 (Rommel):** the automatic split of an over-25mm row into 18mm boards is REMOVED; such a row is only flagged
   ("make a Board assembly build"). Whole boards are not always cut: a piece the size of the board routes GLU → GCR with no TRM
   and no cutting charge. Client-list import hint and Standards text updated. Old smoke expectations for the split changed.
+- **2026-12-22:** Board assembly builds card sits ABOVE HPL builds. Build name = layer 1's name with the total thickness +
+  " Assembly (t1mm, t2mm)", e.g. "Raw Boards 4x8 36mm MDF Assembly (18mm, 18mm)"; " — layer 2: <name>" when the boards differ,
+  " · whole boards" for whole boards. `_asmBuildLabelOld` keeps lists saved with the 21 Dec "Glued …" name working.
