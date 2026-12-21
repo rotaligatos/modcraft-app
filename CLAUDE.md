@@ -15667,3 +15667,20 @@ Impact simulated first on real data: 44 mixed quotations since September, typica
   Cost Report add-on line.
 - Not covered yet: "Client's board" in the cutting-list Excel template/upload; By cabinet type and Lump sum print one combined line.
 - Staff to run training scenario 29 once in live training mode.
+
+## What was changed on 2026-12-21 (session — duplicate signature requests, Noted by after a phone signature)
+- **QT-M00000269 had a Checked-by and a Noted-by request at once.** Karen signed Checked by on her phone (19 Dec 3:48 PM);
+  Raven's laptop wrote it to the saved record (`_persistApprovedFieldToQuotation`) but her open page kept no Checked by, so
+  the bar offered the request again: 3:49 PM (re-routed to Rommel, declined) and 3:58 PM (left pending). The stray 3:58 PM
+  request (`req_1797667093880_kmnl9q`) was cancelled in Supabase as superseded and logged.
+- Fix `d71b233`: a signature applied to the saved record of the quotation OPEN on screen also sets `qSignatures` and redraws
+  the bar. `requestSignatures` checks the saved record first (`_sigSavedSlot(serial,slot,cb)`: reads
+  `state->signatures->slot`, unpacks the picture via `_sigUnpackState`, 8 s cap, null when unreadable so it never blocks).
+- Fix `89db777`: a Checked by signed on a PHONE now sends Noted by (`_sigForwardNotedAfterPhone`, called from
+  `_apprApplyRemoteDecisions` on success). approve.html never raised it. Sends only after `sig_pending_on` shows no pending
+  Noted by and the saved record has none (several browsers apply the same phone decision); if the server can't be read it
+  sends nothing. Not yet seen on a real phone signature.
+- **"Get approval requests on your phone" card shown to Rommel although notifications were on:** the card appears when
+  `push_my_devices()` = 0. His November subscription had been removed (a dead subscription is deleted by
+  `send-approval-push` on 404/410 — reinstalling the app, clearing browser data or turning notifications off on the phone
+  kills it). He subscribed again 2026-12-21 11:49 AM PHT; the card no longer shows. Subscriptions now: Michael, Karen, Rommel.
