@@ -9878,6 +9878,23 @@ const PROFILES = {
           _qfCanRemove(Object.assign({},qFiles[0],{added_at:new Date(Date.now()-2*864e5).toISOString()}))]);
       } finally { Object.keys(keep).forEach(function(k){ window[k]=keep[k]; }); _qfFor=''; qFiles=[]; }
       check('quotation files: Drive Attachments folder, one record, For production on the Job Order, remove rules', () => qfRes, JSON.stringify(['folder QT-W00000999,mkdir Attachments,start,put',1,'QT-W00000999','D1',true,true,false,false])); }
+    { var exRes='';
+      try{
+        var pk=guillotinePackBoards([{length:2000,width:560,ref:0,grain:'length'},{length:2000,width:560,ref:0,grain:'length'},{length:400,width:300,ref:1,grain:'length'}],1220,2440,3,false);
+        var bm={material:'PB',color:'Real White',thickness:18,boardW:1220,boardH:2440,kerf:3,boardSize:'4x8',boardsNeeded:pk.boardsNeeded,layout:pk.layout,plans:pk.plans,shelves:pk.shelves,catalogName:'Real White PB 4x8 2F (18mm, Matte)'};
+        var o=_prodOffcuts(bm,0), tot=o.remnant+o.strip+o.scrap+o.used;
+        var jo={joNumber:'JO-1',serial:'QT-W1',bander:'trimmer',ebtWaste:5,
+          parts:[{p:'P1',ref:0,area:'Living room',name:'Side panel',qty:2,L:2000,W:560,cutL:2000,cutW:560,flags:[],barcodes:['x'],route:[],sku:'Real White PB 4x8 2F (18mm, Matte)'},
+                 {p:'P2',ref:1,area:'Kitchen',name:'Shelf',qty:1,L:400,W:300,cutL:400,cutW:300,flags:[],barcodes:['y'],route:[],sku:'Real White PB 4x8 2F (18mm, Matte)'}],
+          boards:[bm],services:{edgebandingByTape:[{tape:'Edge Tape White 1mm',lm:10.5}]},hardware:[],holes:[],drawings:[],
+          quoted:{'real white pb 4x8 2f (18mm, matte)':{ordered:2},'edge tape white 1mm':{ordered:15}}};
+        var x=_joExcessRows(jo), doc=_joDocHtml(jo,'reserved');
+        exRes=JSON.stringify([_offcutClass(40,2000,18),_offcutClass(120,800,18),_offcutClass(320,700,18),_offcutClass(320,700,6),_offcutClass(200,400,18),
+          Math.abs(tot-1220*2440)<1, x.boards[0].spare, x.tapes[0].banded, x.tapes[0].trim, x.tapes[0].excess,
+          /Living room<\/b> — <b>P1<\/b> Side panel ×2/.test(doc), /Kitchen<\/b> — <b>P2<\/b> Shelf/.test(doc), /Excess &amp; scrap/.test(doc),
+          x.boards[0].t.stripRects.length, (function(){ var q=guillotinePackBoards([{length:2000,width:560,ref:0,grain:'length'}],1220,2440,3,false); var r=_prodOffcuts({thickness:18,boardW:1220,boardH:2440,kerf:3,layout:q.layout,plans:q.plans},0).rects.filter(function(z){return z.cls==='remnant';}); return r.map(function(z){return Math.min(z.a,z.b)+'x'+Math.max(z.a,z.b);}).join(); })()]);
+      }catch(e){ exRes='ERR '+e.message; }
+      check('Job Order: excess & scrap per board and tape, area/component legend under each board', () => exRes, JSON.stringify(['scrap','strip','remnant','strip','scrap',true,1,10,0.5,4.5,true,true,true,2,"657x2440"])); }
 return out;
     }
   },

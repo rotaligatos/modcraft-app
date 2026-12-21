@@ -50497,7 +50497,7 @@ function _joBuild(result,ctx){
     if(mySvcs.length) parts[parts.length-1].services=mySvcs.map(function(x){ var o={service:x.service,qty:+x.qty||0,unit:x.unit||'lm'}; if(x.side) o.side=x.side; return o; });
   }
   var boards=bom.map(function(b){ var two=_hplTwoColors(b,b.hpl); return {material:b.material,color:two?_colorAB(b):b.color,hplColors:two||undefined,texture:b.texture,thickness:b.thickness,
-    faces:b.faces,boardSize:b.boardSize,boardW:b.boardW,boardH:b.boardH,boardsNeeded:b.boardsNeeded,
+    catalogName:b.catalogName||undefined,faces:b.faces,boardSize:b.boardSize,boardW:b.boardW,boardH:b.boardH,boardsNeeded:b.boardsNeeded,
     utilizationPct:b.utilizationPct,oversizedCount:b.oversizedCount||0,oversizedRefs:b.oversizedRefs||[],
     layout:b.layout||[],shelves:b.shelves||[],plans:b.plans||undefined,kerf:b.kerf,machineLabel:b.machineLabel,allowRotate:b.allowRotate,
     hpl:!!b.hpl||undefined,hplOrdered:b.hpl?(b.hplOrdered||0):undefined}; });
@@ -50511,7 +50511,7 @@ function _joBuild(result,ctx){
     preparedBy:ctx.preparedBy||'', createdAt:ctx.createdAt||new Date().toISOString(),
     bander:bander, hplOrder:hplOrderJob,
     machine:boards.length?{label:boards[0].machineLabel,kerf:boards[0].kerf,allowRotate:boards[0].allowRotate}:null,
-    source:ctx.source||'', parts:parts, pieceCount:pieces, flaggedParts:flagged,
+    source:ctx.source||'', parts:parts, pieceCount:pieces, flaggedParts:flagged, ebtWaste:+prodSettings.ebtWastage||0,
     pmesMisc:{area:parts.filter(function(p){return p.pmesArea==='MISC';}).length,
               part:parts.filter(function(p){return p.pmesPart==='MISC';}).length},
     boards:boards, boardCount:boards.reduce(function(n,b){return n+(b.boardsNeeded||0);},0),
@@ -50736,6 +50736,7 @@ function _reserveJobOrder(stage){
         hplOrder:an.result._hplOrder||prodSettings.hplOrder||'laminate_first'});
       data.revision=rev;
       data.stage=stage==='fq'?'final':'initial';
+      try{ data.quoted=_joQuotedMaterials(stage); }catch(e){ console.warn('[jo] quoted materials',e); }
       // Where production finds this job's files (source file, elevation, customer cutting list, shop
       // drawing, order attachments): the quotation's Storage folder. PMES lists it when a JO opens,
       // so files saved at this same lock are not missed.
@@ -51086,6 +51087,7 @@ function _joDocHtml(jo,status){
     ex.forEach(function(s){ h+='<tr><td>'+e(s.service)+'</td><td>'+s.qty+' '+e(s.unit)+'</td></tr>'; });
     h+='</table>';
   }
+  h+=_joExcessHtml(jo,e);
   h+=_joHplSectionHtml(jo,e);
   (jo.drawings||[]).forEach(function(d,di){
     var uses=jo.parts.filter(function(p){ return p.drawing&&p.drawing.source===d.source&&p.drawing.page===d.page; }).map(function(p){ return p.p+' '+p.name; });
@@ -51102,6 +51104,7 @@ function _joDocHtml(jo,status){
       +'<td style="border:1px solid #999;padding:3px 6px"><a href="'+e(_qfLink(f))+'">'+e(f.name)+'</a></td>'
       +'<td style="border:1px solid #999;padding:3px 6px">'+e(f.added_by_name||f.added_by||'')+'</td></tr>'; }).join('')
     +'</table><div class="sub">Open the links in Google Drive (Modcraft Quotations › '+e(_serialRoot(jo.serial||''))+' › Attachments).</div></div>';
+  var jnm=_joNamesFor(jo);
   jo.boards.forEach(function(bm){
     if(!(bm.layout&&bm.layout.length)) return;
     var t=[bm.material,bm.color,(bm.thickness?bm.thickness+'mm':'')].filter(Boolean).join(' · ');
@@ -51109,7 +51112,7 @@ function _joDocHtml(jo,status){
       +(cut?'<div class="sub">Layouts are drawn at finished size; cut pieces are up to 2 × tape smaller, so they still fit.</div>':'')
       +(bm.oversizedCount?'<div style="color:#b91c1c;font-size:11px;font-weight:700">⚠ '+bm.oversizedCount+' piece(s) too big for this board and NOT on any layout: '
         +bm.oversizedRefs.map(function(x){return 'P'+(x+1);}).join(', ')+'</div>':'')
-      +_prodCutSheetHtml(bm,true)+'</div>';
+      +_prodCutSheetHtml(bm,true,jnm)+'</div>';
   });
   return h;
 }
@@ -51183,7 +51186,12 @@ function _joExportRows(jo){
   (sv.extraServicesByName||[]).forEach(function(s){ svc.push([s.service,s.qty,s.unit||'']); });
   var hpl=[['Board build','Method','Boards','Pieces','Area (m²)','Faces','HPL sheets','Process','Parts','Side A / Side B']];
   _joHplRows(jo).forEach(function(x){ hpl.push([x.build,x.lamFirst?'Whole boards first, then cut':'Cut first, then by hand',x.boards,x.pieces,r(x.area),x.faces||'',x.sheets!=null?x.sheets:'',x.process,x.refs.join(', '),x.split.map(function(q){ return q.n+' × '+q.name; }).join(' / ')]); });
-  return {summary:summary,parts:parts,pieces:pieces,boards:boards,hw:hw,holes:holes,svc:svc,hpl:hpl};
+  var ex=[['Board / tape','Boards cut','On quotation','Spare whole boards','Reusable offcuts (pcs)','Reusable offcuts (m²)','Reusable sizes','Strips (pcs)','Strips (m²)','Strip sizes','Scrap (m²)']];
+  var xr=_joExcessRows(jo);
+  xr.boards.forEach(function(b){ var t=b.t; ex.push([b.name,b.cut,b.quoted!=null?b.quoted:'',b.spare!=null?b.spare:'',t.remRects.length,r(t.remnant/1e6),_offcutSizes(t.remRects),t.stripRects.length,r(t.strip/1e6),_offcutSizes(t.stripRects),r(t.scrap/1e6)]); });
+  if(xr.tapes.length){ ex.push([]); ex.push(['Edge tape','Banded (lm)','Trimming scrap (lm)','On quotation (lm)','Excess tape (lm)']);
+    xr.tapes.forEach(function(t){ ex.push([t.tape,t.banded,t.trim,t.quoted!=null?t.quoted:'',t.excess!=null?t.excess:'']); }); }
+  return {summary:summary,parts:parts,pieces:pieces,boards:boards,hw:hw,holes:holes,svc:svc,hpl:hpl,ex:ex};
 }
 function _joExport(jo,status,fmt){
   if(typeof XLSX==='undefined'){ showToast('Spreadsheet library not loaded — try again in a moment.'); return; }
@@ -51198,7 +51206,7 @@ function _joExport(jo,status,fmt){
   if(!ps.ok) t.summary.unshift(['NOT FOR PRODUCTION',ps.reason]);
   var wb=XLSX.utils.book_new(), add=function(rows,name){ if(rows.length>1||name==='Summary') XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),name); };
   add(t.summary,'Summary'); add(t.parts,'Parts'); add(t.pieces,'Pieces & barcodes'); add(t.boards,'Boards');
-  add(t.hw,'Hardware'); add(t.holes,'Holes'); add(t.svc,'Edge banding & services'); add(t.hpl,'HPL lamination');
+  add(t.hw,'Hardware'); add(t.holes,'Holes'); add(t.svc,'Edge banding & services'); add(t.hpl,'HPL lamination'); add(t.ex,'Excess & scrap');
   XLSX.writeFile(wb,base+'.xlsx');
 }
 // The board in full: the exact catalogue SKU when one was picked, else everything known about it
@@ -51225,7 +51233,7 @@ function _joPartGroups(jo){
     var bm=jo.boards[g.bi]||{}, p0=g.parts[0]||{};
     var name=(p0.hplName?p0.hplName+(p0.sku?' — board: '+p0.sku:''):_joMatText(p0))||[bm.material,bm.color].filter(Boolean).join(' ');
     var th=bm.thickness||p0.thickness;
-    return {title:escHtml(name)+(th?' · <span style="font-size:17px">'+th+'mm</span>':'')+(bm.boardSize?' · '+escHtml(bm.boardSize):''),
+    return {bi:g.bi,title:escHtml(name)+(th?' · <span style="font-size:17px">'+th+'mm</span>':'')+(bm.boardSize?' · '+escHtml(bm.boardSize):''),
       boards:bm.boardsNeeded!=null?bm.boardsNeeded:null, parts:g.parts, mixed:false, color:_JO_GROUP_COLORS[i%_JO_GROUP_COLORS.length]};
   });
   if(rest.length) out.push({title:'Not on a cutting layout — check the material on each row',boards:null,parts:rest,mixed:true,color:'#4b5563'});
@@ -56401,17 +56409,181 @@ function _prodSvcDetailHtml(svc){
 // across the width), stage 2 crosscuts down each strip, stage 3 pieces side by side in a segment.
 // A cut separating the last piece of a strip/segment from the offcut is not counted — the same
 // convention the reference cut sheet uses (10 pieces = 9 crosscuts).
-function _prodCutSequence(bm,boardIndex){
+// ── Excess and scrap (Rommel, 2026-12-21) ──────────────────────────────────────────────────
+// Leftovers of each board, sorted the way the plant sorts them (industry three-tier rule):
+//   scrap   — under 50 mm wide, or under 300 mm long (plus saw kerf)
+//   strip   — 50 mm+ wide and 500 mm+ long, not wide enough to be a remnant (rails, fillers, plinths)
+//   remnant — 300 x 600 mm or bigger (400 x 600 on thin 6 mm boards, which bow in the rack)
+// The leftovers come from the cut plan itself, so they are rectangles a saw can actually free.
+var OFFCUT_RULE={scrapW:50,scrapL:300,stripL:500,remW:300,remWThin:400,remL:600,thinMax:6};
+function _offcutClass(a,b,th){
+  var w=Math.min(a,b), l=Math.max(a,b), R=OFFCUT_RULE;
+  if(w<R.scrapW||l<R.scrapL) return 'scrap';
+  if(w>=((+th||0)>0&&(+th||0)<=R.thinMax?R.remWThin:R.remW)&&l>=R.remL) return 'remnant';
+  if(l>=R.stripL) return 'strip';
+  return 'scrap';
+}
+function _prodPlanOf(bm,boardIndex){
   var pieces=(bm.layout&&bm.layout[boardIndex])||[];
   var plan=bm.plans&&bm.plans[boardIndex];
-  if(!plan){
-    var sr=(bm.shelves&&bm.shelves[boardIndex])||[];
-    plan={dir:'L',strips:sr.map(function(s){
-      var segs=[]; pieces.forEach(function(q,i){ if(q.x===s.xStart) segs.push({off:q.y,len:q.h,pieces:[i]}); });
-      segs.sort(function(a,b){ return a.off-b.off; });
-      return {off:s.xStart,size:s.width,segs:segs};
-    })};
+  if(plan) return plan;
+  var sr=(bm.shelves&&bm.shelves[boardIndex])||[];
+  if(!sr.length) return null;
+  return {dir:'L',strips:sr.map(function(s){
+    var segs=[]; pieces.forEach(function(q,i){ if(q.x===s.xStart) segs.push({off:q.y,len:q.h,pieces:[i]}); });
+    segs.sort(function(a,b){ return a.off-b.off; });
+    return {off:s.xStart,size:s.width,segs:segs};
+  })};
+}
+// One board's leftovers: [{a,b,cls}] (a x b mm) plus the area in each class. Kerf and slivers count
+// as scrap. Returns null when the layout has no cut plan (a very old Job Order).
+function _prodOffcuts(bm,bi){
+  var pieces=(bm.layout&&bm.layout[bi])||[], plan=_prodPlanOf(bm,bi);
+  var W=+bm.boardW||0, H=+bm.boardH||0, k=+(bm.kerf==null?prodKerf():bm.kerf)||0, th=+bm.thickness||0;
+  if(!plan||!W||!H) return null;
+  var L=plan.dir!=='W', accLen=L?W:H, alLen=L?H:W, rects=[];
+  var A=function(q){ return L?{p:q.x,s:q.w,lp:q.y,ls:q.h}:{p:q.y,s:q.h,lp:q.x,ls:q.w}; };
+  var add=function(x,y){ x=Math.floor(x); y=Math.floor(y); if(x>0&&y>0) rects.push({a:x,b:y}); };
+  var strips=(plan.strips||[]).slice().sort(function(a,b){ return a.off-b.off; }), end=0;
+  strips.forEach(function(st){
+    end=Math.max(end,st.off+st.size);
+    var segs=(st.segs||[]).slice().sort(function(a,b){ return a.off-b.off; }), sEnd=0;
+    segs.forEach(function(g){
+      sEnd=Math.max(sEnd,g.off+g.len);
+      var ps=(g.pieces||[]).map(function(i){ return pieces[i]; }).filter(Boolean), acc=st.off;
+      ps.forEach(function(q){ var m=A(q); acc=Math.max(acc,m.p+m.s); add(m.s,g.len-m.ls-k); });
+      add(st.off+st.size-acc-k,g.len);
+    });
+    add(st.size,alLen-sEnd-k);
+  });
+  add(accLen-end-k,alLen);
+  var used=0; pieces.forEach(function(q){ used+=q.w*q.h; });
+  var out={rects:[],remnant:0,strip:0,scrap:0,used:used,board:W*H};
+  rects.forEach(function(r){ r.cls=_offcutClass(r.a,r.b,th); var ar=r.a*r.b; out[r.cls]+=ar; out.rects.push(r); });
+  var free=out.remnant+out.strip+out.scrap;
+  out.scrap+=Math.max(0,out.board-used-free);   // saw kerf and anything not freed by a cut
+  return out;
+}
+// "1220×600 ×2, 300×700" — same sizes counted once, biggest first.
+function _offcutSizes(rects){
+  var m={}, order=[];
+  rects.forEach(function(r){ var w=Math.min(r.a,r.b), l=Math.max(r.a,r.b), key=w+'×'+l; if(!m[key]){ m[key]={k:key,n:0,ar:w*l}; order.push(key); } m[key].n++; });
+  return order.map(function(x){ return m[x]; }).sort(function(a,b){ return b.ar-a.ar; })
+    .map(function(x){ return x.k+(x.n>1?' ×'+x.n:''); }).join(', ');
+}
+// Every board of one material together.
+function _prodOffcutTotals(bm){
+  var t={remnant:0,strip:0,scrap:0,remRects:[],stripRects:[],known:true};
+  for(var bi=0;bi<(bm.layout||[]).length;bi++){
+    var o=_prodOffcuts(bm,bi);
+    if(!o){ t.known=false; continue; }
+    t.remnant+=o.remnant; t.strip+=o.strip; t.scrap+=o.scrap;
+    o.rects.forEach(function(r){ if(r.cls==='remnant') t.remRects.push(r); else if(r.cls==='strip') t.stripRects.push(r); });
   }
+  return t;
+}
+// Legend under a board: which part each P number is, grouped by area (team request 2026-12-21).
+// nm(ref) -> {p,area,name}. Only what is on THIS board, with its piece count.
+function _prodBoardLegend(pieces,nm,C){
+  if(typeof nm!=='function') return '';
+  var byArea={}, areas=[];
+  pieces.forEach(function(q){
+    if(q.ref==null) return;
+    var x=nm(q.ref)||{}, ar=String(x.area||'').trim()||'—', key=q.ref;
+    if(!byArea[ar]){ byArea[ar]={}; areas.push(ar); }
+    var g=byArea[ar];
+    if(!g[key]) g[key]={p:x.p||('P'+(q.ref+1)),name:x.name||'',n:0,ref:q.ref};
+    g[key].n++;
+  });
+  if(!areas.length) return '';
+  return '<div style="font-size:11px;margin-top:6px;line-height:1.5;border-top:1px solid '+C.border+';padding-top:5px">'
+    +areas.map(function(ar){
+      var it=Object.keys(byArea[ar]).map(function(k){ return byArea[ar][k]; }).sort(function(a,b){ return a.ref-b.ref; });
+      return '<div><b>'+escHtml(ar)+'</b> — '+it.map(function(x){ return '<b>'+escHtml(x.p)+'</b> '+escHtml(x.name)+(x.n>1?' ×'+x.n:''); }).join(' · ')+'</div>';
+    }).join('')+'</div>';
+}
+// Names for the legend, from a Job Order's parts or an analysis's components.
+function _joNamesFor(jo){ var m={}; (jo&&jo.parts||[]).forEach(function(p){ if(p.ref!=null) m[p.ref]={p:p.p,area:p.area,name:p.name}; }); return function(r){ return m[r]; }; }
+function _prodNamesFor(comps){ return function(r){ var c=(comps||[])[r]; return c?{p:'P'+(r+1),area:c.area,name:c.name}:null; }; }
+// What the quotation orders of each material, by name (spare boards and tape left over are measured
+// against it). Quantity markup and whole-unit rounding as the quotation applies them.
+function _joQuotedMaterials(stage){
+  var run=function(){ return _withUnits(function(){
+    var m={}, add=function(r,mult,out){
+      var nm=String(r&&r.name||'').trim(), q=(parseFloat(r&&r.qty)||0)*mult; if(!nm||!(q>0)) return;
+      var k=nm.toLowerCase(); (m[k]=m[k]||{name:nm,unit:r.unit||'',qty:0,out:!!out}).qty+=q;
+    };
+    (qAreas||[]).forEach(function(ar){ if(!ar) return;
+      if(qFabMode==='bom') (ar.bomItems||[]).forEach(function(bi){ var mu=bi.qty||1;
+        (bi.materials||[]).forEach(function(r){ add(r,mu); }); (bi.outsourceMaterials||[]).forEach(function(r){ add(r,mu,1); }); });
+      else if(qFabMode==='services') (ar.matItems||[]).forEach(function(r){ add(r,1); });
+      (ar.outsourceMaterials||[]).forEach(function(r){ add(r,1,1); });
+    });
+    var rt=(_pCalc&&_pCalc.rates)||{}, fc=rt.fabCont!=null?+rt.fabCont:fabContRate();
+    var oc=rt.outCont!=null?+rt.outCont:((typeof getOutRates==='function'&&getOutRates().contingency)||0), mk=_qtyMkOn();
+    Object.keys(m).forEach(function(k){ var x=m[k], c=(x.out?oc:fc)/100;
+      x.ordered=mk?_qmCeil(x.qty*(1+c)):(qMatRoundOn?_qmCeil(x.qty):Math.round(x.qty*100)/100);
+      x.qty=Math.round(x.qty*1000)/1000; });
+    return m;
+  }); };
+  return stage==='fq'?_withFQAreas(run):run();
+}
+// Excess and scrap per board type and per tape, for the Job Order (client may ask for them).
+function _joExcessRows(jo){
+  var Q=jo.quoted||null, groups=_joPartGroups(jo), boards=[], tapes=[];
+  (jo.boards||[]).forEach(function(bm,bi){
+    if(!(bm.layout&&bm.layout.length)) return;
+    var g=groups.find(function(x){ return x.bi===bi; }), p0=(g&&g.parts[0])||{};
+    var name=(p0.hplName?p0.hplName:_joMatText(p0))||[bm.material,bm.color].filter(Boolean).join(' ');
+    if(bm.thickness&&String(name).toLowerCase().indexOf(bm.thickness+'mm')<0) name+=' '+bm.thickness+'mm';
+    var t=_prodOffcutTotals(bm), spare=null, quoted=null;
+    if(Q){ var keys=[bm.catalogName].concat((g?g.parts:[]).map(function(p){ return p.sku; })).filter(Boolean)
+        .map(function(x){ return String(x).toLowerCase(); }).filter(function(x,i,a){ return a.indexOf(x)===i; });
+      var hit=keys.map(function(k){ return Q[k]; }).filter(Boolean);
+      if(hit.length===1){ quoted=hit[0].ordered; spare=Math.max(0,Math.round((quoted-(+bm.boardsNeeded||0))*100)/100); } }
+    boards.push({name:name,size:bm.boardSize||'',cut:+bm.boardsNeeded||0,quoted:quoted,spare:spare,t:t});
+  });
+  var w=jo.ebtWaste!=null?+jo.ebtWaste:(+prodSettings.ebtWastage||0);
+  ((jo.services||{}).edgebandingByTape||[]).forEach(function(x){
+    var lm=+x.lm||0, net=lm/(1+w/100), q=Q&&Q[String(x.tape||'').toLowerCase()];
+    var quoted=q?+q.ordered:null;
+    tapes.push({tape:x.tape,banded:Math.round(net*100)/100,trim:Math.round((lm-net)*100)/100,quoted:quoted,
+      excess:quoted!=null?Math.max(0,Math.round((quoted-lm)*100)/100):null});
+  });
+  return {boards:boards,tapes:tapes,wastePct:w,hasQuoted:!!Q};
+}
+function _joExcessHtml(jo,e){
+  var x=_joExcessRows(jo); if(!x.boards.length&&!x.tapes.length) return '';
+  var m2=function(v){ return (v/1e6).toFixed(2)+' m²'; }, R=OFFCUT_RULE;
+  var h='<h2>Excess &amp; scrap — for reference if the client asks for them</h2>';
+  if(x.boards.length){
+    h+='<table class="pl"><tr><th>Board</th><th>Boards cut</th><th>On quotation</th><th>Spare whole boards</th><th>Reusable offcuts (≥'+R.remW+'×'+R.remL+')</th><th>Strips (≥'+R.scrapW+' wide, ≥'+R.stripL+' long)</th><th>Scrap</th></tr>';
+    x.boards.forEach(function(b){
+      var t=b.t;
+      h+='<tr><td>'+e(b.name)+(b.size?' <span style="color:#666">('+e(b.size)+')</span>':'')+'</td><td>'+b.cut+'</td>'
+        +'<td>'+(b.quoted!=null?b.quoted:'—')+'</td><td'+(b.spare?' style="font-weight:700"':'')+'>'+(b.spare!=null?b.spare:'—')+'</td>'
+        +(t.known||t.remRects.length||t.stripRects.length
+          ?'<td>'+(t.remRects.length?t.remRects.length+' pc'+(t.remRects.length===1?'':'s')+' · '+m2(t.remnant)+'<div style="font-size:10px">'+e(_offcutSizes(t.remRects))+'</div>':'—')+'</td>'
+            +'<td>'+(t.stripRects.length?t.stripRects.length+' pc'+(t.stripRects.length===1?'':'s')+' · '+m2(t.strip)+'<div style="font-size:10px">'+e(_offcutSizes(t.stripRects))+'</div>':'—')+'</td>'
+            +'<td>'+m2(t.scrap)+'</td>'
+          :'<td colspan="3" style="color:#666">No cut plan saved — lay the list out again to sort the leftovers</td>')+'</tr>';
+    });
+    h+='</table><div class="sub">Scrap = under '+R.scrapW+' mm wide or under '+R.scrapL+' mm long, plus saw kerf. Reusable offcut = '+R.remW+'×'+R.remL+' mm or bigger ('+R.remWThin+'×'+R.remL+' on '+R.thinMax+' mm boards). Strips between the two are for rails, fillers and plinths. Spare whole boards = on the quotation minus boards cut.</div>';
+  }
+  if(x.tapes.length){
+    h+='<table class="pl" style="margin-top:6px"><tr><th>Edge tape</th><th>Banded</th><th>Trimming scrap ('+x.wastePct+'%)</th><th>On quotation</th><th>Excess tape</th></tr>';
+    x.tapes.forEach(function(t){
+      h+='<tr><td>'+e(t.tape)+'</td><td>'+t.banded.toFixed(1)+' lm</td><td>'+t.trim.toFixed(1)+' lm</td>'
+        +'<td>'+(t.quoted!=null?t.quoted+' lm':'—')+'</td><td'+(t.excess?' style="font-weight:700"':'')+'>'+(t.excess!=null?t.excess.toFixed(1)+' lm':'—')+'</td></tr>';
+    });
+    h+='</table>';
+  }
+  if(!x.hasQuoted) h+='<div class="sub">"On quotation" is shown on Job Orders reserved from 21 Dec 2026.</div>';
+  return h;
+}
+function _prodCutSequence(bm,boardIndex){
+  var pieces=(bm.layout&&bm.layout[boardIndex])||[];
+  var plan=_prodPlanOf(bm,boardIndex)||{dir:'L',strips:[]};
   var across=plan.dir==='W', stripLen=across?bm.boardW:bm.boardH;
   var strips=plan.strips.slice().sort(function(a,b){ return a.off-b.off; });
   var ripCount=strips.length, ripLenMm=ripCount*stripLen, crosscutCount=0, crosscutLenMm=0, splitCount=0, splitLenMm=0, steps=[];
@@ -56543,7 +56715,7 @@ function _prodBoardsLabel(list){
 // board utilisation, and the placement diagram. Every figure is computed live from
 // _prodCutSequence and the packer's own recorded geometry; nothing is templated.
 // print=true swaps the theme tokens for fixed colours, since a printed page has no theme.
-function _prodBoardSheetHtml(bm,bi,group,print){
+function _prodBoardSheetHtml(bm,bi,group,print,nm){
   var C=print?{card:'#fff',border:'#bbb',text2:'#555',good:'#15803d',warn:'#b45309',bad:'#b91c1c'}
              :{card:'var(--card)',border:'var(--border)',text2:'var(--text2)',good:'var(--good,#16a34a)',warn:'var(--warn,#d97706)',bad:'var(--bad,#dc2626)'};
   var boardW=bm.boardW,boardH=bm.boardH,boardAreaMm2=boardW*boardH;
@@ -56580,16 +56752,24 @@ function _prodBoardSheetHtml(bm,bi,group,print){
         +'<tr style="font-weight:700"><td>Utilization</td><td style="text-align:right;color:'+(utilPct>=70?C.good:(utilPct>=50?C.warn:C.bad))+'">'+utilPct+'%</td></tr>'
         +'<tr><td>Waste</td><td style="text-align:right;color:'+C.text2+'">'+wastePct+'%</td></tr>'
       +'</table>'
+      +(function(){ var o=_prodOffcuts(bm,bi); if(!o) return '';
+        var rem=o.rects.filter(function(r){ return r.cls==='remnant'; }), st=o.rects.filter(function(r){ return r.cls==='strip'; });
+        return '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:'+C.text2+';margin:8px 0 3px">Leftovers'+(list.length>1?' (per board)':'')+'</div>'
+          +'<table style="font-size:11px;width:100%;border-collapse:collapse">'
+          +'<tr><td>Reusable offcut'+(rem.length?' — '+escHtml(_offcutSizes(rem)):'')+'</td><td style="text-align:right;white-space:nowrap">'+(o.remnant/1e6).toFixed(3)+' m²</td></tr>'
+          +'<tr><td>Strips'+(st.length?' — '+escHtml(_offcutSizes(st)):'')+'</td><td style="text-align:right;white-space:nowrap">'+(o.strip/1e6).toFixed(3)+' m²</td></tr>'
+          +'<tr><td>Scrap (incl. saw kerf)</td><td style="text-align:right;white-space:nowrap">'+(o.scrap/1e6).toFixed(3)+' m²</td></tr></table>'; })()
     +'</div>'
     +'</div>'
     +_prodBoardSvg(pieces,boardW,boardH)
     +'<div style="font-size:11px;color:'+C.text2+';text-align:center;margin-top:6px">↕ The board\'s grain runs up and down here ('+boardH+' side). ⟳ = piece laid turned.</div>'
+    +_prodBoardLegend(pieces,nm,C)
     +'</div>';
 }
 // Every board of one material, identical boards shown once.
-function _prodCutSheetHtml(bm,print){
+function _prodCutSheetHtml(bm,print,nm){
   var groups=_prodBoardGroups(bm), h='';
-  for(var g=0;g<groups.length;g++) h+=_prodBoardSheetHtml(bm,groups[g].boards[0],groups[g],print);
+  for(var g=0;g<groups.length;g++) h+=_prodBoardSheetHtml(bm,groups[g].boards[0],groups[g],print,nm);
   return h;
 }
 
@@ -56614,7 +56794,7 @@ function _prodLayoutBlockHtml(bm,lb){
       +'<div style="font-size:10px;color:var(--text2)">'+pcs.length+' pcs · '+util+'%</div></div>';
   }
   return '<div style="display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;margin-bottom:10px">'+thumbs+'</div>'
-    +_prodBoardSheetHtml(bm,groups[sel].boards[0],groups[sel]);
+    +_prodBoardSheetHtml(bm,groups[sel].boards[0],groups[sel],false,_prodNamesFor(prodState.result&&prodState.result.components));
 }
 
 // ── Print: cut sheets and part labels ────────────────────────────────────────
@@ -56668,7 +56848,7 @@ function prodPrintCutSheets(){
     sheets+='<div class="pb"><h2>'+escHtml(t)+' — '+bm.boardsNeeded+' board'+(bm.boardsNeeded===1?'':'s')+' ('+bm.boardSize+', '+(bm.utilizationPct||0)+'% used)</h2>'
       +(bm.oversizedCount?'<div style="color:#b91c1c;font-size:11px;font-weight:700;margin-bottom:6px">⚠ '+bm.oversizedCount+' piece(s) too big for this board and NOT on any layout'
         +(bm.oversizedRefs&&bm.oversizedRefs.length?': '+bm.oversizedRefs.map(function(x){return 'P'+(x+1);}).join(', '):'')+_prodOverHtml(bm)+'</div>':'')
-      +_prodCutSheetHtml(bm,true)+'</div>';
+      +_prodCutSheetHtml(bm,true,_prodNamesFor(comps))+'</div>';
   }
   _prodPrintWindow('Cut sheets','<h1>Cut sheets</h1>'+_prodPrintHeader()+'<h2>Parts list</h2><div style="font-size:11px;margin:0 0 6px">'+EBT_LS_NOTE+'</div>'+parts+sheets);
 }
@@ -58978,7 +59158,7 @@ var LAMI_APP_MANUAL=
   +'- DESIGNERS SUPPORT (Production AI): upload a shop drawing or cutting list (PDF/image/Excel) — AI extracts each cabinet component (material, color, texture, thickness, dimensions, qty, edge-banding code, grooving spec, faces) and FLAGS anything genuinely ambiguous instead of guessing. Materials/hardware match against the real Price Database catalog; unmatched items can be marked Outsource. Corrections are remembered so the same wording auto-resolves next time (tracked in the Mapping Audit Log, Admin-only). "Reflect to quotation" pushes the result into the open quotation. The Bill-of-Materials report simulates real board-cutting layout (Panel Saw or CNC-nesting, set in Settings → Designers Support) to compute actual sheets needed, not a flat area guess.\n'
   +'- CLIENTS: full directory (B2B: contractors/architects/developers/hotels; B2C: homeowners/condo owners), autocomplete + transaction history on the quotation form.\n'
   +'- SCHEDULE: Gantt (year) and Calendar (month) views, Philippine holidays highlighted.\n'
-  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board.\n'
+  +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board. Under each board a legend lists its parts by area (e.g. Living room — P1 Side panel ×2), with the leftovers of that board. The Job Order has an Excess & scrap section per board type and per edge tape: spare whole boards (on the quotation minus boards cut), reusable offcuts 300×600 mm or bigger (400×600 on 6 mm boards), strips at least 50 mm wide and 500 mm long for rails/fillers/plinths, scrap (under 50 mm wide or 300 mm long, plus saw kerf), tape trimming scrap and tape left over. Use it when a client asks for their excess or scrap.\n'
   +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only; it shows profit for the whole quotation and a Profit by company table (MSSI / WCLI / CWLI). Hardware margin uses each item\'s real discounted supplier cost from Settings › Price Database › Hardware › Supplier costs (private to Admin/Director/Manager); items with no cost count at the material margin %, normally 30%. Materials stay at that %. On a WCLI Subsidiary job with materials unticked, WCLI bills the materials and hardware in Odoo, so their margin is shown beside the profit, not in it.\n'
   +'- PROFILE: each person sets a photo and nickname in the account menu › My profile (Admin/Director can set anyone\'s in Settings → Users). Shown on screen everywhere a person is named; printouts and the activity log keep full names.\n'
   +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
@@ -60175,6 +60355,11 @@ function _chipHandleMsgMarker(raw){
 //           dot:     a button id that wears a small NEW tag until it is first clicked
 // Keep each line ONE plain sentence.
 var WHATS_NEW=[
+  {id:'2026-12-21-excess-scrap', date:'21 Dec 2026', items:[
+    {id:'excess-scrap', icon:'ti-recycle', title:'Excess and scrap on the Job Order',
+     text:'The Job Order now lists, per board type and per edge tape, the spare whole boards, reusable offcuts (with sizes), strips for rails and fillers, scrap, and tape left over, so you can answer a client who asks for them; each cutting layout also lists every part on the board by area and component name.',
+     show:'quotations'}
+  ]},
   {id:'2026-12-19-cm-split', date:'19 Dec 2026', items:[
     {id:'cm-split', icon:'ti-arrows-split-2', title:'Client-supplied add-on only on client material',
      text:'On a new quotation with Client-supplied materials on, each service line has an On client material box: how much of the total quantity is done on the client\'s material. The add-on (x1.20) is charged only on that part; the rest of the line is at the normal rate. For a quotation entered directly, type the share once in the Client-supplied materials card (e.g. the client brings 6 of 10 boards: 60%) and press Fill all service lines. Leave it blank and that line gets no add-on. In Designers Support, Cutting List, tick Client\'s board on the rows the client supplies and the app fills it in for you. The printout shows the two parts as two lines, or one combined line if you choose it in the Client-supplied materials card. Quotations made before today keep the old rule.',
