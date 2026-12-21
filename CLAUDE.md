@@ -15756,3 +15756,6 @@ Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), mad
   New PMES stages **GCR** (sort 26) and **TRM** (27) in `pmes_stage_types`; `adm_release_gate` stage list now
   `…'GLU','GCR','TRM','MHPL'…` (migration `pmes_stages_board_assembly_cure_trim`). PMES `schedule.js`: GCR takes no days,
   the step after GLU starts the next day (overnight cure — an assumption; confirm glue cure time). TRM capacity must be set in PMES.
+- **2026-12-22 (Rommel):** the automatic split of an over-25mm row into 18mm boards is REMOVED; such a row is only flagged
+  ("make a Board assembly build"). Whole boards are not always cut: a piece the size of the board routes GLU → GCR with no TRM
+  and no cutting charge. Client-list import hint and Standards text updated. Old smoke expectations for the split changed.

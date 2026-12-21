@@ -4369,10 +4369,11 @@ const PROFILES = {
             const whole = { cutNet: r(ws.cuttingLMNet), asm: r((ws.extraServicesByName.find(x => /board assembl/i.test(x.service)) || {}).qty), boards: wb.map(b => b.boardsNeeded),
               route: wjo.parts[0].route.slice(0, 3).join('>') };
             const nob = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], panels: [{ group: 'K', part: 'Top', mat: l1, th: 36, L: 600, W: 400, qty: 1, ebt: '', svcs: [], remarks: '' }] });
-            return { comp, whole, noBuildFlag: /pick a board assembly build/.test(nob.components[0].reviewNote || '') };
+            const un = run('whole', { L: 2440, W: 1220, qty: 1 }); const ujo = w._joBuild(Object.assign({}, un, { _bom: w.prodComputeBom(un.components) }), { joNumber: 'JO-T' });
+            return { comp, whole, noBuildFlag: /make a Board assembly build/.test(nob.components[0].reviewNote || ''), uncut: ujo.parts[0].route.slice(0, 3).join('>') };
           } finally { w.SERVICES = keep; w.prodSettings.asmAllowance = keepA; }
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
-             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>GCR>TRM' }, noBuildFlag: true });
+             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>GCR>TRM' }, noBuildFlag: true, uncut: 'GLU>GCR>ASM' });
       if (typeof window._buildCostReportSnapshot === 'function' && typeof window._cmAddOnBase === 'function')
         check('client-supplied split: the Cost Report states the add-on in the price', () => {
           const w = window;
@@ -6727,7 +6728,7 @@ const PROFILES = {
           return { routes: jo.parts.map((p) => p.route.join('>')), tapeSvc: (jo.parts[0].services || [])[0] && jo.parts[0].services[0].service, side: jo.parts[0].services[0].side, priced: (a.extraServices[0] || {}).service, onJo: /Handgrab tapering — along length<\/td>/.test(w._joDocHtml(jo, 'RESERVED')),
                    plainHasNoSvcKey: !('services' in jo.parts[1]), old: old.parts.map((p) => p.route.join('>')) };
         }, { routes: ['CUT>EBB>TPR>ASM>QC>PACK', 'CUT>EBB>ASM>QC>PACK', 'CUT>EBB>RTR>ASM>QC>PACK',
-                      'CUT>GLU>EBB>ASM>QC>PACK', 'CUT>GLU>ASM>QC>PACK'],
+                      'CUT>EBB>ASM>QC>PACK'],   // 2026-12-22: a 36mm row with no board assembly build is no longer split into glued boards
              tapeSvc: 'Handgrab tapering', side: 'length', priced: 'Handgrab tapering', onJo: true, plainHasNoSvcKey: true,
              old: ['CUT>EBB>TPR>ASM>QC>PACK', 'CUT>EBB>ASM>QC>PACK'] });
         check('PMES area: commercial locations get a code, not MISC (ARBAU)', () =>
@@ -6859,7 +6860,7 @@ const PROFILES = {
           const a = window._cutListToAnalysis({ panels: [{ group: 'I', part: 'Worktop', mat: 'Real White PB 4x8 2F (18mm, Matte)', th: 36,
             L: 2400, W: 600, qty: 1, ebt: '1L' }], hpl: [], hardware: [], totals: { rows: 1, pieces: 1 } });
           return { comps: a.components.length, ok: a._integrity.ok };
-        }, { comps: 2, ok: true });
+        }, { comps: 1, ok: true });   // 2026-12-22: no automatic split any more
         check('Review 2: "warm white" suggests Warm White, never Italian White or a do-not-use SKU', () => {
           const w = window, keep = w.dbMaterials;
           w.dbMaterials = ['Italian White PB 4x8 2F (18mm, Stipple)', 'White Oak Laminated Plywood 4x8 2F (do not use, Stipple)',
@@ -6976,7 +6977,7 @@ const PROFILES = {
           } finally { w.dbMaterials = keep; }
         }, { words: 'melamine white', sug: ['Real White PB 4x8 1F (15mm, Matte)', 'Alder/White MDF 4x8 1F (15mm, Matte)'],
              lam: ['Real White PB 4x8 1F (18mm, Matte)'] });
-        check('Over 25mm: a 36mm panel = two 18mm 1F boards, banded once, Board Assembly per lm of perimeter', () => {
+        check('Over 25mm with no build: not split into boards, flagged to make a board assembly build', () => {
           const w = window, keep = w.dbMaterials;
           w.dbMaterials = [{ name: 'Real White PB 4x8 1F (18mm, Matte)', unit: 'pc', price: 2020 },
                            { name: 'Real White PB 4x8 2F (18mm, Matte)', unit: 'pc', price: 2330 }];
@@ -6988,7 +6989,7 @@ const PROFILES = {
             return { n: c.length, th: c.map((x) => x.thickness), faces: c.map((x) => x.faces), ebt: c.map((x) => x.ebt),
                      sku: c[0].catalogName, ba: ba && ba.qty, review: c[0].needsReview };
           } finally { w.dbMaterials = keep; }
-        }, { n: 2, th: [18, 18], faces: [1, 1], ebt: ['4s', ''], sku: 'Real White PB 4x8 1F (18mm, Matte)', ba: 6, review: true });   // 2026-12-21: still estimated, but flagged to pick a board assembly build
+        }, { n: 1, th: [36], faces: [2], ebt: ['4s'], sku: 'Real White PB 4x8 2F (18mm, Matte)', ba: undefined, review: true });   // 2026-12-22: no automatic split; flagged to make a board assembly build
         check('Client wording: long descriptions read to colour/substrate/texture; HPL raw boards never get a coloured board', () => {
           const w = window, keep = w.dbMaterials;
           w.dbMaterials = ['Segatto Coffee/Warm White PB 4x8 (15mm, Crosscut)', 'Warm White PB 4x8 2F (15mm, Matte)',
@@ -9577,7 +9578,7 @@ const PROFILES = {
           } finally { w.SERVICES.length = 0; keep.forEach(x => w.SERVICES.push(x)); w.prodState.result = pr; w.prodState.summary = ps; w.renderProductionPage = rp; w.prodSettings.hgBaseM = b0; }
         },
         { w478: 9, longRemark: [3.36, ''], longShort: [2, ''], unbanded: [3.36, ''], unknownShort: [2, ''], unknownLong: [0, 'hg'], picked: [3, ''], website: [2, ''],
-          pc: [2, ''], pc2: [4, ''], lm: [0, 'lm'], lmN: [3.5, ''], box: [4, ''], boxZero: [0, ''], glued: [6, ''], min: [0, ''], hole: [0, 'hole'], groove: [0, 'grv'],
+          pc: [2, ''], pc2: [4, ''], lm: [0, 'lm'], lmN: [3.5, ''], box: [4, ''], boxZero: [0, ''], glued: [0, 'lm'], min: [0, ''], hole: [0, 'hole'], groove: [0, 'grv'],
           confirm: [true, true, false, 3.5, 4], edgeAsked: [3.36, false],
           rule: 'Handgrab Intallation: \u20b150.00 covers one handgrab up to 1 m long. Over 1 m, the excess is charged at \u20b150.00 per metre. Example: 1.5 m = \u20b150.00 + 0.5 m \u00d7 \u20b150.00 = \u20b175.00.',
           setting: [3, ''] });
