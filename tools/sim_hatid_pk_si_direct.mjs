@@ -70,6 +70,19 @@ await clickStep('#pkl-go', 'Released'); await page.waitForTimeout(1200);
 v = await V(); ok(v.status === 'done', 'released without photos');
 ok(await page.evaluate(() => { const o = prPk('S80061'); return o.hold_only && SIM.pk_holds.length === 1 && SIM.pk_holds[0].lines.length === 2 && pkHeldLbl(o) === 'At Steintek'; }), 'SO stays open, both items at Steintek'); await shot('3-after');
 
+// the next slab SO: Logistics prepares the documents, not the warehouse
+await page.waitForTimeout(600); const lgT = await page.innerText('#pkm-body');
+ok(/Documents to prepare for pick-up/.test(lgT) && /S80062/.test(lgT), 'Logistics screen lists the documents to prepare');
+const w2 = await page.evaluate(async () => { const k = state.me; state.me = { ...k, pickup_role: 'warehouse', pickup_roles: ['warehouse'], role: 'pickup' }; const r = (await sb.rpc('pk_set_lines', { p_order: prPk('S80062').id, p_field: 'prep', p_vals: { 0: true } })).error?.message;
+  const old = state.view; state.view = 'pk-wh'; await loadPkRole('pk-wh'); const t = $('pkm-body').innerText; state.view = old; state.me = k; return { r, t }; });
+ok(/Logistics prepares the documents/.test(w2.r), 'the warehouse is refused: ' + w2.r); ok(!/S80062/.test(w2.t), 'not on the warehouse list');
+await page.evaluate(() => loadPk(state.view)); await page.waitForTimeout(1200);
+await page.evaluate(() => openPkOrder(prPk('S80062').id, { prep: true })); await page.waitForTimeout(700);
+ok(await page.locator('.pk-p').count() === 1 && await page.locator('.pk-pq').count() === 0, 'ticket: one tick per item, no quantity box'); await shot('4-ticket'); await page.evaluate(() => closeOverlay());
+await clickStep(`#pkm-body [data-pkm=allprep]`, 'Documents prepared'); await page.waitForTimeout(1200);
+ok(await page.evaluate(() => !!prPk('S80062').prepared_at), 'documents prepared saved');
+ok(/Documents prepared for pick-up/.test(await page.innerText('#pkm-body')), 'status reads Documents prepared for pick-up'); await shot('5-docs');
+
 // slab at Steintek plus fabrication charges: still no photos; undo goes back to "SI entered"
 const x = await page.evaluate(async () => { prStart('p-slabonly'); await new Promise(r => setTimeout(r, 900)); const o = prPk('S80061'), v = prPkV('S80061'); o.lines[1].desc = 'Solid Surface Fabrication';
   SIM.pk_visit_orders[0].si_no = 'SI 9'; state.me = { ...state.me, role: 'admin' };

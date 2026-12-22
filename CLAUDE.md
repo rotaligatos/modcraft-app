@@ -15776,7 +15776,7 @@ Rommel: these SIs are handed to Logistics, never to the warehouse, so nobody cou
 - Direct SI: Logistics taps **SI received** → straight to `ready` (accepted_at = ready_at; no dispatch check, no send-back), Load & photos opens. Undo of that step → `notified`. The warehouse is refused.
 - Reports and the KEYSTONE feed leave direct visits out of the warehouse's "Received → ready" time.
 - "For pick-up at Steintek" now also on adhesive and Steintek service lines; charge lines no longer force photos when every real item is on hold (`pk_only_held`).
-- The warehouse still ticks slab SOs in To prepare (that tick sends the client's "ready" message) — left for Rommel to decide.
+- **Same day, second part:** these SOs are not in the warehouse's To prepare either. Logistics screen › **Documents to prepare for pick-up** (`pkDocs(o)`, `pkCanPrep`, database `pk_order_docs`); status "Documents to prepare" / "Documents prepared for pick-up". Same `prep` tick underneath, so the client's ready message still goes out after it. The warehouse is refused; add one board and it goes back to the warehouse. SQL `supabase_hatid_pk_slab_docs.sql`.
 - SQL `supabase_hatid_pk_si_direct.sql`, practice `p-slabonly`, test `tools/sim_hatid_pk_si_direct.mjs`. `sim_hatid_pk_holds.mjs` was already failing before this (it expects pre-filled quantities, removed 12 Dec).
 - **Messages page fixed the same day:** "permission denied for table job_outbox" since 18 Dec. ⚠ `job_outbox` and `delivery_schedules` are
   readable COLUMN BY COLUMN through the `column_access` register (event trigger `column_access_guard`). A plain GRANT is silently taken back: set the register row
