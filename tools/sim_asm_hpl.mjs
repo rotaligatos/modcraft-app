@@ -44,7 +44,7 @@ const out = await page.evaluate(() => {
     // 4 pieces of 1215 x 605: at finished size all 4 share one board; at 1225 x 615 only one fits, so 4 boards a layer and 4 sheets.
     allow: run({ asm: [A], hpl: [{ sub: 0, fin: H1 }], rows: [{ h: 0, L: 1215, W: 605, qty: 4 }] })
   };
-  Object.values(res).forEach(x => delete x.jo); return res;
+  return res;
 });
 const eq = (n, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) bad++; console.log((ok ? 'ok   ' : 'FAIL ') + n + (ok ? '' : '\n     got  ' + JSON.stringify(a) + '\n     want ' + JSON.stringify(b))); }; let bad = 0;
 if (process.env.DUMP) console.log(JSON.stringify(out, null, 1));
@@ -55,18 +55,23 @@ eq('components 1F: layers cut with the allowance', R.comp1F.sizes, [[18, 500, 40
 eq('components 1F: cutting = layers + final cut + HPL', [R.comp1F.net, R.comp1F.hplCut], [14.32, 3.96]);
 eq('components 1F: services', R.comp1F.svcs, ['Cutting (acrylic,HPL,6x8) x3.96', "Cutting  MDF/PB/Plywood (4' x 8') x11.79", 'Edgebanding EVA x3.7', 'Board Assembly x3.52', 'HPL Lamination (MDF/PB, 1 Face) x1']);
 eq('components 1F: materials', R.comp1F.mats, ['Raw Boards 4x8 18mm MDF x1', 'Pure White HPL 4x8 0.7mm x1', 'Edgeband Real White 1mmx45mm x3.7']);
-eq('components 1F: steps', R.comp1F.routes, ['CUT>GLU>GCR>TRM>HCUT>MHPL>HCUR>HTRM>EBB', 'CUT>GLU>GCR>TRM']);
+eq('components 1F: steps', R.comp1F.routes, ['CUT>GLU>GCR>TRM>HCUT>MHPL>HCUR>HTRM>EBB', 'CUT']);
 eq('components 1F: nothing flagged', R.comp1F.flags, []);
 eq('components 2F lipping: 3.52 lm, no tape or banding', [pick(R.comp2Flip.svcs, /Lipping|Edgeb|2 Face/), R.comp2Flip.eb, pick(R.comp2Flip.mats, /Edgeband/)], [['Lipping x3.52', 'HPL Lamination (MDF/PB, 2 Face) x1'], 0, []]);
 eq('components 2F lipping: steps', R.comp2Flip.routes[0], 'CUT>GLU>GCR>TRM>HCUT>MHPL>HCUR>HTRM>LIP');
 eq('components 2F lipping: strips 46mm wide, 10mm longer', /500x46/.test(R.comp2Flip.sheets[0][1]) && /400x46/.test(R.comp2Flip.sheets[0][1]), true);
 // 4 pcs of 1200 x 600 fill 1 board each layer: 1 glued board, 2 sheets, 1 lamination; cutting 4 x 3.6 = 14.4
 eq('whole boards 2F', [R.whole.bom, R.whole.net, R.whole.hplCut, R.whole.issue, pick(R.whole.svcs, /Lamin|Assembly/)], [[1, 1], 14.4, null, [['Pure White HPL 4x8 0.7mm', 2, 0, 2]], ['Board Assembly x7.32', 'HPL Lamination (MDF/PB, 2 Face) x1']].map(x => x === null ? undefined : x));
-eq('whole boards: steps', R.whole.routes, ['GLU>GCR>AHPL>ACUR>TRM>EBB', 'GLU>GCR>TRM']);
-eq('whole boards handed over uncut', [R.wholeUncut.bom, R.wholeUncut.net, R.wholeUncut.issue, R.wholeUncut.routes, pick(R.wholeUncut.svcs, /Lamin|Assembly|Cutting/)], [[3, 3], 0, [['Pure White HPL 4x8 0.7mm', 3, 0, 3]], ['GLU>GCR>AHPL>ACUR>HTRM', 'GLU>GCR'], ['Board Assembly x21.96', 'HPL Lamination (MDF/PB, 1 Face) x3']]);
+eq('whole boards: steps', R.whole.routes, ['TRM>EBB', '']);
+// Counted by what comes out of each step (Rommel, 2026-12-22).
+const counts = (jo) => { const o = {}; jo.parts.concat(jo.asmBoards || []).forEach(p => p.route.forEach(r => { o[r] = (o[r] || 0) + p.barcodes.length; })); return ['CUT', 'GLU', 'GCR', 'AHPL', 'TRM', 'MHPL', 'PACK'].map(k => o[k] || 0); };
+eq('counts, components: 4 cut, 2 from gluing on', counts(R.comp1F.jo), [4, 2, 2, 0, 2, 2, 2]);
+eq('counts, whole boards: 1 assembled board, then 4 parts', counts(R.whole.jo), [0, 1, 1, 1, 4, 0, 4]);
+eq('assembled board says what to do', R.whole.jo.asmBoards[0].remark, 'glue 2 whole boards, cure, laminate whole with Pure White HPL 4x8 0.7mm on 2 faces, cure; then cut into 4 × Top (P1)');
+eq('whole boards handed over uncut', [R.wholeUncut.bom, R.wholeUncut.net, R.wholeUncut.issue, R.wholeUncut.routes, pick(R.wholeUncut.svcs, /Lamin|Assembly|Cutting/)], [[3, 3], 0, [['Pure White HPL 4x8 0.7mm', 3, 0, 3]], ['HTRM', ''], ['Board Assembly x21.96', 'HPL Lamination (MDF/PB, 1 Face) x3']]);
 eq('MDF + plywood, two colours', [pick(R.mixed.svcs, /Lamin/), R.mixed.issue], [['HPL Lamination (MDF/PB, 1 Face) x1', 'HPL Lamination (Plywood, 1 Face) x1'], [['Pure White HPL 4x8 0.7mm', 0, 1, 1], ['Walnut HPL 4x8 0.7mm', 0, 1, 1]]]);
 eq('melamine components: no HPL steps', [R.melamine.routes[0], R.melamine.issue, pick(R.melamine.svcs, /HPL/)], ['CUT>GLU>GCR>TRM>EBB', [], []]);
-eq('melamine whole boards', [R.melWhole.routes[0], R.melWhole.issue], ['GLU>GCR>TRM>EBB', []]);
+eq('melamine whole boards', [R.melWhole.routes[0], R.melWhole.issue], ['TRM>EBB', []]);
 eq('lipping on an ordinary row', [pick(R.plainLip.svcs, /Lipping|Edgeb/), R.plainLip.issue, R.plainLip.routes, R.plainLip.tape, R.plainLip.sheets], [['Lipping x2.4'], [['Walnut HPL 4x8 0.7mm', 0, 1, 1]], ['CUT>LIP'], ['HPL lipping: Walnut HPL 4x8 0.7mm'], [[1, '810x28']]]);
 eq('lipping with no HPL chosen is flagged', R.lipNone.flags.length, 1);
 eq('lipping chosen twice is flagged', /priced twice/.test(R.lipTwice.flags[0] || ''), true);

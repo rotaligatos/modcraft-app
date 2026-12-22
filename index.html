@@ -41433,6 +41433,7 @@ var KB_SECTIONS=[
        ['Manual edge banding','the edges banded by hand, or a curve typed for one piece × quantity'],
        ['Handgrab installation','one price up to <b>'+_hgBase()+' m</b>; above that the extra metres at the same price'],
        ['Glued board (Board assembly build)','two boards glued; cut components: each layer cut bigger by the allowance, glued, cured, cut to finished size; whole boards: glued, cured, cut only if needed. Board Assembly per metre of edge. A row over 25 mm with no build is flagged'],
+       ['How glued boards are counted','by what comes out of each step. Cut components: 2 table tops = 4 components at cutting, 2 from gluing on. Whole boards: 2 raw boards = 1 assembled board until it is cut, then the finished parts'],
        ['HPL on a glued board','cut components: glued, cured, cut to finished size, HPL cut with the same '+_asmAllowance()+' mm allowance and laminated, cured, trimmed flush (trimming is in the lamination rate), then edge band or lipping. Whole boards: whole sheets laminated on the glued boards, cured, then cut. HPL cutting is charged per metre; lamination by the number of 4×8 boards the pieces fill'],
        ['HPL lipping','chosen on the row instead of edge band: per metre of the edges at the finished size. The strips (thickness + allowance) are added to that HPL\'s sheets']
      ])
@@ -50885,6 +50886,7 @@ function _joSig(d){
     p:(d.parts||[]).map(function(p){ var q={}; for(var k in p) if(k!=='barcodes'&&k!=='scan'&&k!=='sku'&&k!=='hplName') q[k]=p[k]; return q; }),
     bo:(d.boards||[]).map(function(x){ return [x.material,x.color,x.thickness,x.boardsNeeded,x.layout]; }),
     hs:d.hplIssue?[d.hplIssue,(d.hplSheets||[]).map(function(x){ return [x.color,x.layout]; }),d.asmHpl]:undefined,
+    ab:d.asmBoards?d.asmBoards.map(function(p){ return [p.p,p.qty,p.route,p.remark]; }):undefined,
     h:d.hardware,ho:d.holes,np:d.noPart||undefined});
 }
 // Modcraft's own Job Order number. KEYSTONE currently mints a separate random JO-YYMMDD-XXXX when
@@ -50971,13 +50973,15 @@ function _uploadDaDrawings(base,result){
 function _joRoute(o){
   var r=[];
   if(o.hplOrder==='laminate_first') r.push('HPL','CURE');
+  // Counted by what comes OUT of each step (Rommel, 2026-12-22): 4 components cut, 2 assembled
+  // components from gluing on. The second layer stops at the saw; the first layer's label carries on.
+  // Whole boards: the parts do not exist until the assembled board is cut, so gluing, curing and the
+  // HPL belong to the assembled board itself (jo.asmBoards, _joAsmBoards).
+  if(o.asm&&o.layer===2) return o.asm==='whole'?[]:[o.special?'SCUT':'CUT'];
   if(o.asm){
     // Board assembly (Rommel, 2026-12-21). Cut components: each layer cut at its cut size, glued,
     // cured, then cut again to the finished size. Whole boards: glued, cured, then cut to size.
-    if(o.asm!=='whole') r.push(o.special?'SCUT':'CUT');
-    r.push('GLU','GCR');
-    // Whole glued boards laminated with whole sheets, cured, then cut (2026-12-22).
-    if(o.asmHpl&&o.asm==='whole') r.push('AHPL','ACUR');
+    if(o.asm!=='whole') r.push(o.special?'SCUT':'CUT','GLU','GCR');
     // Whole boards are not always cut: a piece the size of the board is handed over glued (2026-12-22).
     if(!(o.asm==='whole'&&o.noCut)) r.push('TRM');
     else if(o.asmHpl) r.push('HTRM');
@@ -51007,6 +51011,32 @@ function _joRoute(o){
   if(o.holes) r.push('DRL');
   r.push('ASM','QC','PACK');
   return r;
+}
+
+// The assembled boards of a Job Order: whole boards glued before they are cut. Each is tracked as itself
+// through gluing, curing and (when it gets HPL) lamination; the parts start at "Cut to finished size".
+function _joAsmBoards(comps,bom,parts,joNumber){
+  var out=[], short=String(joNumber||'').replace(/^JO-/,'');
+  (bom||[]).forEach(function(b){
+    if(!b.asmWhole) return;
+    var refs=[]; (b.layout||[]).forEach(function(l){ l.forEach(function(pc){ if(pc.ref!=null&&refs.indexOf(pc.ref)<0) refs.push(pc.ref); }); });
+    (b.oversizedRefs||[]).forEach(function(r){ if(refs.indexOf(r)<0) refs.push(r); });
+    refs.sort(function(x,y){ return x-y; });
+    var c=comps[refs[0]], n=Math.max(b.boardsNeeded||0,b.hplOrdered||0);
+    if(!c||!c.asm||c.asm.layer!==1||!(n>0)) return;
+    var c2=comps[refs[0]+1], sk=function(x){ return x?(x.catalogName||x.outsourceName||x.boardText||[x.material,x.color].filter(Boolean).join(' ')):''; };
+    var l1=sk(c), l2=sk(c2)||l1, h=c.asm.hpl, uncut=refs.every(function(r){ return _prodIsWholeBoard(comps[r]); });
+    var pn='A'+(out.length+1), cid=pn+'_ASSEMBLED_BOARD', area=parts[refs[0]]?parts[refs[0]].pmesArea:'MISC', codes=[], scan=[];
+    for(var k=1;k<=n;k++){ codes.push(joNumber+'-'+area+'-'+cid+'-MISC-'+_joPad(k,2)+'/'+_joPad(n,2)); scan.push(short+'-'+pn+'-'+_joPad(k,2)); }
+    var made=refs.map(function(r){ var p=parts[r]; return p?p.qty+' × '+p.name+' ('+p.p+')':''; }).filter(Boolean).join(', ');
+    var o={p:pn,refs:refs,area:refs.map(function(r){ return (parts[r]||{}).area; }).filter(function(x,i,a){ return x&&a.indexOf(x)===i; }).join(', '),pmesArea:area,pmesPart:'MISC',component:cid,
+      name:'Assembled board '+(c.asm.total||'')+'mm',material:l1===l2?'2 × '+l1:l1+' + '+l2,color:'',thickness:c.asm.total||0,L:b.boardH,W:b.boardW,cutL:b.boardH,cutW:b.boardW,qty:n,
+      ebt:'',route:['GLU','GCR'].concat(h?['AHPL','ACUR']:[]),flags:[],barcodes:codes,scan:scan,asm:{mode:'board',total:c.asm.total},
+      remark:'glue 2 whole boards, cure'+(h?', laminate whole with '+h.fin+(h.finB?' / '+h.finB:'')+' on '+h.faces+(h.faces===1?' face':' faces')+', cure':'')+(uncut?'; not cut: ':'; then cut into ')+made};
+    if(h) o.asm.hpl={name:h.name,fin:h.fin,finB:h.finB||undefined,faces:h.faces};
+    out.push(o);
+  });
+  return out;
 }
 
 // Build the Job Order from an analysis result. Pure: no network, no globals written.
@@ -51072,7 +51102,7 @@ function _joBuild(result,ctx){
       &&(!hh.area||!c.area||String(hh.area).toLowerCase()===String(c.area).toLowerCase()); });
     var route=_joRoute({hplOrder:hplOrder,special:!!special,bander:pieceBander,holes:hasHoles,noCut:!special&&_prodIsWholeBoard(c),
       grooved:!!String(c.grooving||'').trim()||!!svcSt.GRV,handEdges:!!c.manualPart,tapered:!!svcSt.TPR||_joMentionsTaper(c),routed:!!svcSt.RTR,glued:!!svcSt.GLU,
-      asm:c.asm?c.asm.mode:'',asmHpl:!!(c.asm&&c.asm.hpl&&c.asm.layer===1),lipped:!!_lipCounts(c)});
+      asm:c.asm?c.asm.mode:'',layer:c.asm?c.asm.layer:0,asmHpl:!!(c.asm&&c.asm.hpl&&c.asm.layer===1),lipped:!!_lipCounts(c)});
     if(!ec.known) flags.push('edge code "'+c.ebt+'" not understood');
     if(!(L>0&&W>0)) flags.push('no size — cannot be cut from this list');
     if(c.needsReview) flags.push(c.reviewNote||'flagged for review');
@@ -51089,9 +51119,11 @@ function _joBuild(result,ctx){
     // barcodes: the full PMES-style ID (job-area-component-part-NN/total). scan: the short code the
     // label's bars encode — ~45 characters of Code128 on a 6cm label is too dense to scan reliably.
     var codes=[], scan=[], short=String(ctx.joNumber||'').replace(/^JO-/,'');
-    for(var n=1;n<=qty;n++){ codes.push(ctx.joNumber+'-'+pa+'-'+comp+'-'+pp+'-'+_joPad(n,2)+'/'+_joPad(qty,2)); scan.push(short+'-'+pn+'-'+_joPad(n,2)); }
+    // The second layer of a whole assembled board is never a separate piece: no code, no label.
+    var ownPiece=!(c.asm&&c.asm.mode==='whole'&&c.asm.layer===2);
+    for(var n=1;ownPiece&&n<=qty;n++){ codes.push(ctx.joNumber+'-'+pa+'-'+comp+'-'+pp+'-'+_joPad(n,2)+'/'+_joPad(qty,2)); scan.push(short+'-'+pn+'-'+_joPad(n,2)); }
     if(flags.length) flagged++;
-    pieces+=qty;
+    if(ownPiece) pieces+=qty;
     // grain = the grain the layout used (_prodPieceGrain): blank on a plain board, which may be
     // turned. PMES re-plans with it, so a woodgrain piece is never turned there either.
     var two=_hplTwoColors(c,isHpl);
@@ -51104,7 +51136,7 @@ function _joBuild(result,ctx){
     // Only when true, so an unchanged plain-board job keeps the same Job Order signature.
     if(_isGrainedMaterial([c.material,c.color,c.texture].concat(two||[]).join(' '))) parts[parts.length-1].grained=true;
     if(c.hplName) parts[parts.length-1].hplName=String(c.hplName);   // the short build name (not in _joSig)
-    if(c.asm) parts[parts.length-1].asm={mode:c.asm.mode,layer:c.asm.layer,total:c.asm.total};
+    if(c.asm) parts[parts.length-1].asm={mode:c.asm.mode,layer:c.asm.layer,total:c.asm.total,with:'P'+(c.asm.layer===2?i:i+2)};
     if(c.asm&&c.asm.hpl&&c.asm.layer===1) parts[parts.length-1].asm.hpl={name:c.asm.hpl.name,fin:c.asm.hpl.fin,finB:c.asm.hpl.finB||undefined,faces:c.asm.hpl.faces};
     if(Array.isArray(c.scCuts)&&c.scCuts.length) parts[parts.length-1].scCuts=c.scCuts;   // drawn on the Job Order
     if(two) parts[parts.length-1].hplColors=two;   // only when two, so other jobs keep their signature
@@ -51115,6 +51147,7 @@ function _joBuild(result,ctx){
     if(c.drawing&&c.drawing.source) parts[parts.length-1].drawing={source:c.drawing.source,page:c.drawing.page,file:_daDrawingFileName(_serialRoot(ctx.serial||''),c.drawing)};
     if(mySvcs.length) parts[parts.length-1].services=mySvcs.map(function(x){ var o={service:x.service,qty:+x.qty||0,unit:x.unit||'lm'}; if(x.side) o.side=x.side; return o; });
   }
+  var asmBoards=_joAsmBoards(comps,bom,parts,ctx.joNumber||'');
   var boards=bom.map(function(b){ var two=_hplTwoColors(b,b.hpl); return {material:b.material,color:two?_colorAB(b):b.color,hplColors:two||undefined,texture:b.texture,thickness:b.thickness,
     catalogName:b.catalogName||undefined,faces:b.faces,boardSize:b.boardSize,boardW:b.boardW,boardH:b.boardH,boardsNeeded:b.boardsNeeded,
     utilizationPct:b.utilizationPct,oversizedCount:b.oversizedCount||0,oversizedRefs:b.oversizedRefs||[],
@@ -51134,7 +51167,7 @@ function _joBuild(result,ctx){
     preparedBy:ctx.preparedBy||'', createdAt:ctx.createdAt||new Date().toISOString(),
     bander:bander, hplOrder:hplOrderJob,
     machine:boards.length?{label:boards[0].machineLabel,kerf:boards[0].kerf,allowRotate:boards[0].allowRotate}:null,
-    source:ctx.source||'', parts:parts, pieceCount:pieces, flaggedParts:flagged, ebtWaste:+prodSettings.ebtWastage||0, offcutRule:_offcutRule(),
+    source:ctx.source||'', parts:parts, asmBoards:asmBoards.length?asmBoards:undefined, pieceCount:pieces, flaggedParts:flagged, ebtWaste:+prodSettings.ebtWastage||0, offcutRule:_offcutRule(),
     pmesMisc:{area:parts.filter(function(p){return p.pmesArea==='MISC';}).length,
               part:parts.filter(function(p){return p.pmesPart==='MISC';}).length},
     boards:boards, boardCount:boards.reduce(function(n,b){return n+(b.boardsNeeded||0);},0),
@@ -51693,10 +51726,16 @@ function _joDocHtmlCore(jo,status){
       +'<td style="font-size:9px">'+e(p.remark||'')+'</td>'
       +'<td style="font-family:monospace;font-size:9px">'+e((p.route||[]).filter(function(s){return s!=='ASM'&&s!=='QC'&&s!=='PACK';}).join(' → '))+'</td>'
       +'<td style="white-space:nowrap'+(p.pmesArea==='MISC'||p.pmesPart==='MISC'?';color:#b45309':'')+'">'+e((p.pmesArea||'')+' / '+(p.pmesPart||''))+'</td>'
-      +'<td style="font-family:monospace;font-size:9px">'+e(p.barcodes[0])+(p.qty>1?' … /'+_joPad(p.qty,2):'')+'</td></tr>';
+      +'<td style="font-family:monospace;font-size:9px">'+(p.barcodes.length?e(p.barcodes[0])+(p.qty>1?' … /'+_joPad(p.qty,2):''):'part of '+e((p.asm&&p.asm.with)||'the assembled board'))+'</td></tr>';
   });
     h+='</table></div>';
   });
+  if((jo.asmBoards||[]).length){
+    h+='<h2>Assembled boards — glued whole, before cutting</h2><table class="pl"><tr><th>No.</th><th>Boards to glue</th><th>Total Th</th><th>Size W×L</th><th>Assembled boards</th><th>What to do</th><th>Route</th><th>Barcodes</th></tr>';
+    jo.asmBoards.forEach(function(p){ h+='<tr><td><b>'+p.p+'</b></td><td>'+e(p.material)+'</td><td>'+p.thickness+'mm</td><td>'+p.W+' × '+p.L+'</td><td><b>'+p.qty+'</b></td><td>'+e(p.remark)+'</td>'
+      +'<td style="font-family:monospace;font-size:9px">'+e(p.route.join(' → '))+'</td><td style="font-family:monospace;font-size:9px">'+e(p.barcodes[0])+(p.qty>1?' … /'+_joPad(p.qty,2):'')+'</td></tr>'; });
+    h+='</table>';
+  }
   if(jo.hardware.length){
     h+='<h2>Hardware</h2><table class="pl"><tr><th>Item</th><th>Cabinet</th><th>Qty</th><th>Unit</th><th>Notes</th></tr>';
     jo.hardware.forEach(function(x){ h+='<tr><td>'+e(x.name)+'</td><td>'+e(x.cabinet||'—')+'</td><td>'+x.qty+'</td><td>'+e(x.unit)+'</td><td>'+e(x.notes)+'</td></tr>'; });
@@ -51813,7 +51852,7 @@ function _joExportRowsCore(jo){
       p.pmesArea||'',p.pmesPart||'',p.bander||'',(p.boardOf||[]).map(function(n){return n+1;}).join(', ')]);
   });
   var pieces=[['Part','Component','Piece','Scan code','Barcode ID','Cut W','Cut L','Th (mm)','Material']];
-  (jo.parts||[]).forEach(function(p){ (p.barcodes||[]).forEach(function(b,n){
+  (jo.parts||[]).concat(jo.asmBoards||[]).forEach(function(p){ (p.barcodes||[]).forEach(function(b,n){
     pieces.push([p.p,p.name,(n+1)+' of '+p.qty,(p.scan||[])[n]||'',b,p.cutW,p.cutL,p.thickness||'',_joMatText(p)]); }); });
   var sv=jo.services||{};
   var summary=[['Job Order',jo.joNumber||'(draft)'],['Quotation',jo.serial||''],['Option',jo.optionLabel||''],['Client',jo.client||''],['Project',jo.project||''],
@@ -51921,6 +51960,7 @@ function _joPrintLabels(jo,draft){
   var byRef={}; jo.parts.forEach(function(p){ byRef[p.ref]=p; });
   var used={}, labels=[];
   function lab(p,where){
+    if(!(p.barcodes||[]).length) return;   // second layer of a whole assembled board
     used[p.ref]=(used[p.ref]||0)+1; var k=used[p.ref]-1, code=p.barcodes[k]||p.barcodes[0];
     var sc=(p.scan&&(p.scan[k]||p.scan[0]))||code;
     labels.push({scan:sc,p:p.p,name:p.name,area:p.area,L:p.L,W:p.W,cutL:p.cutL,cutW:p.cutW,th:p.thickness||0,

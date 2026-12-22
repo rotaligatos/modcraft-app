@@ -4379,7 +4379,15 @@ const PROFILES = {
             return { comp, whole, noBuildFlag: /make a Board assembly build/.test(nob.components[0].reviewNote || ''), uncut: ujo.parts[0].route.slice(0, 3).join('>') };
           } finally { w.SERVICES = keep; w.prodSettings.asmAllowance = keepA; }
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
-             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>GCR>TRM' }, noBuildFlag: true, uncut: 'GLU>GCR>ASM' });
+             whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'TRM>ASM>QC' }, noBuildFlag: true, uncut: 'ASM>QC>PACK' });
+      if (typeof window._joAsmBoards === 'function')
+        check('Glued boards are counted by what comes out of each step (Rommel, 2026-12-22)', () => {
+          const w = window, l = 'Raw Boards 4x8 18mm MDF', cnt = (mode, L, W, qty) => { const a = { l1: l, l2: l, mode };
+            const o = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], asm: [a], panels: [{ group: 'K', part: 'Top', mat: w._asmBuildLabel(a), th: 36, L, W, qty, ebt: '', svcs: [], remarks: '' }] });
+            o.components = o.components.map(w._prodNormalizeComponent); const jo = w._joBuild(o, { joNumber: 'JO-T' }), n = {};
+            jo.parts.concat(jo.asmBoards || []).forEach(p => p.route.forEach(r => { n[r] = (n[r] || 0) + p.barcodes.length; })); return [n.CUT || 0, n.GLU, n.GCR, n.TRM, n.PACK, jo.pieceCount]; };
+          return { comp: cnt('comp', 1190, 590, 2), whole: cnt('whole', 800, 600, 3) };
+        }, { comp: [4, 2, 2, 2, 2, 4], whole: [0, 1, 1, 3, 3, 3] });
       if (typeof window._hplPlan === 'function')
         check('HPL on a glued board: sheets, lamination and boards all counted with the allowance; lipping replaces edge banding', () => {
           const w = window, keepA = w.prodSettings.asmAllowance; try {

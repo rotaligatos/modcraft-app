@@ -15803,3 +15803,17 @@ Rommel's process (current, confirmed with the team). The allowance is 10mm in TO
 - Rommel to type PMES capacity: HCUT and LIP (lm/day), AHPL (boards/day), plus GLU (lm) and TRM (pieces) from 21 Dec; not scheduled until then. HTRM needs none.
 - First real job with HPL on a glued board: check boards, sheets and services on the quotation, the Job Order steps, and the PMES sheets (HCUT, LIP) on screen.
 - Staff to run training scenarios 30 and 31 once.
+
+## What was changed on 2026-12-22 (session 2 — test Job Order to PMES; glued boards counted once)
+Rommel asked for a test Job Order all the way to PMES. Run in the live database as him, rolled back: gate, payment, material request, release, check, approve, every piece through every step. Warehouse issue and receiving not included.
+- **Words to use with Rommel:** raw board (one 4x8 sheet), component (one cut layer), assembled component (2 glued components), assembled board (2 whole raw boards glued, uncut), finished part.
+- **Item 1 DONE — count what comes OUT of each step.** Cut components: 2 table tops = 4 at cutting, 2 from gluing on (layer 2's route is only CUT/SCUT; layer 1 carries on). Whole boards: the assembled board is its own line (`jo.asmBoards`, `_joAsmBoards`, A1, A2...) through GLU, GCR, AHPL, ACUR; the finished parts start at TRM. Layer 2 of a whole board has no barcode, label or PMES piece.
+- `adm_release_gate` and `pmes_attach_job_order` read `parts` + `asmBoards` (migration `pmes_assembled_boards_as_components`). `asm.with` names the other layer. PMES packing counts only pieces that go through PACK.
+- An odd number of raw boards is correct for cut components (both layers may come from one board); confirmed by Rommel.
+- Test quotation QT-X90000001 / JO-X90000001-2 is left ready for him to release in KEYSTONE.
+
+# OPEN — added 2026-12-22 (session 2). Rommel wants these ONE BY ONE, agreed before building
+- Item 2: whole boards have no cutting layout on the "Cut to finished size" sheet.
+- Item 3: sizes in the remarks are L x W while the columns are W x L.
+- Item 4: the lamination sheet has an extra "HPL boards" table showing 0 pieces.
+- Assembled boards have no printed label (only the scan code on the sheet). Told him; not asked for.
