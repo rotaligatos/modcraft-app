@@ -15813,7 +15813,7 @@ Rommel asked for a test Job Order all the way to PMES. Run in the live database 
 - Test quotation QT-X90000001 / JO-X90000001-2 is left ready for him to release in KEYSTONE.
 
 # OPEN — added 2026-12-22 (session 2). Rommel wants these ONE BY ONE, agreed before building
-- Item 2: whole boards have no cutting layout on the "Cut to finished size" sheet.
+- Item 2 DONE: the "Cut to finished size" sheet prints the cutting layout of each assembled board (A1, A2...); assembled components are only trimmed and get none. Always the Job Order layout, not a defect re-plan.
 - Item 3: sizes in the remarks are L x W while the columns are W x L.
 - Item 4: the lamination sheet has an extra "HPL boards" table showing 0 pieces.
 - Assembled boards have no printed label (only the scan code on the sheet). Told him; not asked for.
