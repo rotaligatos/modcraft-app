@@ -15790,9 +15790,16 @@ Rommel's process (current, confirmed with the team). The allowance is 10mm in TO
 - HPL builds take a Board assembly build as the Substrate. Name: `_hplAsmName`. Lamination = glued boards, or how many 4x8 the pieces fill at cut size; two different board types on 2F = 1 Face of each rate.
 - **`_hplPlan(comps)` is the one place** for HPL sheets, lamination boards and lipping strips (summary, quotation, Job Order, PMES). `_hplSheetBom` = the layouts of the cut HPL, kept out of `_bom`. `c.asm.hpl` on the layers, `c.lip` on a lipped row; both must pass `_prodNormalizeComponent`. A layer of a glued board is never "HPL" for the older HPL code (`!c.asm`).
 - **Edge band or Lipping (HPL)** is chosen per row under the edge tape (`edgeWith`, `lipMat`; blank = the face's HPL). Strips = thickness + allowance, added to that HPL's sheets; charged Lipping per metre at the finished size, strip cutting not charged. "Lipping ..." typed as the tape works too. Not a column in the Excel template or on the website.
-- PMES: stages AHPL, ACUR, HCUT, HCUR, HTRM, LIP (migration `pmes_stages_hpl_on_assembly_and_lipping`; the release order list is in `adm_release_gate` AND `pmes_attach_job_order`, change both). Capacity still to be typed: HCUT/LIP lm, AHPL boards, HTRM pieces.
+- PMES: stages AHPL, ACUR, HCUT, HCUR, HTRM, LIP (migration `pmes_stages_hpl_on_assembly_and_lipping`; the release order list is in `adm_release_gate` AND `pmes_attach_job_order`, change both). Capacity still to be typed: HCUT/LIP lm, AHPL boards.
 - Training 31, `tools/sim_trn31.mjs`; `tools/sim_asm_hpl.mjs` checks every flow against hand counts.
+
+- **Rommel's decisions, do not re-ask:** trimming flush comes after curing and is included in the lamination rate; HPL cutting is charged separately; lamination = number of 4x8 boards the pieces fill; lipping is chosen on the cutting-list row, not in the HPL card. The 21 Dec cutting-list text said "10mm on each side"; corrected to 10mm in total.
+- My choices, told to him, not yet commented on: strip cutting is not charged; on whole boards the lipping needs its own sheet; MDF glued to plywood with HPL on both faces = 1 Face rate of each board; HTRM takes no day in the schedule.
+- Checked by hand count: 4 pcs 1215 x 605, 18 + 18mm, HPL 1F = 8 raw boards and 4 sheets (2 and 1 without the allowance). A sample list reflected into a quotation matched its layout. Sample data only.
+- Live: Modcraft `a782617`, PMES `c8e2fd0`. Team message drafted for Rommel (glued boards, HPL, melamine, lipping, scenarios 30 and 31).
 
 # OPEN — added 2026-12-22
 - **Simplified process, NOT built (Rommel: only once the team verifies it):** laminate the glued piece before the cut to finished size, so board and HPL are cut once. Offered as a setting, off by default.
-- PMES capacity for the new steps; first real job with HPL on a glued board.
+- Rommel to type PMES capacity: HCUT and LIP (lm/day), AHPL (boards/day), plus GLU (lm) and TRM (pieces) from 21 Dec; not scheduled until then. HTRM needs none.
+- First real job with HPL on a glued board: check boards, sheets and services on the quotation, the Job Order steps, and the PMES sheets (HCUT, LIP) on screen.
+- Staff to run training scenarios 30 and 31 once.
