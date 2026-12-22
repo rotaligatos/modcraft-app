@@ -4380,6 +4380,17 @@ const PROFILES = {
           } finally { w.SERVICES = keep; w.prodSettings.asmAllowance = keepA; }
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
              whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'GLU>GCR>TRM' }, noBuildFlag: true, uncut: 'GLU>GCR>ASM' });
+      if (typeof window._hplPlan === 'function')
+        check('HPL on a glued board: sheets, lamination and boards all counted with the allowance; lipping replaces edge banding', () => {
+          const w = window, keepA = w.prodSettings.asmAllowance; try {
+            const run = al => { w.prodSettings.asmAllowance = al; const a = { l1: 'Raw Boards 4x8 18mm MDF', l2: 'Raw Boards 4x8 18mm MDF', mode: 'comp' };
+              const h = { sub: w._asmBuildLabel(a), fin: 'Pure White HPL', faces: '1F' }, n = w._hplBuildNames([h])[0];
+              const o = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [h], asm: [a], panels: [{ group: 'K', part: 'Top', mat: n, th: 36, L: 1215, W: 605, qty: 4, ebt: '4S', edgeWith: 'lip', svcs: [] }] });
+              const c = o.components.map(w._prodNormalizeComponent), p = w._hplPlan(c), sv = w.prodComputeServices(c, [], o.extraServices || []);
+              return { boards: w.prodComputeBom(c).map(b => b.boardsNeeded), lam: p.lam[0].boards, big: p.sheets[0].total >= p.lam[0].boards, eb: sv.edgebandingLM, lip: Math.round((sv.extraServicesByName.find(x => /lipping/i.test(x.service)) || {}).qty * 100) / 100 }; };
+            return { none: run(0), ten: run(10) };
+          } finally { w.prodSettings.asmAllowance = keepA; }
+        }, { none: { boards: [2], lam: 1, big: true, eb: 0, lip: 14.56 }, ten: { boards: [8], lam: 4, big: true, eb: 0, lip: 14.56 } });
       if (typeof window._buildCostReportSnapshot === 'function' && typeof window._cmAddOnBase === 'function')
         check('client-supplied split: the Cost Report states the add-on in the price', () => {
           const w = window;

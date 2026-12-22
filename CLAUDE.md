@@ -15781,3 +15781,18 @@ Rommel: these SIs are handed to Logistics, never to the warehouse, so nobody cou
 - **Messages page fixed the same day:** "permission denied for table job_outbox" since 18 Dec. ⚠ `job_outbox` and `delivery_schedules` are
   readable COLUMN BY COLUMN through the `column_access` register (event trigger `column_access_guard`). A plain GRANT is silently taken back: set the register row
   first (`supabase_hatid_outbox_read_pk_order.sql`). The stubbed sims can't catch this; test the page's select as a real user.
+
+## What was changed on 2026-12-22 (session — HPL on glued boards, HPL lipping)
+Rommel's process (current, confirmed with the team). The allowance is 10mm in TOTAL (5mm per side), same for boards and HPL.
+- **Cut components + HPL:** CUT > GLU > GCR (24h) > TRM (finished size) > HCUT (HPL cut with the allowance, ₱/lm "Cutting (acrylic,HPL,6x8)") > MHPL > HCUR > HTRM (router trim, in the lamination rate, never charged) > EBB or LIP.
+- **Whole boards + HPL:** GLU > GCR > AHPL (whole sheets) > ACUR > TRM > EBB/LIP; a board handed over whole ends with HTRM. Pieces follow the HPL's grain.
+- **Melamine or raw assembly, no HPL:** unchanged (GLU > GCR > TRM > EBB; raw is not banded).
+- HPL builds take a Board assembly build as the Substrate. Name: `_hplAsmName`. Lamination = glued boards, or how many 4x8 the pieces fill at cut size; two different board types on 2F = 1 Face of each rate.
+- **`_hplPlan(comps)` is the one place** for HPL sheets, lamination boards and lipping strips (summary, quotation, Job Order, PMES). `_hplSheetBom` = the layouts of the cut HPL, kept out of `_bom`. `c.asm.hpl` on the layers, `c.lip` on a lipped row; both must pass `_prodNormalizeComponent`. A layer of a glued board is never "HPL" for the older HPL code (`!c.asm`).
+- **Edge band or Lipping (HPL)** is chosen per row under the edge tape (`edgeWith`, `lipMat`; blank = the face's HPL). Strips = thickness + allowance, added to that HPL's sheets; charged Lipping per metre at the finished size, strip cutting not charged. "Lipping ..." typed as the tape works too. Not a column in the Excel template or on the website.
+- PMES: stages AHPL, ACUR, HCUT, HCUR, HTRM, LIP (migration `pmes_stages_hpl_on_assembly_and_lipping`; the release order list is in `adm_release_gate` AND `pmes_attach_job_order`, change both). Capacity still to be typed: HCUT/LIP lm, AHPL boards, HTRM pieces.
+- Training 31, `tools/sim_trn31.mjs`; `tools/sim_asm_hpl.mjs` checks every flow against hand counts.
+
+# OPEN — added 2026-12-22
+- **Simplified process, NOT built (Rommel: only once the team verifies it):** laminate the glued piece before the cut to finished size, so board and HPL are cut once. Offered as a setting, off by default.
+- PMES capacity for the new steps; first real job with HPL on a glued board.
