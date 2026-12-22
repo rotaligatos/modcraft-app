@@ -15767,3 +15767,16 @@ Rommel: a piece thicker than one board is two boards glued (18 + 25 = 43mm), mad
   Checked by reflecting into a quotation: cutting (incl. trim, +10%), thick edge banding rate, Board Assembly and both boards
   all arrive as quotation lines. NOT built yet: board assembly as an HPL substrate (plan given; Rommel to verify whether HPL
   goes on before or after the final cut for cut components).
+
+## What was changed on 2026-12-22 (HATID — pick-up: slab / solid surface only, Logistics receives the SI)
+Rommel: these SIs are handed to Logistics, never to the warehouse, so nobody could tap SI received and clients waited. Steintek serves slabs and the solid surface / quartz adhesive.
+- `pk_visits.si_direct`, set when the SI is entered (`pk_step` notify → `pk_visit_direct`); trigger `pk_orders_si_direct` re-checks if the lines change while the SI waits.
+  Direct = every line going this time is `pk_st_line` (slab, solid surface / quartz adhesive, Steintek service) or `pk_charge_line` (fabrication, installation, charges, discount); not an MSSI quotation.
+  ⚠ Same rules in hatid.html: `pkAtSt`, `pkIsCharge`, `pkDirect`. Change both.
+- Direct SI: Logistics taps **SI received** → straight to `ready` (accepted_at = ready_at; no dispatch check, no send-back), Load & photos opens. Undo of that step → `notified`. The warehouse is refused.
+- Reports and the KEYSTONE feed leave direct visits out of the warehouse's "Received → ready" time.
+- "For pick-up at Steintek" now also on adhesive and Steintek service lines; charge lines no longer force photos when every real item is on hold (`pk_only_held`).
+- The warehouse still ticks slab SOs in To prepare (that tick sends the client's "ready" message) — left for Rommel to decide.
+- SQL `supabase_hatid_pk_si_direct.sql`, practice `p-slabonly`, test `tools/sim_hatid_pk_si_direct.mjs`. `sim_hatid_pk_holds.mjs` was already failing before this (it expects pre-filled quantities, removed 12 Dec).
+- **Messages page fixed the same day:** "permission denied for table job_outbox" since 18 Dec. ⚠ `job_outbox` is granted COLUMN BY COLUMN: a new column the page selects needs its own
+  `grant select (col) … to authenticated` (`supabase_hatid_outbox_read_pk_order.sql`). The stubbed sims can't catch this.
