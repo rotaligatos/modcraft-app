@@ -15815,5 +15815,5 @@ Rommel asked for a test Job Order all the way to PMES. Run in the live database 
 # OPEN — added 2026-12-22 (session 2). Rommel wants these ONE BY ONE, agreed before building
 - Item 2 DONE: the "Cut to finished size" sheet prints the cutting layout of each assembled board (A1, A2...); assembled components are only trimmed and get none. Always the Job Order layout, not a defect re-plan.
 - Item 3 DONE (2026-12-23): remarks, review notes and PMES reject messages read W x L like the columns. Always write sizes width first. A Job Order reserved earlier keeps its old remarks.
-- Item 4: the lamination sheet has an extra "HPL boards" table showing 0 pieces.
+- Item 4 DONE (2026-12-23): the "HPL boards" table (HPL on single boards) prints only when the job has that work. All four items are closed.
 - Assembled boards have no printed label (only the scan code on the sheet). Told him; not asked for.
