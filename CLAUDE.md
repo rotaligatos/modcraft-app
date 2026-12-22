@@ -15812,8 +15812,18 @@ Rommel asked for a test Job Order all the way to PMES. Run in the live database 
 - An odd number of raw boards is correct for cut components (both layers may come from one board); confirmed by Rommel.
 - Test quotation QT-X90000001 / JO-X90000001-2 is left ready for him to release in KEYSTONE.
 
-# OPEN — added 2026-12-22 (session 2). Rommel wants these ONE BY ONE, agreed before building
+## The 4 items found by the test Job Order (all agreed one by one with Rommel, all live 2026-12-23)
 - Item 2 DONE: the "Cut to finished size" sheet prints the cutting layout of each assembled board (A1, A2...); assembled components are only trimmed and get none. Always the Job Order layout, not a defect re-plan.
 - Item 3 DONE (2026-12-23): remarks, review notes and PMES reject messages read W x L like the columns. Always write sizes width first. A Job Order reserved earlier keeps its old remarks.
 - Item 4 DONE (2026-12-23): the "HPL boards" table (HPL on single boards) prints only when the job has that work. All four items are closed.
 - Assembled boards have no printed label (only the scan code on the sheet). Told him; not asked for.
+- Commits: Modcraft `86f4fde`, `068a45f`; PMES `969dc5f`, `ebbf2e2`, `9ace822`, `830b8cf`.
+- How staff use it (he asked): upload the cutting list as usual, make the assembled board in Board assembly builds, then pick it as the row's Material, or as the Substrate of an HPL build and pick that build on the row. Uploaded rows are not linked by themselves. An upload replaces the rows but keeps the builds, so either order works.
+- **How to explain things to him:** one small example with numbers, the agreed names, one question at a time. "I don't understand" meant too many terms at once, not disagreement.
+- Test method: `_joBuild` output saved as a QT-X Job Order (hidden from staff and reports), the chain run as him in one DO block that ends in RAISE EXCEPTION so nothing is saved. Sequences are not rolled back: `adm_order_form_seq` was put back to the start.
+
+# OPEN — updated 2026-12-23 (earlier OPEN lists still stand)
+- Rommel: PMES capacity for GLU, HCUT, LIP (lm), TRM (pieces), AHPL (boards); HTRM optional. Without it these steps get no dates.
+- QT-X90000001 is ready in KEYSTONE if he wants to walk it. Its remarks still read length first (saved before item 3).
+- First real job with a glued board: check it closely. Warehouse issue and PMES receiving were not in the test.
+- The simplified HPL process still waits for the team to verify it.
