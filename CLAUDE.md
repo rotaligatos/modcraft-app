@@ -15880,3 +15880,5 @@ Wufoo stamps entries in US Pacific time; the link script read them as UTC-7 all 
   client and company are right either way. Still needs the new script live: files must be copied to Drive (Wufoo links can't be opened by "Work on it"), and the Sheet row is unmapped and an hour early. Test order C-19 is kept.
 - **2026-12-23 — New link script is LIVE** (both forms, same address). Tested on the live link: C-19 recognised as a repeat, its file copied to Drive, Sheet row and time right. How to check which version runs: POST a known
   EntryId with `?form=cwli`; the new script answers `"repeat":true` and changes nothing (the old one adds a Sheet row). First real WCLI order on the new script not seen yet.
+- **2026-12-23 — Company logo + name at the start of every order card** (`_orderLogoHtml`, `_orderLogoKey`; Rommel: the C is easy to miss). A WCLI form order with no company shows WCLI. Test orders #18, C-19 deleted.
+  **Next, NOT built:** CWLI orders are not assigned to a user; the CWLI manager ENDORSES them to WCLI. Asked: who endorses (Stiffany, Michael, both?) and who at WCLI picks it up. Build after he answers.

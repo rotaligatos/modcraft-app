@@ -4381,6 +4381,12 @@ const PROFILES = {
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
              whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'TRM>ASM>QC' }, noBuildFlag: true, uncut: 'ASM>QC>PACK' });
       if (typeof window._joAsmBoards === 'function')
+        if (typeof window._orderLogoKey === 'function') check('Orders: the logo follows the company; a WCLI form order with no company still shows WCLI', () => {
+          const k = o => window._orderLogoKey(o), C = 'Cebu World Laminate, Inc.';
+          return [k({ id: 'C-20', sourceCompany: C }), k({ id: 'C-21', sourceCompany: '' }), k({ id: '9140', sourceCompany: '' }), k({ id: '9150', sourceCompany: 'World Class Laminate, Inc.' }),
+            k({ id: 'MSSI-1', kind: 'Cutting List', sourceCompany: 'Module System and Services, Inc.' }), k({ id: 'MSSI-2', kind: 'Cutting List', sourceCompany: '' }), /co-cwl\.png/.test(window._orderLogoHtml({ id: 'C-20', sourceCompany: C })),
+            window._orderServiceScope({ wufooExtra: [{ t: 'Project Scope', v: 'Both' }] })].join('|');
+        }, 'C|C|W|W|M||true|Fabrication with Installation');
         if (typeof window._plCompare === 'function') check('Price agreed: list against quote; what the list does not mention keeps its quoted cost; reflecting blocked while on', () => {
           const w = window, c = { charged: true, pct: 30, hw: { hinge: 20 } }, B = 'Real White PB 4x8 2F (18mm, Matte)', keep = w.qPriceAgreed;
           const q = [{ k: 'mat', name: B, qty: 10, price: 1000 }, { k: 'hw', name: 'Hinge', qty: 8, price: 50 }, { k: 'cab', name: 'X', qty: 1, price: 500 }];
