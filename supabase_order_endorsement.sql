@@ -103,3 +103,34 @@ grant execute on function public.order_can_endorse(), public.order_endorse_peopl
 
 update public.users set can_endorse_orders = true
  where lower(btrim(email)) in ('stiffany.gabut@worldclasslaminate.com.ph','michael.delosreyes@worldclasslaminate.com.ph');
+
+-- Same day (Rommel): endorse to a COMPANY (WCLI or MSSI), not to a person; its PPIC or manager assigns it.
+-- order_endorse / order_endorse_people above are no longer used by the app (execute on order_endorse revoked).
+create or replace function public.order_endorse_co(p_order_id text, p_company text, p_note text) returns jsonb
+language plpgsql security definer set search_path to 'public' as $$
+declare o public.pending_orders; me text := public.app_current_email(); my_name text; co text := lower(btrim(coalesce(p_company,''))); ppl jsonb;
+begin
+  if not public.order_can_endorse() then raise exception 'You are not allowed to endorse CWLI orders.'; end if;
+  if co not in ('wcl','mssi') then raise exception 'Choose WCLI or MSSI.'; end if;
+  select * into o from public.pending_orders where id = p_order_id for update;
+  if not found or not public.app_company_visible(o.source_company) then raise exception 'Order not found.'; end if;
+  if not public.order_needs_endorsement(o.source_company, o.order_kind) then raise exception 'This order does not need an endorsement.'; end if;
+  if o.status <> 'Pending' then raise exception 'This order is no longer new.'; end if;
+  if o.endorsed_at is not null and (o.handled_by_email is not null or o.assigned_to_email is not null) then
+    raise exception 'Someone is already working on this order.'; end if;
+  select name into my_name from public.users where lower(btrim(email)) = me limit 1;
+  perform set_config('app.order_endorse','1',true);
+  update public.pending_orders set endorsed_at = coalesce(endorsed_at, now()), endorsed_by = coalesce(my_name,me), endorsed_by_email = me,
+    endorsed_to = case co when 'wcl' then 'WCLI' else 'MSSI' end, endorsed_to_email = null,
+    endorse_note = nullif(btrim(coalesce(p_note,'')),'') where id = p_order_id returning * into o;
+  perform set_config('app.order_endorse','',true);
+  -- its PPIC and managers who can see CWLI orders: they are told, and one of them assigns it
+  select coalesce(jsonb_agg(jsonb_build_object('email',lower(btrim(u.email)),'name',u.name) order by u.name),'[]') into ppl
+    from public.users u where u.active and lower(btrim(u.email)) <> me and public.app_normalize_company(u.company) = co
+     and (u.role = 'Manager' or u.can_assign_orders)
+     and (coalesce(u.receive_all,false) or 'cwl' = any(coalesce(u.access_companies,'{}')));
+  return jsonb_build_object('ok',true,'at',o.endorsed_at,'by',o.endorsed_by,'to',o.endorsed_to,'people',ppl);
+end $$;
+revoke all on function public.order_endorse_co(text,text,text) from public, anon;
+grant execute on function public.order_endorse_co(text,text,text) to authenticated;
+revoke all on function public.order_endorse(text,text,text) from authenticated;
