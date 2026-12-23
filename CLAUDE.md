@@ -15832,3 +15832,18 @@ Rommel asked for a test Job Order all the way to PMES. Run in the live database 
 - Today = scheduled / same-day pick-ups dated today PLUS those moved to a later date during the day (before, moving the date before 6:30 PM dropped the SO from the report). Table `pk_moved`, filled by trigger `pk_orders_moved`; one definition `pk_day_result(company, day)` (ok / missed / moved).
 - An SO moved to today counts on its latest date only. "Not yet rescheduled, from earlier days" = missed before and no new date; never in the day's numbers. Those with a new date are one count line.
 - `pk_noshow_text`, `pk_noshow_html`, agents' messages, pick-up Dashboard (tile + separate list). A cancelled ticket is not counted. SQL `supabase_hatid_noshow_today_only.sql`.
+## What was changed on 2026-12-23 (session — Price agreed, cutting list to follow: an OPTION, not the usual flow)
+Some clients approve the price (By BOM / By furniture type) and settle the cutting list later. Rommel: keep the price, link the list, check the profit.
+- `qPriceAgreed` (state `priceAgreed`: on, reason, status waiting | pending | ok, linkedAt, list{rows, areas, da}, prev, lastReject), all in the `_pl*` block above "Update cutting layout". Switched on in the Job Order window, with a reason;
+  only when locked, client-approved, BOM/carcass, no cutting list (`_plWhyNot`). While on, Reflect is blocked and offers **Link to the approved quotation (price stays)**. The old quiet way round (Reserve with the list open) is closed for these quotations.
+- **Profit check** (`_plFigures`, `_plCompare`): both sides costed by the Cost Report's rules (`_plRowCost`); new cost = quoted cost + (list − quoted lines). Work or items the list does not mention keep their quoted cost, and quoted hardware still goes to the warehouse.
+  Limits `CF.priceLinkMaxDrop` 10 points / `CF.priceLinkMinPct` 20% (Settings › Approval Routing). Rommel agreed the stop; 10 and 20 are my starting figures.
+- Past a limit: request type `pricelink` (own routing row). Decided by the routed person, a delegate, Director, Admin or the **Head of Plant Operations** (`adm_user_caps.is_plant_head`, `mc_plant_heads()`), with reason and PIN, on the quotation only (the phone says use a computer). Never the linker, except Admin.
+  ⚠ No profit figure goes on the request: its sender can read it back.
+- KEYSTONE (`supabase_price_agreed.sql`): release, material request and purchase request refused until status ok; release also needs a ready Job Order and a material request made after linking; `adm_extract_materials` reads `list.areas`. Queue tag `price_agreed`.
+- **Cost Report fix found on the way:** in BOM mode a service's margin counted ONE cabinet, not all of them, so profit read too low (QT-W00000320: 57% → 66%). Add-on lines are no longer counted in a furniture type's cost.
+- What's new, Lami guide, Standards & rules, training 32 (`tools/sim_trn32.mjs`), smoke check. Tested with sample data and rolled-back database runs; not used on a real job yet.
+
+# OPEN — added 2026-12-23 (earlier OPEN lists still stand)
+- Rommel: set the approver per company in Settings › Approval Routing, row "Cutting list against agreed price" (blank = a Manager of that company, then a Director).
+- First real use (W320 and W322, RCW Construction, qualify): check the comparison, the Job Order and the KEYSTONE material quantities.

@@ -4381,6 +4381,14 @@ const PROFILES = {
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
              whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'TRM>ASM>QC' }, noBuildFlag: true, uncut: 'ASM>QC>PACK' });
       if (typeof window._joAsmBoards === 'function')
+        if (typeof window._plCompare === 'function') check('Price agreed: list against quote; what the list does not mention keeps its quoted cost; reflecting blocked while on', () => {
+          const w = window, c = { charged: true, pct: 30, hw: { hinge: 20 } }, B = 'Real White PB 4x8 2F (18mm, Matte)', keep = w.qPriceAgreed;
+          const q = [{ k: 'mat', name: B, qty: 10, price: 1000 }, { k: 'hw', name: 'Hinge', qty: 8, price: 50 }, { k: 'cab', name: 'X', qty: 1, price: 500 }];
+          const r = w._plCompare(q, [{ k: 'mat', name: B, qty: 14, price: 1000 }], c), z = w._plCompare(q, [{ k: 'mat', name: B, qty: 14, price: 1000 }], Object.assign({}, c, { charged: false }));
+          w.qPriceAgreed = { on: true, status: 'waiting' }; const blk = [/price stays/.test(w._prodReflectStageBlock('s1')), /price stays/.test(w._prodReflectStageBlock('fq'))]; w.qPriceAgreed = null;
+          const off = /price stays/.test(w._prodReflectStageBlock('s1')); w.qPriceAgreed = keep;
+          return { delta: Math.round(r.delta), kept: r.keptRows.map(x => x.name), notBilled: Math.round(z.delta), blk, off, ph: /priceAgreed:qPriceAgreed/.test(String(w.getFullQuotationState)) };
+        }, { delta: 2300, kept: ['Hinge'], notBilled: -500, blk: [true, true], off: false, ph: true });
         check('Glued boards are counted by what comes out of each step (Rommel, 2026-12-22)', () => {
           const w = window, l = 'Raw Boards 4x8 18mm MDF', cnt = (mode, L, W, qty) => { const a = { l1: l, l2: l, mode };
             const o = w._cutListToAnalysis({ grain: 'N', hardware: [], hpl: [], asm: [a], panels: [{ group: 'K', part: 'Top', mat: w._asmBuildLabel(a), th: 36, L, W, qty, ebt: '', svcs: [], remarks: '' }] });
