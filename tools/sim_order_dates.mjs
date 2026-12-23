@@ -19,7 +19,7 @@ await page.evaluate(() => {
   window._draws = 0; const r = renderOrders; renderOrders = function () { _draws++; return r.apply(this, arguments); };
 });
 const st = () => page.evaluate(() => ({ v: el('orders-from').value + ',' + el('orders-to').value, list: el('orders-wrap').querySelectorAll('.card').length, tab: +(el('orders-tabs').querySelector('button span') || { textContent: 0 }).textContent, first: /#9000\b/.test(el('orders-wrap').innerText), draws: _draws }));
-const type = async (id, t) => { await page.evaluate(() => { _draws = 0; }); await page.focus('#' + id); await page.keyboard.type(t, { delay: 0 }); await page.clock.runFor(300); };
+const type = async (id, t) => { await page.evaluate(() => { _draws = 0; }); await page.focus('#' + id); await page.keyboard.type(t, { delay: 0 }); await page.clock.runFor(700); };
 const away = async () => { await page.focus('#orders-search'); await page.clock.runFor(200); };
 chk('no dates: all new orders', (await st()).list === 30, await st());
 await type('orders-from', '10012026'); let s = await st(); chk('typing the first date redraws once, not on every key', s.draws <= 1, s);
@@ -27,8 +27,11 @@ await type('orders-to', '10312026'); s = await st(); chk('October: dates stay, l
 chk('an order received 1 October, 6 AM is in October', s.first, s);
 await type('orders-from', '11012026'); await type('orders-to', '11302026'); await away(); s = await st();
 chk('then November', s.v === '2026-11-01,2026-11-30' && s.list === 10 && s.tab === 10, s);
-await type('orders-from', '12052026'); s = await st(); chk('start after the end still shows what lies between', s.list > 0 && s.list === s.tab, s);
-await away(); s = await st(); chk('left that way: put in order', s.v === '2026-11-30,2026-12-05', s);
+await type('orders-from', '12052026'); s = await st(); chk('start after the end is not used: November stays', s.list === 10 && s.tab === 10 && s.draws === 0, s);
+await away(); s = await st(); chk('left that way: nothing reordered, marked red', s.v === '2026-12-05,2026-11-30' && s.list === 10 && await page.evaluate(() => !!el('orders-to').style.boxShadow && /start date is after/.test(document.body.innerText)), s);
+await type('orders-to', '12102026'); s = await st(); chk('corrected: used, red gone', s.list === 3 && s.tab === 3 && await page.evaluate(() => !el('orders-to').style.boxShadow && el('orders-to').min === '2026-12-05'), s);
+await away(); await page.focus('#orders-to'); for (const k of '11152026') { await page.keyboard.type(k); await page.clock.runFor(700); } await page.focus('#orders-from'); for (const k of '11012026') { await page.keyboard.type(k); await page.clock.runFor(700); } s = await st();
+chk('typed slowly, a pause after every key', s.v === '2026-11-01,2026-11-15' && s.list === 8, s);
 await page.evaluate(() => { clearOrdersFilters(); el('orders-handler').value = '__me'; renderOrders(); }); s = await st();
 chk('My orders on New: list equals the tab count', s.list === s.tab, s);
 chk('no page errors', !errs.length, errs);

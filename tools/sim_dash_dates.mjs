@@ -48,6 +48,11 @@ chk('a half-typed date changes nothing yet', (await vals())[1] === '2026-12-23' 
 await page.focus('#dash-co'); await page.clock.runFor(200);
 chk('left blank, it goes back to 1 January', (await vals())[0] === '2026-01-01', await vals());
 await set('2026-10-01', '2026-10-31');
+await page.evaluate(() => { const e = dirData.find(x => x.status === 'FQ Approved'); e.clientApprovedAt = '2026-11-30T22:00:00.000Z'; }); await set('2026-12-01', '2026-12-01');
+chk('approved 1 December, 6 AM: won on 1 December', /1 won/.test((await cards())['kpi-conv']) || /2 won/.test((await cards())['kpi-conv']), (await cards())['kpi-conv']);
+const keep = (await cards())['kpi-total']; await page.fill('#dash-from', '2026-12-10'); await page.focus('#dash-co'); await page.clock.runFor(700);
+chk('start after the end: figures and dates in use stay, box is red', (await cards())['kpi-total'] === keep && /Dec 1, 2026 to Dec 1/.test((await cards()).label) && await page.evaluate(() => !!el('dash-from').style.boxShadow), await cards().then(c => c.label));
+await page.fill('#dash-to', '2026-12-23'); await set('2026-10-01', '2026-12-31'); await set('2026-10-01', '2026-10-31');
 const fresh = await page.evaluate(async () => { const n = +el('kpi-total').textContent; window.gToken = gToken = 't'; let calls = 0; window.sheetsGet = r => { calls++; return Promise.resolve({ values: [['h'], ...dirData.slice(0, 80).map(e => [e.id, e.created, e.client, '', '', e.status, String(e.value), e.user])] }); }; _healStrayQuotHeaderRows = () => {}; _loadDirOptLines = () => {}; _dirLoadedAt = Date.now() - 60000; renderDashboard(); renderDashboard(); await Promise.resolve(); await new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); return { calls, rows: dirData.length, n, now: +el('kpi-total').textContent }; });
 chk('an old list is read again, once', fresh.calls === 1 && fresh.rows === 80 && fresh.now > 0, fresh);
 chk('no page errors', !errs.length, errs);
