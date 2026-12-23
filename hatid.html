@@ -3409,8 +3409,19 @@ function simPickupRpc(fn, a){
       const o = O(a.p_order); if (!o) return fail('Ticket not found.');
       if (!['open','no_show'].includes(o.status)) return fail('The date can only be changed before the client arrives.');
       if (!a.p_date || a.p_date < day) return fail('Pick a date from today on.');
+      if (o.status === 'no_show' && o.not_today?.day === a.p_date && o.pickup_date === a.p_date){ const p = o.not_today.prev || {}; Object.assign(o, { missed_first: p.first || null, missed_last: p.last || null, missed_count: p.count || 0, not_today: null }); }
       const was = o.pickup_date; o.on_time = o.kind === 'scheduled' ? onTime('scheduled', a.p_date, o.ticket_created_at, o.company) : o.on_time;
       Object.assign(o, { pickup_date: a.p_date, status: 'open', no_show_at: null, updated_at: now }); log(o.id, null, 'rescheduled', `Pick-up date ${fmtDay(was)} → ${fmtDay(a.p_date)}` + (a.p_reason ? ' — ' + a.p_reason : '')); told(o); return ok(null);
+    }
+    case 'pk_not_today': {   // mirrors the database function: today's pick-up closed at once, ticket stays active
+      if (!can('sales_support')) return fail('Only Sales Support can mark a client as not proceeding today.');
+      const o = O(a.p_order), nt = String(a.p_note || '').trim(); if (!o) return fail('Ticket not found.');
+      if (!PK_NOT_TODAY.includes(a.p_reason)) return fail('Pick a reason.'); if (a.p_reason === 'Other' && !nt) return fail('Type the reason.');
+      if (!['scheduled','same_day'].includes(o.kind) || o.pickup_date !== day) return fail('This is only for a pick-up dated today.');
+      if (o.status !== 'open') return fail(`SO ${o.so_no} is no longer expected today.`);
+      const prev = { first: o.missed_first || null, last: o.missed_last || null, count: o.missed_count || 0 };
+      Object.assign(o, { status: 'no_show', no_show_at: now, updated_at: now, missed_first: o.missed_first || day, missed_last: day, missed_count: prev.count + 1, not_today: { day, reason: a.p_reason, note: nt || null, by: who, at: now, prev } });
+      log(o.id, null, 'not_today', pkNotTodayTxt(o)); return ok({ ...o });
     }
     case 'pk_allow_late': { if (!can('wh_manager')) return fail('Only the Warehouse Manager (or delegate) can allow a late ticket.'); const o = O(a.p_order); if (!o) return fail('Ticket not found.');
       Object.assign(o, { late_allowed_at: now, late_allowed_name: who }); log(o.id, null, 'late_allowed', 'Late ticket allowed — recorded, not counted in promptness'); told(o); return ok(null); }
@@ -3766,6 +3777,18 @@ PR_SC.push(
         say: T('Pick the new date (e.g. tomorrow), then **Save date**.', 'Piliin ang bagong petsa (hal. bukas), tapos **Save date**.') },
       { id: 'pm-done', el: () => [...document.querySelectorAll('#pkm-body .pkm-row')].find(r => r.textContent.includes('S80005') && /rebooked/.test(r.textContent)), next: true,
         say: T('It now shows **rebooked** — still listed until the client actually picks it up.', 'Naka-**rebooked** na — nakalista pa rin hangga’t hindi talaga nakukuha ng client.') }] },
+  { id: 'p-nottoday', mode: 'pickup', who: ['pss'], mins: 2,
+    title: T('Client not proceeding today', 'Hindi tutuloy ang client ngayon'), desc: T('Close today’s pick-up with a reason. The ticket stays active.', 'Isara ang pick-up ngayon na may dahilan. Active pa rin ang ticket.'),
+    seed: () => { SIM.pk_orders = [prPkOrder({ so: 'S80010', client: 'Sample: Ramos Builders' })]; },
+    steps: () => [
+      { id: 'nt-row', as: 'pss', el: () => [...document.querySelectorAll('#pkm-body .pkm-row')].find(r => r.textContent.includes('S80010')), done: () => !!$('pko-date'),
+        say: T('The agent says the client won’t come today. Under **Expected today**, tap the SO to open the ticket.', 'Sabi ng agent, hindi darating ang client ngayon. Sa **Expected today**, i-tap ang SO para buksan ang ticket.') },
+      { id: 'nt-btn', el: '#pko-nt', done: () => !!$('pkt-ok'), say: T('Tap **🚫 Client not proceeding today**.', 'I-tap ang **🚫 Client not proceeding today**.') },
+      { id: 'nt-save', el: '#overlay .modal', free: true, done: () => prPk('S80010')?.status === 'no_show',
+        say: T('Pick the reason, then **Mark not picked up today**.', 'Piliin ang dahilan, tapos **Mark not picked up today**.'),
+        why: T('The warehouse and Logistics stop waiting, and the 6:30 PM report shows the reason. The client gets no missed pick-up text.', 'Hindi na maghihintay ang warehouse at Logistics, at makikita ang dahilan sa 6:30 PM report. Walang missed pick-up text sa client.') },
+      { id: 'nt-done', el: () => [...document.querySelectorAll('#pkm-body .pkm-row')].find(r => r.textContent.includes('S80010') && /not rebooked/.test(r.textContent)), next: true,
+        say: T('It moved to **Missed — not picked up yet** with the reason. When the agent gives a new date, open it and tap **📅 Change date**.', 'Lumipat ito sa **Missed — not picked up yet** kasama ang dahilan. Kapag may bagong petsa na ang agent, buksan ito at i-tap ang **📅 Change date**.') }] },
   { id: 'p-wh', mode: 'pickup', who: ['pwh'], mins: 3,
     title: T('Warehouse: prepare and receive the SI', 'Warehouse: maghanda at tanggapin ang SI'), desc: T('Prepare ahead; tap SI received when the SI reaches you.', 'Maghanda nang maaga; i-tap ang SI received pagdating ng SI.'),
     seed: () => { const a = prPkOrder({ so: 'S80006', client: 'Sample: Cruz Kitchens' }), b = prPkOrder({ so: 'S80007', client: 'Sample: Del Rosario', items: prItems(['edge','handle']) });
@@ -7564,7 +7587,11 @@ const pkIsSvc = l => /\bmssi\b|\bservices?\b/i.test(String(l?.desc || '')) && !/
 const pkHeld = o => (o?.lines || []).reduce((n, l) => n + Number(l.hold || 0), 0);
 const PK_HOLD = { slab: 'At Steintek', inspect: 'Being inspected' };
 const pkHeldLbl = o => { const h = (o?.lines || []).filter(l => Number(l.hold) > 0); return [h.some(pkAtSt) && PK_HOLD.slab, h.some(l => !pkAtSt(l)) && PK_HOLD.inspect].filter(Boolean).join(' · '); };
-const pkOst = o => o?.status === 'done' && o.served_note ? 'Served outside HATID' : o?.hold_only ? pkHeldLbl(o) || 'On hold' : (PK_OST[o?.status] || o?.status || '') + (pkHeld(o) ? ' · ' + pkHeldLbl(o) : '');
+// "Client not proceeding today" (Rommel 2026-12-23): the ticket stays active, only today's pick-up is closed. The list is checked in the database too (pk_not_today)
+const PK_NOT_TODAY = ['Client will reschedule','Client backed out','Payment not ready','No vehicle','Other'];
+const pkNotTodayTxt = (o, d) => o?.not_today && o.not_today.day === (d || o.missed_last) ? o.not_today.reason + (o.not_today.note ? ' - ' + o.not_today.note : '') : '';
+const pkCanNotToday = o => pkCan('sales_support') && o.status === 'open' && ['scheduled','same_day'].includes(o.kind) && o.pickup_date === localDate();
+const pkOst = o => o?.status === 'no_show' && o.not_today?.day === o.pickup_date ? 'Not picked up' : o?.status === 'done' && o.served_note ? 'Served outside HATID' : o?.hold_only ? pkHeldLbl(o) || 'On hold' : (PK_OST[o?.status] || o?.status || '') + (pkHeld(o) ? ' · ' + pkHeldLbl(o) : '');
 const pkHoldTag = l => Number(l.hold) > 0 ? `<span class="tag info">${esc(fmtQty(l.hold))} ${pkAtSt(l) ? 'at Steintek' : 'being inspected'}</span>` : '';
 const pkWait = (a, b) => { const m = Math.max(0, (new Date(b || Date.now()) - new Date(a)) / 60000); return m < 90 ? Math.round(m) + ' min' : m < 2880 ? fmtN1(m / 60) + ' hours' : fmtN1(m / 1440) + ' days'; };
 const pkHoldItems = h => (h.lines || []).filter(l => h.status !== 'waiting' || Number(l.qty) > Number(l.loaded || 0)).map(l => h.status === 'returned' && Number(l.loaded) > 0 ? `${l.desc}: ${fmtQty(l.loaded)} of ${fmtQty(l.qty)} loaded` : `${fmtQty(Number(l.qty) - (h.status === 'waiting' ? Number(l.loaded || 0) : 0))} × ${l.desc}`).join('; ');
@@ -8315,8 +8342,8 @@ async function loadPkRole(view){
       + sec('Tomorrow', 'Loaded and waiting — the warehouse prepares these today. Slab / solid surface only: Logistics prepares the documents.', soon.map(o => oRow(o)), { empty: 'No pick-ups loaded for tomorrow yet' })
       + (missed.length ? sec('Missed — not picked up yet', 'Clients who didn’t come on their date. They stay here until picked up or cancelled, and in the 6:30 PM report until they have a new date. Open one to 📅 change the date, cancel, or mark it ✓ Already served.',
           missed.map(o => { const n = Math.round((new Date(day + "T00:00:00") - new Date(o.missed_last + "T00:00:00")) / 864e5); return `<div class="pkm-row" data-pko="${esc(o.id)}"><span class="pkm-d"><b>${esc(o.so_no)}</b> ${esc(o.client_name || '')}
-            <span class="ft">missed ${esc(fmtDay(o.missed_last))}${o.missed_count > 1 ? ` (${o.missed_count}× since ${esc(fmtDay(o.missed_first))})` : ''}${o.salesperson ? ' · ' + esc(o.salesperson) : ''}</span></span>
-            <span class="tag bad">${n} day${n === 1 ? '' : 's'} ago</span>${o.status === 'open' ? `<span class="tag">rebooked ${esc(fmtDay(o.pickup_date))}</span>` : '<span class="tag warn">not rebooked</span>'}</div>`; })) : '');
+            <span class="ft">missed ${esc(fmtDay(o.missed_last))}${o.missed_count > 1 ? ` (${o.missed_count}× since ${esc(fmtDay(o.missed_first))})` : ''}${o.salesperson ? ' · ' + esc(o.salesperson) : ''}</span>${pkNotTodayTxt(o) ? `<span class="ft" style="color:var(--warn)">Reason: ${esc(pkNotTodayTxt(o))}</span>` : ''}</span>
+            <span class="tag bad">${n ? `${n} day${n === 1 ? '' : 's'} ago` : 'today'}</span>${o.status === 'open' ? `<span class="tag">rebooked ${esc(fmtDay(o.pickup_date))}</span>` : '<span class="tag warn">not rebooked</span>'}</div>`; })) : '');
     html += recentSec();
     quick = can ? '<button class="btn primary" id="pkm-up">⬆ Upload tickets</button><button class="btn" id="pkm-paste">📋 Paste ticket</button>' : '';
     sub = 'Load tickets, check clients in, enter the SI.';
@@ -9123,6 +9150,7 @@ async function openPkOrder(id, opt = {}){
       ${o.prepared_at ? `<dt>${pkDocs(o) ? 'Documents prepared' : 'Prepared'}</dt><dd>${fmtTime(o.prepared_at)} · ${esc(o.prepared_name || '')}</dd>` : ''}
       ${o.late_allowed_at ? `<dt>Late — allowed</dt><dd>${fmtTime(o.late_allowed_at)} · ${esc(o.late_allowed_name || '')} <span class="ft">(recorded, not counted in promptness)</span></dd>` : ''}
       ${o.served_note ? `<dt>Served outside HATID</dt><dd>${esc(o.served_note)}</dd>` : ''}
+      ${pkNotTodayTxt(o) ? `<dt>Not picked up ${esc(fmtDay(o.not_today.day))}</dt><dd>${esc(pkNotTodayTxt(o))} <span class="ft">(${esc(o.not_today.by || '')})</span>${o.status === 'no_show' && o.pickup_date === localDate() ? '<div class="ft">Client came after all? Tap Change date and save today’s date, then log the arrival.</div>' : ''}</dd>` : ''}
       ${o.fulfillment ? `<dt>Odoo</dt><dd>${esc(o.fulfillment)}${pkFullSaid(o) && (o.lines || []).some(l => pkLeft(l) > 0 && (!l.want || pkPlan(l) < pkLeft(l))) ? ' — <b style="color:var(--warn)">but part is left out this time (reasons below)</b>' : ''}</dd>` : ''}
       ${o.instructions ? `<dt>Instructions</dt><dd style="white-space:pre-wrap">${esc(o.instructions)}</dd>` : ''}</dl>
     <div style="margin:6px 0">${pkTakeTag(o)}${prepEd ? ` <span class="ft">— tick ${pkDocs(o) ? 'the items whose documents are prepared' : 'what is prepared'}, then Save ticks</span>` : ''}</div>
@@ -9133,6 +9161,7 @@ async function openPkOrder(id, opt = {}){
     <div class="row-btns" style="justify-content:flex-end;flex-wrap:wrap">
       ${pkLate(o) && !o.late_allowed_at && o.status === 'open' && pkCan('wh_manager') ? '<button class="btn" id="pko-allow">Allow late ticket</button>' : ''}
       ${pkCan('warehouse','logistics','sales_support') && o.status !== 'cancelled' ? '<button class="btn" id="pko-concern">⚠ Report a concern</button>' : ''}
+      ${pkCanNotToday(o) ? '<button class="btn" id="pko-nt" title="The ticket stays active. Only today’s pick-up is closed.">🚫 Client not proceeding today</button>' : ''}
       ${pkCan('sales_support') && ['open','no_show'].includes(o.status) ? '<button class="btn" id="pko-date">📅 Change date</button>' : ''}
       ${pkCan('sales_support') && ['open','balance','no_show','in_queue'].includes(o.status) && !pkHeld(o) ? '<button class="btn" id="pko-site">📍 Change location</button>' : ''}
       ${pkCanGoDelivery(o) && canSsTickets() ? '<button class="btn" id="pko-dlv" title="The client wants it delivered instead — opens a delivery ticket; this pick-up ticket is closed when it is created">🚚 Change to delivery</button>' : ''}
@@ -9155,6 +9184,18 @@ async function openPkOrder(id, opt = {}){
     $('pkd-ok').addEventListener('click', async e => { e.target.disabled = true;
       try { await pkRpc('Changing the date', 'pk_set_date', { p_order: o.id, p_date: $('pkd-d').value, p_reason: $('pkd-r').value });
         toast(`${o.so_no}: pick-up moved to ${fmtDay($('pkd-d').value)}`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
+  });
+  $('pko-nt')?.addEventListener('click', () => {
+    const box = document.createElement('div'); box.className = 'card pad'; box.style.marginTop = '8px';
+    box.innerHTML = `<b>Client not proceeding today</b><div class="ft" style="margin:4px 0 8px">Marks this as <b>not picked up today</b> right away. The ticket stays active: use Change date when there is a new one. The warehouse, Logistics and the sales agent are told. The client gets no missed pick-up message.</div>
+      <div class="grid2"><label class="f">Why?<select class="i" id="pkt-why"><option value="">Pick a reason…</option>${PK_NOT_TODAY.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
+      <label class="f">Details <span class="ft" id="pkt-nh">— optional</span><input class="i" id="pkt-note" maxlength="300"></label></div>
+      <div class="row-btns" style="justify-content:flex-end"><button class="btn primary" id="pkt-ok">Mark not picked up today</button></div>`;
+    $('pko-nt').closest('.row-btns').before(box); $('pko-nt').remove(); $('pkt-why').focus();
+    $('pkt-why').addEventListener('change', () => { $('pkt-nh').textContent = $('pkt-why').value === 'Other' ? '— required' : '— optional'; });
+    $('pkt-ok').addEventListener('click', async e => { const why = $('pkt-why').value, note = $('pkt-note').value.trim();
+      if (!why){ $('pkt-why').focus(); return toast('Pick a reason', 'error'); } if (why === 'Other' && !note){ $('pkt-note').focus(); return toast('Type the reason', 'error'); } e.target.disabled = true;
+      try { await pkRpc('Saving', 'pk_not_today', { p_order: o.id, p_reason: why, p_note: note || null }); toast(`${o.so_no}: not picked up today. The ticket is still active.`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
   });
   $('pko-contact')?.addEventListener('click', () => {
     const box = document.createElement('div'); box.className = 'card pad'; box.style.marginTop = '8px';
@@ -9829,10 +9870,10 @@ async function loadPkDash(){
     ...over.map(v => ({ c: 'bad', ic: '!', t: `<b>${esc(v.label)}</b> · ${esc(v.client_name || '—')} — ${Math.floor(pkMins(v.arrived_at) / Math.max(1, v.so_count))} min${v.so_count > 1 ? ' per SO' : ''}, over the ${pkTarget(v.company)}-min target · ${esc((PK_LANES.find(l => l[0] === v.status) || [])[1] || v.status)}`, a: `data-pkdb-v="${esc(v.id)}"` })),
     ...noReason.map(v => ({ c: 'warn', ic: '?', t: `<b>${esc(v.label)}</b> · ${esc(v.client_name || '—')} — released over target, reason not given yet`, a: `data-pkdb-v="${esc(v.id)}"` })),
     ...lateWait.map(o => ({ c: 'warn', ic: '⏱', t: `<b>${esc(o.so_no)}</b> · ${esc(o.client_name || '—')} — late ticket, waiting for the Warehouse Manager’s OK`, a: `data-pkdb-o="${esc(o.id)}"` })),
-    ...missedToday.map(o => ({ c: 'warn', ic: '✕', t: `<b>${esc(o.so_no)}</b> · ${esc(o.client_name || '—')} — did not come today${o.missed_count > 1 ? ` (missed ${o.missed_count}×)` : ''}${o.salesperson ? ' · ' + esc(o.salesperson) : ''}`, a: `data-pkdb-o="${esc(o.id)}"` })),
+    ...missedToday.map(o => ({ c: 'warn', ic: '✕', t: `<b>${esc(o.so_no)}</b> · ${esc(o.client_name || '—')} — ${pkNotTodayTxt(o, day) ? 'not proceeding today: ' + esc(pkNotTodayTxt(o, day)) : 'did not come today'}${o.missed_count > 1 ? ` (missed ${o.missed_count}×)` : ''}${o.salesperson ? ' · ' + esc(o.salesperson) : ''}`, a: `data-pkdb-o="${esc(o.id)}"` })),
   ];
   const older = [
-    ...missed.map(o => ({ c: 'info', ic: '✕', t: `<b>${esc(o.so_no)}</b> · ${esc(o.client_name || '—')} — missed ${esc(fmtDay(o.missed_last))}${o.missed_count > 1 ? ` (${o.missed_count}×)` : ''}, no new date yet${o.salesperson ? ' · ' + esc(o.salesperson) : ''}`, a: `data-pkdb-o="${esc(o.id)}"` })),
+    ...missed.map(o => ({ c: 'info', ic: '✕', t: `<b>${esc(o.so_no)}</b> · ${esc(o.client_name || '—')} — missed ${esc(fmtDay(o.missed_last))}${o.missed_count > 1 ? ` (${o.missed_count}×)` : ''}${pkNotTodayTxt(o) ? ' (' + esc(pkNotTodayTxt(o)) + ')' : ''}, no new date yet${o.salesperson ? ' · ' + esc(o.salesperson) : ''}`, a: `data-pkdb-o="${esc(o.id)}"` })),
   ];
   // clients by hour today: arrived vs released (loaded)
   const hrOf = t => t ? new Date(t).getHours() : null, hArr = {}, hRel = {};
@@ -17268,7 +17309,7 @@ async function loadPpic(){
   const from = $('pp-from').value, to = $('pp-to').value;
   body.innerHTML = '<div class="muted" style="padding:20px"><span class="spin"></span> Loading pick-ups and deliveries…</div>';
   const q = async (label, f) => { try { const r = await withRetry(label, f); return r.data || []; } catch { return []; } };
-  const OCOLS = 'id,company,site,kind,so_no,ticket_no,client_name,salesperson,pickup_date,status,lines,uploaded_name,uploaded_at,prepared_at,prepared_name,no_show_at,closed_at,updated_at,missed_count,fulfillment,hold_only,served_note';
+  const OCOLS = 'id,company,site,kind,so_no,ticket_no,client_name,salesperson,pickup_date,status,lines,uploaded_name,uploaded_at,prepared_at,prepared_name,no_show_at,not_today,missed_last,closed_at,updated_at,missed_count,fulfillment,hold_only,served_note';
   const JCOLS = 'id,quotation_serial,company,client_name,job_type,scheduled_date,status,truck_id,trip_no,so_part,estimated_weight_kg,prepared_at,prep_waived_at,load_issue,delivery_outcome,updated_at,created_name,redelivery_of,trucks(label)';
   const [o1, o2, visits, holds, undo, j1, j2, lreq, ev, flags, info, staff] = await Promise.all([
     q('Loading pick-up tickets', () => sb.from('pk_orders').select(OCOLS).gte('pickup_date', from).lte('pickup_date', to).limit(1500)),
@@ -17325,7 +17366,7 @@ function ppicIssues(d){
     if (o.status === 'open' && o.pickup_date && o.pickup_date < today)
       add({ ...base, cat: 'delay', sev: 2, title: `Not picked up — expected ${fmtDateTxt(o.pickup_date)}`, detail: `${o.missed_count ? `Missed ${o.missed_count}×. ` : ''}Sales Support should rebook or close it.`, who: [o.uploaded_name], at: o.pickup_date + 'T00:00:00' });
     if (o.status === 'no_show' && o.no_show_at && o.no_show_at.slice(0, 10) >= d.from)
-      add({ ...base, cat: 'delay', sev: 1, title: 'No-show', detail: `Expected ${fmtDateTxt(o.pickup_date)}.`, who: [o.uploaded_name], at: o.no_show_at });
+      add({ ...base, cat: 'delay', sev: 1, title: pkNotTodayTxt(o) ? 'Client not proceeding' : 'No-show', detail: `Expected ${fmtDateTxt(o.pickup_date)}.${pkNotTodayTxt(o) ? ' Reason: ' + pkNotTodayTxt(o) + '.' : ''}`, who: [o.uploaded_name], at: o.no_show_at });
     const f = String(o.fulfillment || '');
     if (/partial/i.test(f) && ['open', 'in_queue', 'done'].includes(o.status) && ls.length && ls.every(l => left(l) <= 0 || (l.want && l.plan == null)))
       add({ ...base, cat: 'odd', sev: 2, title: 'Odoo says Partial, but every line was set to go', detail: 'Sales Support ticked everything although the Odoo ticket is Partial Released. Check with the agent what the client really takes.', who: [o.uploaded_name], key: 'odoo:' + o.id });
@@ -17617,6 +17658,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-23-not-today', date: '23 Dec 2026', items: [
+    { icon: '🚫', title: 'Client not proceeding today', show: 'pickup',
+      text: 'If a client will not come for today’s pick-up, Sales Support opens the ticket, taps Client not proceeding today and picks the reason. It is marked not picked up right away, so the warehouse and Logistics stop waiting. The ticket stays active: use Change date when the agent has a new one. The agent is told, the client gets no missed pick-up text, and the 6:30 PM report shows the reason. Try it in Practice › “Client not proceeding today”.' }] },
   { id: '2026-12-23-pk-client-sched', date: '23 Dec 2026', items: [
     { icon: '📱', title: 'Pick-up clients get their schedule and a reminder by text', show: 'pickup',
       text: 'About 3 minutes after Sales Support loads a ticket, the client is texted the pick-up date, place and SO number. At 2 PM on the working day before, they get a reminder. If the date changes, they are texted the new one. Several SOs for the same client, date and place go in one text. Late tickets wait for the Warehouse Manager’s OK. For this HATID needs the client’s mobile, and most Odoo tickets don’t have it: Upload tickets and Paste ticket now show a Client mobile box and tell you which are missing. If the client has an earlier order in HATID, tap Use to take that number. You can still load without it and add it later on the ticket. Try it in Practice › “Add the client’s mobile”.' }] },
