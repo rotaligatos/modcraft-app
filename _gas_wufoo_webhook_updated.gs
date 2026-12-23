@@ -161,7 +161,8 @@ function doPost(e) {
     else if (sheet.getLastRow() === 0) { sheet.appendRow(HEADERS); sheet.setFrozenRows(1); }
     var entryId = p['EntryId'] || '';
     var rawDate = p['DateCreated'] || '';
-    var dt = rawDate ? new Date(rawDate.replace(' ','T')+'-07:00') : new Date();
+    // US Pacific, summer AND winter. A fixed -07:00 recorded every order one hour early from 1 Nov 2026.
+    var dt = rawDate ? Utilities.parseDate(rawDate, 'America/Los_Angeles', 'yyyy-MM-dd HH:mm:ss') : new Date();
     var receivedAt = Utilities.formatDate(dt, 'Asia/Manila', "yyyy-MM-dd'T'HH:mm:ss") + '+08:00';
     var salesEmail = p['Field179'] || '';
     var sourceCompany = '';
