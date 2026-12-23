@@ -15878,3 +15878,5 @@ Wufoo stamps entries in US Pacific time; the link script read them as UTC-7 all 
   (`…/exec?form=cwli`, with Form and Field Structures ticked), then one test order. Tell staff only after that.
 - **2026-12-23 — CWLI Wufoo form CONNECTED, but the live link still ran the OLD script** (tests #18, #19 came in unmapped). The mapping now also sits in the database (trigger `pending_orders_a_cwli_form`), so C- numbers,
   client and company are right either way. Still needs the new script live: files must be copied to Drive (Wufoo links can't be opened by "Work on it"), and the Sheet row is unmapped and an hour early. Test order C-19 is kept.
+- **2026-12-23 — New link script is LIVE** (both forms, same address). Tested on the live link: C-19 recognised as a repeat, its file copied to Drive, Sheet row and time right. How to check which version runs: POST a known
+  EntryId with `?form=cwli`; the new script answers `"repeat":true` and changes nothing (the old one adds a Sheet row). First real WCLI order on the new script not seen yet.
