@@ -738,6 +738,15 @@ table.ut tr.off td{color:var(--muted)}
 #ppic-gate .ann-b{padding:4px 18px 14px;overflow:auto;white-space:pre-wrap;font-size:16px;line-height:1.55;overflow-wrap:anywhere}
 #ppic-gate .ann-f{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--bg)}
 #ppic-gate .ann-f .btn{font-size:16px;padding:10px 16px}
+#cod-gate{position:fixed;inset:0;z-index:88;background:rgba(15,23,42,.62);display:flex;align-items:center;justify-content:center;padding:12px}
+#cod-gate .ann-c{background:var(--surface);color:var(--ink);width:min(620px,100%);max-height:calc(100% - 12px);display:flex;flex-direction:column;border-radius:14px;box-shadow:0 14px 40px #0006;border-top:6px solid var(--warn);overflow:hidden}
+#cod-gate .ann-h{padding:14px 18px 8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#cod-gate .ann-h .ann-k{background:var(--warn-soft);color:var(--warn);font-weight:700;border-radius:999px;padding:3px 10px;font-size:13px}
+#cod-gate h2{margin:0 18px 6px;font-size:20px;line-height:1.3}
+#cod-gate .ann-b{padding:4px 18px 14px;overflow:auto;white-space:pre-wrap;font-size:16px;line-height:1.55;overflow-wrap:anywhere}
+#cod-gate .ann-f{padding:12px 18px;border-top:1px solid var(--line);display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--bg)}
+#cod-gate .ann-f .btn{font-size:16px;padding:10px 16px}
+.cod-t{border-collapse:collapse;margin:0 0 10px}.cod-t th{text-align:left;font-weight:600;color:var(--muted);padding:4px 14px 4px 0;vertical-align:top;white-space:nowrap}.cod-t td{padding:4px 0}
 .ann-row{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
 .ann-row.unread{border-color:var(--bad);background:var(--bad-soft)}
 .ann-row summary{cursor:pointer;list-style:none}.ann-row summary::-webkit-details-marker{display:none}
@@ -1443,6 +1452,7 @@ body.practice::after{content:'';position:fixed;inset:0;border:4px solid #f59e0b;
 <div id="overlay"></div>
 <div id="cr-pop" class="hidden" role="region" aria-live="polite" aria-label="Client replies"></div>
 <div id="ann-gate" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="ann-g-t"></div>
+<div id="cod-gate" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="cod-g-t"></div>
 <div id="ppic-gate" class="hidden" role="alertdialog" aria-modal="true" aria-labelledby="ppic-g-t"></div>
 <div id="toast"></div>
 
@@ -1521,6 +1531,8 @@ async function loadRefData(){
   try { materials = (await sb.from('material_weights').select('*').order('sort_order')).data || []; } catch {}
   let boardWeights = [];
   try { boardWeights = (await sb.from('board_weights').select('*').order('gauge_mm')).data || []; } catch {}
+  let codingAreas = null;
+  try { codingAreas = (await sb.from('coding_areas').select('*').order('sort_order').order('name')).data || null; } catch {}
   let providers = [], provOk = false;
   try { const r = await sb.from('rate_providers').select('*').order('name'); if (!r.error){ providers = r.data || []; provOk = true; } } catch {}
   if (isDispatcher()){
@@ -1528,7 +1540,7 @@ async function loadRefData(){
       sb.from('job_notify_settings').select('*').eq('id', true).maybeSingle().then(r => r.data)]); } catch {}
   }
   const byId = a => Object.fromEntries(a.map(x => [x.id, x]));
-  state.ref = { pools, groups, zones, dests, rates, brackets, gauges, trucks, calendar, avail, notices, agents, notify, courier, materials, boardWeights, agentById: byId(agents),
+  state.ref = { pools, groups, zones, dests, rates, brackets, gauges, trucks, calendar, avail, notices, agents, notify, courier, materials, boardWeights, codingAreas, agentById: byId(agents),
     providers, provOk, providerById: byId(providers), poolById: byId(pools), groupById: byId(groups), zoneById: byId(zones), destById: byId(dests), truckById: byId(trucks) };
   drawHoldBar();
 }
@@ -1712,36 +1724,73 @@ function codingDayOf(plate){ const m = String(plate || '').match(/(\d)\D*$/); re
 function isoDow(date){ const d = new Date(date + 'T00:00:00').getDay(); return d === 0 ? 7 : d; }
 function isCodingExempt(truck){ return ['hybrid','electric'].includes(truck?.powertrain); }
 /* Calendar rows for a date: nationwide rows, plus rows for the given pool only */
-function calendarOn(date, poolId){ return (state.ref.calendar || []).filter(c => c.day === date && (!c.pool_id || c.pool_id === poolId)); }
-function holidayOn(date, poolId){ return calendarOn(date, poolId).find(c => c.kind === 'holiday') || null; }
-/* Coding suspended on this date? → { scope:'all'|'am'|'pm', name } */
-function codingSuspension(date, poolId){
-  const s = calendarOn(date, poolId).filter(c => c.coding_suspended);
+function calendarOn(date, poolId){ return [...(state.ref.calendar || []), ...(state.preview?.practice ? SIM?.calendar || [] : [])].filter(c => c.day === date && (!c.pool_id || c.pool_id === poolId)); }
+/* A holiday set for one city only (area) doesn't make every delivery a special trip */
+function holidayOn(date, poolId){ return calendarOn(date, poolId).find(c => c.kind === 'holiday' && !c.area) || null; }
+/* ----- Coding by city (Rommel 2026-12-23) -----
+   Table coding_areas: each city's plate days, hours and what holidays do. 'mm' (MMDA) covers every truck of a pool that checks
+   Metro Manila coding, wherever it delivers; any other city counts only for deliveries going there (words found in the destination's name).
+   holidays: off = no coding on holidays · on = still coded · confirm = the city announces it itself, so HATID asks.
+   A calendar day with an area applies to that city only. A truck's 10 AM start follows 'mm' only (database: job_is_coded). */
+const CODING_MM = { id: 'mm', name: 'Metro Manila (MMDA)', match: [], digits: { 1:'12', 2:'34', 3:'56', 4:'78', 5:'90' }, windows: [['07:00','10:00'],['17:00','20:00']], holidays: 'off', active: true };
+function codingAreas(){ const l = state.ref?.codingAreas; return l && l.length ? l : [CODING_MM]; }
+function codingArea(id){ return codingAreas().find(a => a.id === id) || (id === 'mm' ? CODING_MM : null); }
+function areaShort(a){ return a ? a.name.replace(/ \(MMDA\)$/, '') : ''; }
+function areaHasDest(a, d){ const n = String(d?.name || '').toLowerCase(); return a.id !== 'mm' && (a.match || []).some(w => w && n.includes(String(w).toLowerCase())); }
+/* the city whose own coding applies at this destination (null = none on file) */
+function areaOfDest(destId){ const d = destInfo(destId)?.dest; return d ? codingAreas().find(a => a.active !== false && areaHasDest(a, d)) || null : null; }
+/* Does this city matter to these pools? Metro Manila: the pool checks it. Others: the pool delivers there. */
+function areaForPool(a, pool){ return a.id === 'mm' ? !!pool?.coding_enabled : (state.ref.dests || []).some(d => d.active !== false && areaHasDest(a, d) && state.ref.zoneById?.[d.zone_id]?.pool_id === pool?.id); }
+function plateDigit(plate){ return (String(plate || '').match(/(\d)\D*$/) || [])[1] || null; }
+/* Coding suspended on this date in this city? → { scope:'all'|'am'|'pm', name } */
+function codingSuspension(date, poolId, areaId = 'mm'){
+  const a = codingArea(areaId) || CODING_MM, rows = calendarOn(date, poolId).filter(c => !c.area || c.area === areaId);
+  const s = rows.filter(c => c.coding_suspended && (c.kind !== 'holiday' || c.area === areaId || a.holidays === 'off'));
   if (!s.length) return null;
   const all = s.find(c => c.suspension_scope === 'all');
   if (all) return { scope: 'all', name: all.name };
   const am = s.some(c => c.suspension_scope === 'am'), pm = s.some(c => c.suspension_scope === 'pm');
   return { scope: am && pm ? 'all' : am ? 'am' : pm ? 'pm' : 'all', name: s[0].name };
 }
-/* Is this truck actually held by coding on this date (after exemptions and suspensions)? */
+/* A city that announces its own suspensions said nothing, while it's a holiday or MMDA lifted coding → why we ask ('' = nothing to ask) */
+function codingAsk(date, poolId, a){
+  if (a.id === 'mm' || a.holidays !== 'confirm') return '';
+  const rows = calendarOn(date, poolId);
+  if (rows.some(c => c.area === a.id && !c.coding_suspended)) return '';   // the city said coding continues
+  if (rows.some(c => c.area === 'mm' && c.kind === 'coding_suspension' && c.coding_suspended)) return 'MMDA suspended coding that day';
+  const h = holidayOn(date, poolId); return h ? `it is a holiday (${h.name})` : '';
+}
+/* Hours still coded after a half-day suspension */
+function codingHours(a, sus){
+  const w = (a.windows || []).map(([f, t]) => sus?.scope === 'am' ? [f < '12:00' ? '12:00' : f, t] : sus?.scope === 'pm' ? [f, t > '12:00' ? '12:00' : t] : [f, t]).filter(([f, t]) => f < t);
+  return w.map(([f, t]) => `${fmtHM(f)}–${fmtHM(t)}`).join(' and ');
+}
+/* Is this truck held by Metro Manila coding on this date (after exemptions and suspensions)? */
 function codingStatus(truck, date){
   const pool = state.ref.poolById?.[truck?.pool_id];
   if (!truck || !date || !pool?.coding_enabled) return { coded: false };
-  const cd = codingDayOf(truck.plate_no);
-  if (!cd || cd !== isoDow(date)) return { coded: false };
+  const dg = plateDigit(truck.plate_no), cd = isoDow(date);
+  if (!dg || !String(codingArea('mm').digits?.[cd] || '').includes(dg)) return { coded: false };
   if (isCodingExempt(truck)) return { coded: false, exempt: true };
   const sus = codingSuspension(date, truck.pool_id);
   if (sus?.scope === 'all') return { coded: false, suspended: sus };
   return { coded: true, day: cd, amOnly: sus?.scope === 'pm', pmOnly: sus?.scope === 'am', suspended: sus };
 }
+/* The destination city's own coding for this truck → { a, ask } or null */
+function cityCoding(truck, date, destId){
+  const a = truck && date ? areaOfDest(destId) : null; if (!a || isCodingExempt(truck)) return null;
+  const dg = plateDigit(truck.plate_no);
+  if (!dg || !String(a.digits?.[isoDow(date)] || '').includes(dg)) return null;
+  const sus = codingSuspension(date, truck.pool_id, a.id);
+  if (sus?.scope === 'all') return null;
+  return { a, sus, dg, ask: codingAsk(date, truck.pool_id, a) };
+}
 function codingWarning(truck, date, destId){
-  const st = codingStatus(truck, date);
-  if (!st.coded) return null;
-  const digit = String(truck.plate_no).match(/(\d)\D*$/)[1];
-  const hours = st.amOnly ? '7–10 AM (afternoon coding suspended)' : st.pmOnly ? '5–8 PM (morning coding suspended)' : '7–10 AM and 5–8 PM';
-  const makati = /makati/i.test(destInfo(destId)?.dest.name || '');
-  return `${truck.plate_no} is coding on ${DAY_SHORT[st.day]}s (plate ends in ${digit}): off the road in Metro Manila ${hours}` +
-    (makati && !st.pmOnly ? '. Makati: 7 AM–7 PM with no window — can’t deliver there today' : st.pmOnly ? '' : ' — leave from 10 AM');
+  const st = codingStatus(truck, date), c = cityCoding(truck, date, destId), out = [];
+  if (st.coded) out.push(`${truck.plate_no} is coding on ${DAY_SHORT[st.day]}s (plate ends in ${plateDigit(truck.plate_no)}): off the road in Metro Manila ${codingHours(codingArea('mm'), st.suspended)}` + (c || st.pmOnly ? '' : ' — leave from 10 AM'));
+  if (c && c.ask) out.push(`${truck.plate_no} (plate ends in ${c.dg}): ${c.ask}, but ${c.a.name} has not announced a suspension. Please confirm before sending this truck there`);
+  else if (c) out.push(`${truck.plate_no} (plate ends in ${c.dg}): coding in ${c.a.name} on ${DAY_SHORT[isoDow(date)]}, ${codingHours(c.a, c.sus)}${holidayOn(date, truck.pool_id) ? ', even on this holiday' : ''}. Use another truck or arrive outside those hours`);
+  return out.length ? out.join('. ') : null;
 }
 /* Target departure for a trip: the time set on the trip sheet, else — for the truck's first trip — the pool's leave-by time */
 function tripTarget(truck, date, n, row, firstTrip){
@@ -2080,6 +2129,7 @@ function simRpc(fn, a){
   { const u = simAnnRpc(fn, a); if (u) return u; }
   { const u = simPpicRpc(fn, a); if (u) return u; }
   { const u = simClientRpc(fn, a); if (u) return u; }
+  { const u = simCodRpc(fn, a); if (u) return u; }
   { const d = simDeliveryRpc(fn, a) || (state.preview?.practice ? simPickupRpc(fn, a) : null); if (d) return d; }
   if (fn === 'job_schedule_state_of'){
     const j = (SIM.jobs || []).find(x => x.id === a.p_job);
@@ -3018,6 +3068,17 @@ const PR_SC = [
         why: T('You can also **Decline** with a reason. The Supply Chain Manager, someone they handed the job to, or an admin can approve too.', 'Puwede ring **Decline** na may dahilan. Puwede ring mag-approve ang Supply Chain Manager, ang pinasahan nila, o ang admin.') },
       { id: 'cr-end', next: true, say: T('Corrected: S90095 is now **Partial — some returned** (1 board, Damaged). It stays Delivered with its photos and times, and no message was sent. Dispatch then opens the delivery and taps **Create redelivery** for the board that came back.',
                'Naitama na: **Partial — some returned** na ang S90095 (1 board, Damaged). Delivered pa rin ito kasama ang mga photo at oras, at walang mensaheng naipadala. Bubuksan ng Dispatch ang delivery at i-tap ang **Create redelivery** para sa board na bumalik.') }] },
+  { id: 'd-coding', mode: 'delivery', who: ['disp','mgr'], mins: 2,
+    title: T('A coding advisory pops up — apply it', 'May lumabas na coding advisory — i-apply ito'),
+    desc: T('The news checker found a one-city suspension. Dispatch applies it once, for everyone.', 'May nakitang suspension para sa isang city. Isang beses lang i-apply ng Dispatch, para sa lahat na.'),
+    avail: () => !!codingArea('makati') && (state.ref.pools || []).some(p => areaForPool(codingArea('makati'), p)),
+    seed: () => { let d = addDays(localDate(), 1); while (isoDow(d) > 5 || codingSuspension(d, null, 'makati')) d = addDays(d, 1); PR.codDay = d;
+      SIM.calendar = []; SIM.cod_done = []; SIM.coding_notices = [{ id: 'practice-cod', source: 'Practice News', title: `PRACTICE: Makati City suspends number coding on ${codDay(d)}`, summary: 'Sample advisory. The Makati City government announced that number coding is suspended.', url: '', area: 'makati', place: null, effect: 'suspended', detected_dates: [d], status: 'new', published_at: new Date().toISOString() }]; },
+    steps: () => [
+      { id: 'cod-pop', as: 'disp', el: '#cod-g-ok', done: () => (SIM.cod_done || []).some(x => x.p_action === 'apply'),
+        say: T('You are **Dispatch**. An advisory is on your screen. Check the **City**, what happens to coding, and the **Dates**, then tap **✓ Apply**.', 'Ikaw ang **Dispatch**. May advisory sa screen mo. I-check ang **City**, kung ano ang mangyayari sa coding, at ang **Dates**, tapos i-tap ang **✓ Apply**.'),
+        why: T('It covers **Makati only**. Metro Manila coding for your trucks does not change. If the news is about something else, tap **Not relevant**; if the details are wrong, **Change details**.', '**Makati lang** ang sakop nito. Hindi magbabago ang Metro Manila coding ng mga truck. Kung iba ang balita, i-tap ang **Not relevant**; kung mali ang detalye, **Change details**.') },
+      { id: 'cod-end', next: true, say: T('Applied for everyone: the pop-up closes on the other screens too. Deliveries to Makati that day no longer get a Makati coding warning. The rules of each city are in **Fleet › Holidays & coding**.', 'Naka-apply na para sa lahat: magsasara rin ang pop-up sa ibang screen. Wala nang Makati coding warning ang mga delivery sa Makati sa araw na iyon. Nasa **Fleet › Holidays & coding** ang rules ng bawat city.') }] },
   { id: 'd-client-reply', mode: 'delivery', who: ['disp','wh'], mins: 2,
     title: T('A client texts back — answer it', 'May nag-reply na client — sagutin ito'),
     desc: T('The reply pops up on every screen except drivers’. Dispatch answers one; the warehouse closes one that needs no answer.', 'Lalabas ang reply sa lahat ng screen maliban sa drivers. Sasagutin ng Dispatch ang isa; isasara ng warehouse ang isang hindi na kailangang sagutin.'),
@@ -3945,7 +4006,8 @@ $('pv-exit').addEventListener('click', stopDriverView);
 function show(id){ ['screen-login','screen-noaccess','screen-board','screen-field','screen-fleet','screen-dash','screen-reports','screen-users','screen-settings','screen-sched','screen-msgs','screen-map','screen-load','screen-xfer','screen-trk','screen-ppic','screen-pk-queue','screen-pk-tickets','screen-pk-mine','screen-dtix','screen-prep','screen-pk-report','screen-pk-dash','screen-tv'].forEach(s => $(s).classList.toggle('hidden', s !== id)); }
 function closeOverlay(){ const had = !!$('overlay').innerHTML; $('overlay').innerHTML = ''; document.body.style.overflow = '';
   if (had && state.view === 'load' && state.me) setTimeout(() => { if (!$('overlay').innerHTML) loadLoadCheck(); }, 30);
-  if (had && state.view === 'ppic' && state.me) setTimeout(() => { if (!$('overlay').innerHTML) loadPpic(); }, 30); }
+  if (had && state.view === 'ppic' && state.me) setTimeout(() => { if (!$('overlay').innerHTML) loadPpic(); }, 30);
+  if (had && state.me) setTimeout(codGate, 400); }
 function openOverlay(html){ $('overlay').innerHTML = html; document.body.style.overflow = 'hidden'; }
 const ROLE_LABEL = { admin:'Admin', manager:'Manager', dispatcher:'Dispatcher', field:'Field crew', viewer:'Office viewer', pickup:'Pick-up' };
 /* Positions (Rommel 2026-12-02): a person holds several, each for some companies (job_staff.positions, set in the
@@ -11657,7 +11719,7 @@ async function loadDash(){
   // Coding: today's and tomorrow's trips on trucks that are coded that day
   const tomorrow = addDays(today, 1), codedSeen = new Set();
   rows.filter(r => [today, tomorrow].includes(r.scheduled_date) && r.truck_id && ['scheduled','dispatched'].includes(r.status)).forEach(r => {
-    const t = state.ref.truckById[r.truck_id], cw = codingWarning(t, r.scheduled_date, r.destination_id), k = r.truck_id + r.scheduled_date;
+    const t = state.ref.truckById[r.truck_id], cw = codingWarning(t, r.scheduled_date, r.destination_id), k = r.truck_id + r.scheduled_date + cw;
     if (cw && !codedSeen.has(k)){ codedSeen.add(k); items.push({ c:'warn', i:'⛔', t:`${t.label} · ${r.scheduled_date === today ? 'today' : 'tomorrow'}`, s: cw, job: r.id }); }
   });
   // Maintenance due and odd fuel entries
@@ -11742,7 +11804,7 @@ async function loadDash(){
     fj.slice(0, 3).forEach(o => items.push({ c:'bad', i:'✉', t:`Update not delivered — ${o.recipient_label || CH_LABEL[o.channel]}`, s:`${OB_KIND[o.kind] || o.kind} via ${CH_LABEL[o.channel]}: ${(o.last_error || 'failed').slice(0, 110)}`, ...(o.job_id ? { job:o.job_id } : { go:'settings', setSub:'messaging' }) }));
     if (fj.length > 3) items.push({ c:'bad', i:'✉', t:`${fj.length - 3} more updates not delivered`, s:'Open the jobs to retry, or check Settings › Messaging', go:'settings', setSub:'messaging' });
   } catch {}
-  if ((state.ref.notices || []).length) items.unshift({ c:'warn', i:'📰', t:`${state.ref.notices.length} number-coding advisor${state.ref.notices.length > 1 ? 'ies' : 'y'} in the news`, s: state.ref.notices[0].title, go:'fleet', sub:'calendar' });
+  { const cn = codUser() ? codTodo() : []; if (cn.length) items.unshift({ c:'warn', i:'📰', t:`${cn.length} number-coding advisor${cn.length > 1 ? 'ies' : 'y'} in the news`, s: cn[0].title, go:'fleet', sub:'calendar' }); }
   if (canSeeCosts()){
     const flagged = state.ref.dests.filter(d => /^FLAG/.test(d.notes || '')).length;
     if (flagged) items.push({ c:'info', i:'₱', t:`${flagged} trip rate${flagged > 1 ? 's' : ''} flagged for checking`, s:'Look unusual versus the rest of the rate letter — confirm with the trucker', go:'fleet', sub:'areas' });
@@ -13489,14 +13551,20 @@ function exportJobsCsv(){
 }
 
 /* ===== Day bar: today's coding / holiday status, dispatch target, advisories waiting for review ===== */
+function cityHolidayNote(date, pool){
+  if (isoDow(date) > 5) return '';
+  const l = codingAreas().filter(a => a.active !== false && a.id !== 'mm' && a.holidays !== 'off' && areaForPool(a, pool) && codingSuspension(date, pool?.id, a.id)?.scope !== 'all');
+  const on = l.filter(a => !codingAsk(date, pool?.id, a)).map(areaShort), ask = l.filter(a => codingAsk(date, pool?.id, a)).map(areaShort);
+  return (on.length ? `, but still coded in ${esc(on.join(', '))}` : '') + (ask.length ? ` (confirm ${esc(ask.join(', '))})` : '');
+}
 function dayStatusHtml(date, label, pool){
   const h = holidayOn(date, pool?.id), sus = codingSuspension(date, pool?.id), dow = isoDow(date);
-  if (h) return `<span class="chip"><i class="dot ok"></i>${label}: holiday — ${esc(h.name)}. No coding; deliveries are special trips.</span>`;
+  if (h) return `<span class="chip"><i class="dot ok"></i>${label}: holiday — ${esc(h.name)}. No Metro Manila coding${cityHolidayNote(date, pool)}; deliveries are special trips.</span>`;
   if (dow >= 6) return `<span class="chip"><i class="dot"></i>${label}: ${dow === 6 ? 'Saturday' : 'Sunday'} — no coding; deliveries are special trips.</span>`;
   if (!pool?.coding_enabled) return `<span class="chip"><i class="dot ok"></i>${label}: regular delivery day.</span>`;
   if (sus?.scope === 'all') return `<span class="chip"><i class="dot ok"></i>${label}: number coding suspended — ${esc(sus.name)}.</span>`;
-  const digits = Object.entries(CODING_DAY).filter(([, d]) => d === dow).map(([k]) => k).sort().join(' & ');
-  const hours = sus?.scope === 'am' ? '5–8 PM only (morning suspended)' : sus?.scope === 'pm' ? '7–10 AM only (afternoon suspended)' : '7–10 AM & 5–8 PM';
+  const mm = codingArea('mm'), digits = String(mm.digits?.[dow] || '').split('').join(' & ');
+  const hours = codingHours(mm, sus) + (sus?.scope === 'am' ? ' only (morning suspended)' : sus?.scope === 'pm' ? ' only (afternoon suspended)' : '');
   const coded = (state.ref.trucks || []).filter(t => t.status === 'active' && codingStatus(t, date).coded).map(t => t.plate_no);
   return `<span class="chip"><i class="dot warn"></i>${label}: coding for plates ending in ${digits}, ${hours}${coded.length ? ` — ${esc(coded.join(', '))}` : ''}.</span>`;
 }
@@ -13508,8 +13576,8 @@ function renderDaybar(){
   const parts = [dayStatusHtml(today, 'Today', pool)];
   if (holidayOn(tomorrow, pool?.id) || (pool?.coding_enabled && codingSuspension(tomorrow, pool?.id))) parts.push(dayStatusHtml(tomorrow, 'Tomorrow', pool));
   if (pool) parts.push(`<span class="chip"><i class="dot"></i>Trucks out by ${fmtHM(String(pool.dispatch_target || '09:00').slice(0, 5))}${pool.coding_enabled ? ` (${fmtHM(String(pool.coding_dispatch_target || '10:00').slice(0, 5))} if coded)` : ''}</span>`);
-  const n = (state.ref.notices || []).length;
-  if (n && isDispatcher()) parts.push(`<span class="chip"><i class="dot bad"></i>${n} coding advisor${n > 1 ? 'ies' : 'y'} in the news — <button class="lnk" id="db-notices">review</button></span>`);
+  const n = codTodo().length;
+  if (n && codUser()) parts.push(`<span class="chip"><i class="dot bad"></i>${n} coding advisor${n > 1 ? 'ies' : 'y'} in the news — <button class="lnk" id="db-notices">review</button></span>`);
   $('daybar-in').innerHTML = parts.join('');
   $('daybar').classList.remove('hidden');
   if ($('db-notices')) $('db-notices').addEventListener('click', () => { state.fleetSub = 'calendar'; switchView('fleet'); });
@@ -15472,7 +15540,7 @@ function openAvail(t){
 /* ===== Holidays & coding calendar (Fleet tab) ===== */
 async function renderCalendar(){
   const office = isDispatcher();
-  setFleetHead('Holidays and number-coding suspensions. Coding is suspended on holidays; advisories found in the news wait here for confirmation.',
+  setFleetHead('Holidays and number coding, city by city. Advisories found in the news pop up for dispatch, supervisors and managers, and wait here until someone applies them.',
     office ? '<button class="btn" id="cal-check">Check now</button><button class="btn primary" id="cal-add">+ Add day</button>' : '');
   $('fleet-body').innerHTML = '<span class="spin"></span>';
   let watch = null, notices = [];
@@ -15483,28 +15551,32 @@ async function renderCalendar(){
     watch = w.data?.value; notices = n.data || [];
   } catch { $('fleet-body').innerHTML = '<div class="card empty">Could not load the calendar.</div>'; return; }
   renderDaybar();
-  const today = localDate(), fresh = notices.filter(x => x.status === 'new'), older = notices.filter(x => x.status !== 'new').slice(0, 8);
+  const today = localDate(), isNew = notices.filter(x => x.status === 'new'), other = isNew.filter(codOther), fresh = isNew.filter(x => !codOther(x)), older = notices.filter(x => x.status !== 'new').slice(0, 8);
   const days = (state.ref.calendar || []).filter(c => c.day >= addDays(today, -14));
   const noticeLi = x => `<li data-n="${esc(x.id)}" style="cursor:default"><span class="ic ${x.status === 'new' ? 'bad' : 'info'}">⛔</span><div style="flex:1">
       <div><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a></div>
       <div class="ft">${esc(x.source)} · ${x.published_at ? fmtTime(x.published_at) : ''}${x.detected_dates?.length ? ' · mentions ' + esc(x.detected_dates.map(d => fmtDate(d).replace(/<[^>]+>/g, '')).join(', ')) : ''}${x.status !== 'new' ? ' · ' + esc(x.status) : ''}</div>
-      ${x.status === 'new' && office ? `<div class="row-btns" style="margin-top:6px"><button class="btn ok" data-apply="${esc(x.id)}">Apply to calendar</button><button class="btn" data-dismiss="${esc(x.id)}">Not relevant</button></div>` : ''}</div></li>`;
+      ${x.status === 'new' ? `<div class="ft"><b>${esc(codPlace(x))}</b> · ${x.effect === 'continues' ? 'coding continues' : 'coding suspended'}${codWhy(x) ? ` · <span style="color:var(--ok)">${esc(codWhy(x))}</span>` : ''}</div>` : ''}
+      ${x.status === 'new' && office ? `<div class="row-btns" style="margin-top:6px">${codWhy(x) ? `<button class="btn ok" data-note="${esc(x.id)}">OK, noted</button>` : ''}<button class="btn ${codWhy(x) ? '' : 'ok'}" data-apply="${esc(x.id)}">Apply to calendar</button><button class="btn" data-dismiss="${esc(x.id)}">Not relevant</button></div>` : ''}</div></li>`;
   $('fleet-body').innerHTML = `
     <div class="card pad rp-sec"><h3>News advisories</h3>
       <div class="ft" style="margin-bottom:8px">Checked at 6 AM, 12 NN and 6 PM from GMA News, Philstar and Rappler. MMDA's website and Facebook page can't be read automatically, so also watch MMDA's page for last-minute announcements and add them here.
         ${watch ? `<br>Last check: ${fmtTime(watch.last_run)} · ${watch.feeds_read}/${watch.feeds_total} news feeds read${watch.errors?.length ? ` · <span style="color:var(--bad)">${esc(watch.errors.join('; '))}</span>` : ''}` : ''}</div>
       ${fresh.length ? `<ul class="alerts">${fresh.map(noticeLi).join('')}</ul>` : '<div class="muted">No new coding advisories.</div>'}
+      ${other.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Other places (${other.length}) — cities HATID doesn’t deliver to</summary><ul class="alerts">${other.map(noticeLi).join('')}</ul></details>` : ''}
       ${older.length ? `<details style="margin-top:8px"><summary style="cursor:pointer">Handled advisories</summary><ul class="alerts">${older.map(noticeLi).join('')}</ul></details>` : ''}
     </div>
+    ${codRulesHtml()}
     <div class="card pad rp-sec"><h3>Upcoming days</h3>
       <div class="ft" style="margin-bottom:8px">Holidays load automatically from the public-holiday calendar. Add special non-working days declared by proclamation, local Cebu holidays, and MMDA suspensions.</div>
       <div class="tbl-wrap"><table class="rt ut" style="min-width:560px"><thead><tr><th>Date</th><th>What</th><th>Coding</th><th>Applies to</th><th>Source</th><th></th></tr></thead><tbody>
-      ${days.map(c => `<tr class="${c.day < today ? 'off' : ''}"><td>${fmtDate(c.day)}</td><td>${esc(c.name)}<div class="ft">${c.kind === 'holiday' ? 'Holiday — special trips only' : 'Coding suspension'}</div></td>
+      ${days.map(c => `<tr class="${c.day < today ? 'off' : ''}"><td>${fmtDate(c.day)}</td><td>${esc(c.name)}<div class="ft">${c.kind === 'holiday' ? (c.area ? 'City holiday' : 'Holiday — special trips only') : c.coding_suspended ? 'Coding suspension' : 'Coding continues'}</div></td>
         <td>${c.coding_suspended ? (c.suspension_scope === 'all' ? 'Suspended' : c.suspension_scope === 'am' ? 'Morning suspended' : 'Afternoon suspended') : 'In force'}</td>
-        <td>${esc(c.pool_id ? state.ref.poolById[c.pool_id]?.name || '—' : 'Everywhere')}</td>
+        <td>${esc(c.area ? codingArea(c.area)?.name || c.area : c.pool_id ? state.ref.poolById[c.pool_id]?.name || '—' : 'Everywhere')}</td>
         <td>${c.source_url ? `<a href="${esc(c.source_url)}" target="_blank" rel="noopener">${esc(c.source)}</a>` : esc(c.source)}</td>
         <td>${office ? `<button class="x" data-del-cal="${esc(c.id)}" aria-label="Remove">×</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nothing upcoming.</td></tr>'}
       </tbody></table></div></div>`;
+  document.querySelectorAll('[data-cod-rule]').forEach(b => b.addEventListener('click', () => openCodRule(b.dataset.codRule)));
   if (!office) return;
   $('cal-add').addEventListener('click', () => openCalForm(null));
   $('cal-check').addEventListener('click', async e => {
@@ -15522,38 +15594,179 @@ async function renderCalendar(){
     if (!confirm('Remove this day from the calendar?')) return;
     try { await withRetry('Removing', () => sb.from('job_calendar').delete().eq('id', b.dataset.delCal)); renderCalendar(); } catch {}
   }));
-  document.querySelectorAll('[data-dismiss]').forEach(b => b.addEventListener('click', async () => {
-    try { await withRetry('Saving', () => sb.from('job_coding_notices').update({ status: 'dismissed', handled_by: state.me.id, handled_at: new Date().toISOString() }).eq('id', b.dataset.dismiss)); renderCalendar(); } catch {}
+  document.querySelectorAll('[data-dismiss],[data-note]').forEach(b => b.addEventListener('click', async () => {
+    b.disabled = true; if (await codHandle(b.dataset.dismiss || b.dataset.note, b.dataset.note ? 'note' : 'dismiss')) renderCalendar(); else b.disabled = false;
   }));
   document.querySelectorAll('[data-apply]').forEach(b => b.addEventListener('click', () => openCalForm(notices.find(x => x.id === b.dataset.apply))));
 }
+/* ===== Coding advisories: pop-up, city, apply once for everyone (Rommel 2026-12-23) =====
+   The news checker (job-calendar-watch) reads the city and whether coding is suspended or continues. An advisory that needs a decision
+   pops up on any screen for admins, managers, schedulers and logistics supervisors, until one of them applies it or marks it not relevant.
+   No pop-up: a city HATID doesn't deliver to, dates already past, or a day the rules / calendar already handle. */
+const COD = { shownId: null, busy: false };
+function codUser(){ const m = state.me; if (!m || pvOnly()) return false;
+  if (['admin','manager'].includes(m.role)) return true;
+  return Array.isArray(m.positions) ? isDispatcher() && posKeys().some(k => ['scheduler','supervisor','log_manager','manager'].includes(k)) : isDispatcher(); }
+function codPools(){ return (state.ref?.pools || []).filter(p => coversAny(p.companies)); }
+function codList(){ return state.preview?.practice ? SIM?.coding_notices || [] : state.ref?.notices || []; }
+function codDests(place){ const p = String(place || '').toLowerCase().replace(/ city$/, '').trim(); return p ? (state.ref?.dests || []).filter(d => d.active !== false && d.name.toLowerCase().includes(p)) : []; }
+function codOther(x){ return !x.area && !!x.place && !codDests(x.place).length; }
+function codPlace(x){ return x.area ? codingArea(x.area)?.name || x.area : x.place || 'City not clear from the news'; }
+/* Why nothing has to be done ('' = someone should decide) */
+function codWhy(x){
+  const a = x.area && codingArea(x.area), ds = x.detected_dates || [], pools = codPools(); if (!a) return '';
+  if (x.effect === 'continues') return a.holidays === 'on' ? `HATID already warns for ${areaShort(a)} on holidays` : '';
+  const offOn = d => isoDow(d) > 5 || (pools.length ? pools : [{ id: null }]).some(p => codingSuspension(d, p.id, a.id)?.scope === 'all');
+  return ds.length && ds.every(offOn) ? 'already in the calendar' : '';
+}
+function codTodo(){
+  const today = localDate(), pools = codPools();
+  return codList().filter(x => { if ((x.status || 'new') !== 'new' || codOther(x) || codWhy(x)) return false;
+    const ds = x.detected_dates || []; if (ds.length ? ds.every(d => d < today) : x.published_at && Date.now() - new Date(x.published_at) > 7 * 864e5) return false;
+    const a = x.area && codingArea(x.area); return a ? pools.some(p => areaForPool(a, p)) : !x.place || codDests(x.place).some(d => pools.some(p => p.id === state.ref.zoneById?.[d.zone_id]?.pool_id)); });
+}
+async function codCheck(){
+  if (!codUser()) return codGate();
+  if (!state.preview && state.ref && !COD.busy){ COD.busy = true;
+    try { const { data, error } = await sb.from('job_coding_notices').select('*').eq('status', 'new').order('published_at', { ascending: false });
+      if (!error && data){ const had = (state.ref.notices || []).map(n => n.id).join();
+        if (had !== data.map(n => n.id).join()){
+          const c = await sb.from('job_calendar').select('*').gte('day', addDays(localDate(), -120)).order('day'); if (!c.error && c.data) state.ref.calendar = c.data;
+          state.ref.notices = data; renderDaybar(); } }
+    } catch {} COD.busy = false; }
+  codGate();
+}
+function codSnoozed(id){ if (state.preview) return false; try { return Number(JSON.parse(localStorage.getItem('hatid_cod_later') || '{}')[state.me.id + id] || 0) > Date.now(); } catch { return false; } }
+function codLater(id){ try { const o = JSON.parse(localStorage.getItem('hatid_cod_later') || '{}'), now = Date.now(); Object.keys(o).forEach(k => { if (o[k] < now) delete o[k]; }); o[state.me.id + id] = now + 3600000; localStorage.setItem('hatid_cod_later', JSON.stringify(o)); } catch {} }
+const codDay = d => new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+function codGate(){
+  const g = $('cod-gate'); if (!g) return;
+  const up = id => $(id) && !$(id).classList.contains('hidden');
+  const list = codUser() && !(up('ann-gate') || up('ppic-gate') || $('overlay').innerHTML) ? codTodo().filter(x => !codSnoozed(x.id)) : [];
+  if (!list.length){ if (up('cod-gate')){ g.classList.add('hidden'); g.innerHTML = ''; if (!$('overlay').innerHTML && !up('ann-gate') && !up('ppic-gate')) document.body.style.overflow = ''; } COD.shownId = null; return; }
+  const x = list[0]; if (COD.shownId === x.id && up('cod-gate')) return;
+  COD.shownId = x.id;
+  const today = localDate(), ds = (x.detected_dates || []).filter(d => d >= today), a = x.area && codingArea(x.area), cont = x.effect === 'continues', ready = a && ds.length;
+  g.innerHTML = `<div class="ann-c">
+      <div class="ann-h"><span class="ann-k">🚦 Coding advisory${list.length > 1 ? ` · 1 of ${list.length}` : ''}</span><span class="ft">${esc(x.source || 'News')}${x.published_at ? ' · ' + fmtTime(x.published_at) : ''}</span></div>
+      <h2 id="cod-g-t">${esc(x.title)}</h2>
+      <div class="ann-b" style="white-space:normal">${x.summary ? `<p style="margin:0 0 10px">${esc(x.summary)}</p>` : ''}
+        <table class="cod-t"><tr><th>City</th><td>${esc(codPlace(x))}${!a && x.place ? ' <span class="ft">— no coding rule in HATID yet</span>' : ''}</td></tr>
+          <tr><th>Number coding</th><td><b>${cont ? 'Continues' : 'Suspended'}</b></td></tr>
+          <tr><th>Dates</th><td>${ds.length ? esc(ds.map(codDay).join(', ')) : 'Not found in the news: open it and set them'}</td></tr></table>
+        ${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">Read the news</a>` : ''}
+        <p class="ft" style="margin:10px 0 0">${a && a.id !== 'mm' ? `This affects only deliveries to ${esc(areaShort(a))}. ` : ''}Once one person decides, it closes for everyone.</p></div>
+      <div class="ann-f"><button class="btn" id="cod-g-later">Later (1 hour)</button>
+        <span class="row-btns" style="margin:0"><button class="btn" id="cod-g-no">Not relevant</button>
+          ${ready ? '<button class="btn" id="cod-g-edit">Change details</button><button class="btn primary" id="cod-g-ok">✓ Apply</button>' : '<button class="btn primary" id="cod-g-edit">Set details and apply</button>'}</span></div></div>`;
+  g.classList.remove('hidden'); document.body.style.overflow = 'hidden';
+  const run = async (b, act, ...r) => { b.disabled = true; if (!await codHandle(x.id, act, ...r)) b.disabled = false; };
+  $('cod-g-ok')?.addEventListener('click', e => run(e.currentTarget, 'apply', a.id, ds, cont ? 'none' : 'all'));
+  $('cod-g-no').addEventListener('click', e => run(e.currentTarget, 'dismiss'));
+  $('cod-g-edit').addEventListener('click', () => { openCalForm(x); codGate(); });
+  $('cod-g-later').addEventListener('click', () => { codLater(x.id); if (state.preview) SIM.coding_notices = []; codGate(); toast('It will come back in 1 hour. It also stays in Fleet › Holidays & coding', 'ok'); });
+}
+/* One decision for everyone. Returns true when the advisory is closed (by this person or someone else). */
+async function codHandle(id, action, area = null, days = null, scope = 'all', name = null){
+  let r; try { ({ data: r } = await withRetry('Saving', () => sb.rpc('coding_notice_handle', { p_notice: id, p_action: action, p_area: area, p_days: days, p_scope: scope, p_name: name }))); } catch { return false; }
+  if (r?.already) toast(`${r.by} already ${r.status === 'applied' ? 'applied this' : 'marked this not relevant'}`, 'ok');
+  else toast(action === 'apply' ? 'Applied. HATID now follows it' : action === 'note' ? 'Noted' : 'Marked not relevant', 'ok');
+  if (state.preview?.practice) SIM.coding_notices = codList().filter(n => n.id !== id);
+  else { state.ref.notices = codList().filter(n => n.id !== id);
+    try { const c = await sb.from('job_calendar').select('*').gte('day', addDays(localDate(), -120)).order('day'); if (!c.error && c.data) state.ref.calendar = c.data; } catch {} }
+  renderDaybar(); codGate();
+  if (state.view === 'fleet' && state.fleetSub === 'calendar' && !$('overlay').innerHTML) renderCalendar();
+  return true;
+}
+function simCodRpc(fn, a){
+  if (fn !== 'coding_notice_handle') return null;
+  const n = (SIM.coding_notices || []).find(x => x.id === a.p_notice); if (!n) return Promise.resolve({ data: { ok: false, already: true, status: 'applied', by: 'Someone' }, error: null });
+  if (a.p_action === 'apply') (a.p_days || []).forEach(d => (SIM.calendar ||= []).push({ id: newId(), day: d, kind: 'coding_suspension', area: a.p_area, name: a.p_name || codingArea(a.p_area)?.name, coding_suspended: a.p_scope !== 'none', suspension_scope: a.p_scope === 'none' ? 'all' : a.p_scope }));
+  (SIM.cod_done ||= []).push({ id: n.id, ...a }); return Promise.resolve({ data: { ok: true }, error: null });
+}
+/* ----- the rules themselves ----- */
+const COD_HOL = { off: 'No coding on holidays', on: 'Coding continues on holidays', confirm: 'City announces it: HATID asks to confirm' };
+function codRulesHtml(){
+  const edit = canSettings(), D = [1,2,3,4,5];
+  return `<div class="card pad rp-sec"><h3>Coding rules by city</h3>
+    <div class="ft" style="margin-bottom:8px">Metro Manila applies to every truck. The other cities apply only to deliveries going there. ${edit ? '' : 'Managers and admins can change these.'}</div>
+    <div class="tbl-wrap"><table class="rt ut" style="min-width:640px"><thead><tr><th>City</th><th>Plates ending in</th><th>Hours</th><th>Holidays</th><th></th></tr></thead><tbody>
+    ${codingAreas().map(a => { const ds = a.id === 'mm' ? null : (state.ref.dests || []).filter(d => d.active !== false && areaHasDest(a, d)).map(d => d.name);
+      return `<tr class="${a.active === false ? 'off' : ''}"><td><b>${esc(a.name)}</b><div class="ft">${a.active === false ? 'Switched off' : ds ? (ds.length ? 'Deliveries to: ' + esc(ds.join(', ')) : 'No HATID destination matches yet') : 'All trucks of pools that check it'}</div></td>
+        <td>${D.map(d => a.digits?.[d] ? `${DAY_SHORT[d]} ${esc(String(a.digits[d]).split('').join('-'))}` : '').filter(Boolean).join(' · ')}</td><td>${esc(codingHours(a))}</td><td>${COD_HOL[a.holidays] || ''}</td>
+        <td>${edit ? `<button class="btn" data-cod-rule="${esc(a.id)}">Edit</button>` : ''}</td></tr>`; }).join('')}
+    </tbody></table></div>${edit ? '<div class="row-btns" style="margin-top:10px"><button class="btn" data-cod-rule="">+ Add a city</button></div>' : ''}</div>`;
+}
+function openCodRule(id, name){
+  const a = id ? codingArea(id) : { id: '', name: name || '', match: name ? [name.toLowerCase().replace(/ city$/, '')] : [], digits: CODING_MM.digits, windows: [['07:00','19:00']], holidays: 'off', active: true }; if (!a) return;
+  const mm = a.id === 'mm', w = a.windows || [], D = [1,2,3,4,5];
+  openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true"><h2>${id ? 'Coding rule: ' + esc(a.name) : 'Add a city'}</h2>
+    <form class="form" id="crf">
+      <div class="grid2"><label class="f">City *<input class="i" name="name" required value="${esc(a.name)}" ${mm ? 'readonly' : ''} placeholder="e.g. Dagupan City"></label>
+        ${mm ? '<div class="ft" style="align-self:end">Applies to every truck of pools that check Metro Manila coding (Fleet › Pools).</div>' : `<label class="f">Word in the destination’s name *<input class="i" name="match" required value="${esc((a.match || []).join(', '))}" placeholder="e.g. dagupan"></label>`}</div>
+      ${mm ? '' : '<div class="ft" id="crf-m"></div>'}
+      <div class="ft">Plates ending in (last digits not allowed that day)</div>
+      <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px">${D.map(d => `<label class="f">${DAY_SHORT[d]}<input class="i" name="d${d}" inputmode="numeric" pattern="[0-9]*" maxlength="10" value="${esc(a.digits?.[d] || '')}"></label>`).join('')}</div>
+      <div class="grid2"><label class="f">Hours from *<input class="i" type="time" name="f1" required value="${esc(w[0]?.[0] || '')}"></label><label class="f">to *<input class="i" type="time" name="t1" required value="${esc(w[0]?.[1] || '')}"></label>
+        <label class="f">Second period from<input class="i" type="time" name="f2" value="${esc(w[1]?.[0] || '')}"></label><label class="f">to<input class="i" type="time" name="t2" value="${esc(w[1]?.[1] || '')}"></label></div>
+      <label class="f">On holidays<select class="i" name="holidays">${Object.entries(COD_HOL).filter(([k]) => !mm || k !== 'confirm').map(([k, l]) => `<option value="${k}" ${a.holidays === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${mm ? '' : `<label class="f" style="flex-direction:row;align-items:center;gap:8px;color:var(--ink)"><input type="checkbox" name="active" ${a.active !== false ? 'checked' : ''}> Use this rule</label>`}
+      <div class="row-btns" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" type="submit">Save</button></div></form></div>`);
+  bindClose(); const f = $('crf'), words = () => f.match.value.toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+  const show = () => { if (mm) return; const ws = words(), l = ws.length ? (state.ref.dests || []).filter(d => d.active !== false && ws.some(x => d.name.toLowerCase().includes(x))).map(d => d.name) : [];
+    $('crf-m').innerHTML = l.length ? 'Applies to deliveries to: <b>' + esc(l.join(', ')) + '</b>' : 'No HATID destination has that word. The rule will not warn until one does.'; };
+  if (!mm) f.match.addEventListener('input', show); show();
+  f.addEventListener('submit', async e => { e.preventDefault();
+    const wins = [[f.f1.value, f.t1.value], [f.f2.value, f.t2.value]].filter(x => x[0] || x[1]);
+    if (wins.some(x => !x[0] || !x[1] || x[0] >= x[1])) return toast('Check the hours: each period needs a start and a later end', 'error');
+    const digits = {}; D.forEach(d => { const v = [...new Set(f['d' + d].value.replace(/\D/g, ''))].join(''); if (v) digits[d] = v; });
+    if (!Object.keys(digits).length) return toast('Type the plate endings for at least one day', 'error');
+    const row = { name: f.name.value.trim(), digits, windows: wins, holidays: f.holidays.value, updated_by: state.me.id, updated_at: new Date().toISOString(), ...(mm ? {} : { match: words(), active: f.active.checked }) };
+    f.querySelector('[type=submit]').disabled = true;
+    try { if (id) await withRetry('Saving', () => sb.from('coding_areas').update(row).eq('id', id).select('id').single());
+      else { const nid = row.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 30); if (nid.length < 2) throw toast('Type the city’s name', 'error');
+        if (codingArea(nid)) throw toast('That city is already on the list', 'error'); await withRetry('Saving', () => sb.from('coding_areas').insert({ id: nid, ...row })); }
+      toast('Rule saved', 'ok'); await loadRefData(); closeOverlay(); renderCalendar();
+    } catch { f.querySelector('[type=submit]').disabled = false; } });
+}
 function openCalForm(notice){
-  const pools = state.ref.pools.filter(p => coversAny(p.companies));
+  const pools = state.ref.pools.filter(p => coversAny(p.companies)), areas = codingAreas().filter(a => a.active !== false), today = localDate();
+  const a0 = notice ? notice.area || '' : 'mm', sc0 = notice?.effect === 'continues' ? 'none' : 'all', days0 = (notice?.detected_dates || []).filter(d => !notice || d >= today);
   openOverlay(`<div class="scrim" data-close></div><div class="modal" role="dialog" aria-modal="true">
     <h2>${notice ? 'Apply advisory' : 'Add a day'}</h2>
     ${notice ? `<div class="ft" style="margin-bottom:10px"><a href="${esc(notice.url)}" target="_blank" rel="noopener">${esc(notice.title)}</a> · ${esc(notice.source)}</div>` : ''}
     <form class="form" id="cf">
-      <label class="f">Date(s) * <span class="ft">— one or more, separated by commas</span><input class="i" name="days" required placeholder="2026-11-02, 2026-11-03" value="${esc((notice?.detected_dates || []).join(', '))}"></label>
-      <div class="grid2"><label class="f">Type<select class="i" name="kind"><option value="coding_suspension" ${notice ? 'selected' : ''}>Coding suspension only</option><option value="holiday" ${notice ? '' : 'selected'}>Holiday / non-working day</option></select></label>
-        <label class="f">Coding that day<select class="i" name="scope"><option value="all">Suspended all day</option><option value="am">Morning (7–10 AM) suspended</option><option value="pm">Afternoon (5–8 PM) suspended</option><option value="none">Still in force</option></select></label></div>
-      <label class="f">Name *<input class="i" name="name" required value="${esc(notice ? 'MMDA: number coding suspended' : '')}" placeholder="e.g. Special non-working day (Proclamation No. …)"></label>
-      <div class="grid2"><label class="f">Applies to<select class="i" name="pool">${allCos() ? '<option value="">Everywhere</option>' : ''}${pools.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="f">Date(s) * <span class="ft">— one or more, separated by commas</span><input class="i" name="days" required placeholder="2026-11-02, 2026-11-03" value="${esc(days0.join(', '))}"></label>
+      <label class="f">Add a date from the calendar<input class="i" type="date" name="pick" min="${today}"></label>
+      <div class="grid2"><label class="f">Type<select class="i" name="kind" ${notice ? 'disabled' : ''}><option value="coding_suspension" ${notice ? 'selected' : ''}>Number coding only</option><option value="holiday" ${notice ? '' : 'selected'}>Holiday / non-working day</option></select></label>
+        <label class="f">Coding that day<select class="i" name="scope"><option value="all">Suspended all day</option><option value="am">Suspended in the morning</option><option value="pm">Suspended in the afternoon</option><option value="none" ${sc0 === 'none' ? 'selected' : ''}>Still in force</option></select></label></div>
+      <label class="f" id="cf-area">City *<select class="i" name="area"><option value="">— Choose the city —</option>${areas.map(a => `<option value="${esc(a.id)}" ${a.id === a0 ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+      <div class="ft" id="cf-note"></div>
+      <label class="f">Name *<input class="i" name="name" required placeholder="e.g. Special non-working day (Proclamation No. …)"></label>
+      <div class="grid2"><label class="f" id="cf-pool">Applies to<select class="i" name="pool">${allCos() ? '<option value="">Everywhere</option>' : ''}${pools.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select></label>
         <label class="f">Source link<input class="i" name="url" value="${esc(notice?.url || '')}" placeholder="MMDA post, proclamation…"></label></div>
-      <div class="row-btns" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" type="submit">Save</button></div>
+      <div class="row-btns" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" type="submit">${notice ? 'Apply' : 'Save'}</button></div>
     </form></div>`);
-  bindClose();
-  $('cf').addEventListener('submit', async e => {
-    e.preventDefault(); const f = e.target;
-    const days = f.days.value.split(/[,\s]+/).filter(Boolean);
+  bindClose(); const f = $('cf'); let auto = '';
+  const sync = () => { const cod = f.kind.value !== 'holiday', a = codingArea(f.area.value);
+    $('cf-area').style.display = cod ? '' : 'none'; $('cf-pool').style.display = cod ? 'none' : '';
+    const nm = cod && f.area.value ? `${a.name}: number coding ${f.scope.value === 'none' ? 'still in force' : 'suspended'}` : '';
+    if (!f.name.value || f.name.value === auto){ f.name.value = nm; auto = nm; }
+    $('cf-note').innerHTML = !cod ? '' : !f.area.value ? `City not on the list?${canSettings() ? ' <button type="button" class="lnk" id="cf-newcity">Add its coding rule first</button>' : ' Ask a manager to add its coding rule in Fleet › Holidays &amp; coding.'}`
+      : a.id === 'mm' ? 'Applies to every truck of pools that check Metro Manila coding. Cities that announce their own coding, like Makati, are not included.' : `Affects only deliveries to ${esc(areaShort(a))}.`;
+    $('cf-newcity')?.addEventListener('click', () => openCodRule('', notice?.place || '')); };
+  ['kind','scope','area'].forEach(k => f[k].addEventListener('change', sync)); sync();
+  f.pick.addEventListener('change', () => { const d = f.pick.value; if (!d) return; const l = f.days.value.split(/[,\s]+/).filter(Boolean); if (!l.includes(d)) l.push(d); f.days.value = l.sort().join(', '); f.pick.value = ''; });
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    const days = [...new Set(f.days.value.split(/[,\s]+/).filter(Boolean))], cod = f.kind.value !== 'holiday';
     if (!days.length || days.some(d => !/^\d{4}-\d{2}-\d{2}$/.test(d) || isNaN(new Date(d + 'T00:00:00Z')) || new Date(d + 'T00:00:00Z').toISOString().slice(0, 10) !== d)) return toast('Enter real dates as YYYY-MM-DD', 'error');
-    const rows = days.map(day => ({ day, kind: f.kind.value, name: f.name.value.trim(), pool_id: f.pool.value || null, coding_suspended: f.scope.value !== 'none',
-      suspension_scope: f.scope.value === 'none' ? 'all' : f.scope.value, source: notice ? notice.source : 'Added by ' + (state.me.name || state.me.email), source_url: f.url.value.trim() || null }));
-    f.querySelector('[type=submit]').disabled = true;
-    try {
-      await withRetry('Saving', () => sb.from('job_calendar').insert(rows));
-      if (notice) await withRetry('Saving', () => sb.from('job_coding_notices').update({ status: 'applied', handled_by: state.me.id, handled_at: new Date().toISOString() }).eq('id', notice.id));
-      toast('Calendar updated', 'ok'); closeOverlay(); renderCalendar();
-    } catch { f.querySelector('[type=submit]').disabled = false; }
+    if (cod && !f.area.value) return toast('Choose the city', 'error');
+    const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+    if (notice){ if (await codHandle(notice.id, 'apply', f.area.value, days, f.scope.value, f.name.value.trim())){ closeOverlay(); if (state.view === 'fleet' && state.fleetSub === 'calendar') renderCalendar(); } else btn.disabled = false; return; }
+    const rows = days.map(day => ({ day, kind: f.kind.value, name: f.name.value.trim(), pool_id: cod ? null : f.pool.value || null, area: cod ? f.area.value : null, coding_suspended: f.scope.value !== 'none',
+      suspension_scope: f.scope.value === 'none' ? 'all' : f.scope.value, source: 'Added by ' + (state.me.name || state.me.email), source_url: f.url.value.trim() || null }));
+    try { await withRetry('Saving', () => sb.from('job_calendar').insert(rows)); toast('Calendar updated', 'ok'); closeOverlay(); renderCalendar(); } catch { btn.disabled = false; }
   });
 }
 
@@ -17212,7 +17425,7 @@ function ppicGate(){
     btn.disabled = true;
     try { const { data, error } = await sb.rpc('ppic_reply', { p_id: f.id, p_status: st, p_reply: r }); if (error) throw error;
       const i = PPIC.mine.findIndex(x => x.id === f.id); if (i >= 0) PPIC.mine[i] = data || { ...f, status: st };
-      toast('Answer sent to PPIC', 'ok'); PPIC.shownId = null; ppicGate(); if (state.view === 'ppic') loadPpic();
+      toast('Answer sent to PPIC', 'ok'); PPIC.shownId = null; ppicGate(); codGate(); if (state.view === 'ppic') loadPpic();
     } catch (er) { toast(er.message || 'Could not send', 'error'); btn.disabled = false; } };
   $('ppic-g-ok').addEventListener('click', e => send('seen', e.currentTarget));
   $('ppic-g-no').addEventListener('click', e => send('disputed', e.currentTarget));
@@ -17224,7 +17437,7 @@ const ANN_GROUPS = { office: 'Office & dispatch', drivers: 'Drivers', pickup: 'P
 function annCanPost(){ return ['admin','manager'].includes(state.me?.role); }
 function annUnread(){ return (ANN.rows || []).filter(a => !a.read_at && !a.ended); }
 function annStart(){ annStop(); annCheck(); ANN.timer = setInterval(annCheck, 3 * 60000); }
-function annStop(){ clearInterval(ANN.timer); ANN.timer = null; ANN.rows = []; annBadge(); annGate(); PPIC.mine = []; ppicGate(); }
+function annStop(){ clearInterval(ANN.timer); ANN.timer = null; ANN.rows = []; annBadge(); annGate(); PPIC.mine = []; ppicGate(); codGate(); }
 async function annCheck(){
   crCheck();
   if (!state.me) return;
@@ -17233,7 +17446,7 @@ async function annCheck(){
   try { const { data, error } = await sb.rpc('hatid_ann_mine'); if (!error) ANN.rows = data || []; } catch {}
   ANN.busy = false;
   if (ANN.again){ ANN.again = false; return annCheck(); }
-  annBadge(); annGate(); ppicCheck();
+  annBadge(); annGate(); ppicCheck().then(codCheck, codCheck);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) annCheck(); });
 function annBadge(){
@@ -17266,7 +17479,7 @@ function annGate(){
       const { data } = await withRetry('Saving that you read it', () => sb.rpc('hatid_ann_ack', { p_id: a.id }));
       const r = ANN.rows.find(x => x.id === a.id); if (r) r.read_at = data || new Date().toISOString();
       toast('Thank you — recorded that you read it', 'ok');
-      ANN.shownId = null; annBadge(); annGate(); ppicGate();
+      ANN.shownId = null; annBadge(); annGate(); ppicGate(); codGate();
     } catch { btn.disabled = false; }
   });
 }
@@ -17276,6 +17489,11 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-23-city-coding', date: '23 Dec 2026', items: [
+    { icon: '🚦', title: 'Coding advisories pop up on your screen', show: 'office',
+      text: 'When the news has a number-coding advisory for a city we deliver to, it opens on the screen of schedulers, logistics supervisors, managers and admins. Check the city, the dates and whether coding is suspended or continues, then tap Apply. One person’s answer closes it for everyone. Later (1 hour) brings it back. Try it in Practice › “A coding advisory pops up”.' },
+    { icon: '🏙', title: 'Number coding by city', show: 'office',
+      text: 'HATID now knows Metro Manila, Makati and Baguio coding separately. A one-city advisory affects only deliveries going there. Baguio stays coded on holidays. If MMDA suspends coding but Makati has not announced anything, HATID asks you to confirm before sending a coded truck to Makati. These are warnings only; the truck is not blocked. Managers can add cities or change the hours in Fleet › Holidays & coding.' }] },
   { id: '2026-12-23-noshow-today', date: '23 Dec 2026', items: [
     { icon: '📋', title: '6:30 PM no-show report: today’s result on its own', show: 'pickup',
       text: 'The Chat and email report now counts only the pick-ups scheduled for that day: how many, how many arrived, how many were not picked up. A pick-up moved to a new date during the day still counts as not picked up today, with its new date shown. Earlier missed pick-ups are in a separate list, “Not yet rescheduled, from earlier days”, and do not affect the day’s numbers. Once an SO has a new date it leaves that list and counts on the new date. The pick-up Dashboard is split the same way.' }] },
@@ -17449,7 +17667,7 @@ function wnInit(){
 }
 function wnWhenFree(){   // wait until no announcement covers the screen and nothing else is open
   if (!WN.pending || !state.me || state.preview?.sim) return;
-  const busy = !$('ann-gate')?.classList.contains('hidden') || !!$('overlay').innerHTML;
+  const busy = !$('ann-gate')?.classList.contains('hidden') || !$('cod-gate')?.classList.contains('hidden') || !!$('overlay').innerHTML;
   if (busy){ if (++WN.tries < 60) setTimeout(wnWhenFree, 5000); return; }
   openWhatsNew(WN.pending);
 }

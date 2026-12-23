@@ -15847,3 +15847,11 @@ Some clients approve the price (By BOM / By furniture type) and settle the cutti
 # OPEN — added 2026-12-23 (earlier OPEN lists still stand)
 - Rommel: set the approver per company in Settings › Approval Routing, row "Cutting list against agreed price" (blank = a Manager of that company, then a Director).
 - First real use (W320 and W322, RCW Construction, qualify): check the comparison, the Job Order and the KEYSTONE material quantities.
+
+## What was changed on 2026-12-23 (HATID: number coding by city; coding advisories pop up)
+- Table `coding_areas` (HATID project): Metro Manila `mm`, Makati, Baguio. Plate days, hours, and `holidays` = off (no coding) | on (still coded) | confirm (city announces it: HATID asks). `mm` applies to every truck of a pool that checks coding;
+  the others only to deliveries whose destination name has one of `match`. Admin/manager edit it in Fleet › Holidays & coding.
+- `job_calendar.area`: a day for one city only. ⚠ `job_is_coded` and the 10 AM start follow `mm` only; `codingSuspension(date, pool, area)` must be given the city. A city holiday does not make a special trip. Warnings never block.
+- `job_coding_notices.area / place / effect` (suspended | continues), filled by `job-calendar-watch` (source now in `supabase/functions/`). `place` with no HATID destination = "Other places", no pop-up.
+- Pop-up `#cod-gate` (`codGate`, `codCheck`, `codTodo`): admin, manager, scheduler, logistics supervisor / manager of a pool the city matters to. One decision for everyone: RPC `coding_notice_handle` (apply | note | dismiss). What's new waits for it.
+- SQL `supabase_hatid_city_coding.sql`, practice `d-coding`, test `tools/sim_hatid_city_coding.mjs`.
