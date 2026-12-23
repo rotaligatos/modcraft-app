@@ -47,6 +47,85 @@ var HEADERS = ['ID','Received At','Client Name','Company Name','Contact Number',
   'Handgrab Included','Handgrab Groove','Handgrab Installation','Handgrab By',
   'Agent Name','Attachment 1','Attachment 2','Status','Quotation Serial','Sent At','Source Company'];
 
+// ── The forms this link serves ──────────────────────────────────────────────
+// Field numbers belong to ONE form: Field4 is the company on the WCLI form and the
+// salesperson's email on the CWLI form. Each form therefore has its own map.
+// CWLI = "CWLI FULL PACKAGE RFQ" (worldclasslaminate.wufoo.com/forms/cwli-full-package-rfq).
+var CWLI_FORM_URL = 'cwli-full-package-rfq';
+var CWLI_FILE_FIELDS = ['Field212','Field213','Field216','Field215','Field214'];
+// Answers Modcraft has no column for. Only used when the WebHook is set up without
+// "Include Field and Form Structures"; with it, the database reads the titles itself.
+var CWLI_EXTRA = [['Type of Project',['Field218']],
+  ['Project Scope',['Field220','Field221','Field222']],
+  ['Project Stage',['Field320','Field321','Field322']],
+  ['Project Budget Approx',['Field7']],['Project Timeline',['Field8']],['Boards Discount',['Field5']],
+  ['Is Client Supplying Anything?',['Field523']],['Client OK to be included in Viber Group?',['Field526']]];
+
+// 'cwli' or 'wcli'. Any one of: the form's own address, ?form=cwli on the WebHook
+// address, or two questions only the CWLI form has.
+function _formOf(p) {
+  var fs = p['FormStructure'], url = '';
+  try { url = (typeof fs === 'string' ? JSON.parse(fs) : (fs || {})).Url || ''; } catch(e) {}
+  if (url) return url === CWLI_FORM_URL ? 'cwli' : 'wcli';
+  if (String(p['form'] || '').toLowerCase() === 'cwli') return 'cwli';
+  if (p['Field520'] !== undefined && p['Field523'] !== undefined) return 'cwli';
+  return 'wcli';
+}
+
+function _join(p, ids) {
+  var out = [];
+  for (var i = 0; i < ids.length; i++) { var v = String(p[ids[i]] || '').trim(); if (v) out.push(v); }
+  return out.join(', ');
+}
+
+// One submission → one order, in the names the database uses.
+function _mapOrder(p) {
+  var o = {};
+  if (_formOf(p) === 'cwli') {
+    var scope = _join(p, ['Field220','Field221','Field222']);
+    var extra = [];
+    CWLI_EXTRA.forEach(function(x) { var v = _join(p, x[1]); if (v) extra.push({ t: x[0], v: v }); });
+    // The C keeps #17 of this form apart from #17 of any other form: the number is
+    // what tells two orders apart in Modcraft.
+    o.id = p['EntryId'] ? 'C-' + p['EntryId'] : '';
+    o.client_name     = p['Field3'] || '';
+    o.contact_number  = p['Field6'] || '';
+    o.customer_email  = p['Field111'] || '';
+    o.salesman_email  = p['Field4'] || '';
+    o.request_type    = 'New';
+    o.type_of_service = /install|both/i.test(scope) ? 'Fabrication with Installation'
+                      : (/fabricat/i.test(scope) ? 'Fabrication only' : '');
+    o.board_substrate = _join(p, ['Field10','Field11','Field12','Field13']);
+    o.project_name    = p['Field1'] || '';
+    o.address         = p['Field520'] || '';
+    o.target_date     = p['Field110'] || '';
+    o.notes           = p['Field522'] || '';
+    o.wufoo_extra     = extra;
+    // By form, never by the salesperson's email: they use worldclasslaminate addresses.
+    o.source_company  = 'Cebu World Laminate, Inc.';
+    o.file_fields     = CWLI_FILE_FIELDS;
+    return o;
+  }
+  var sales = p['Field179'] || '';
+  o.id = p['EntryId'] || '';
+  o.client_name = p['Field2'] || '';       o.company_name = p['Field4'] || '';
+  o.contact_number = p['Field6'] || '';    o.customer_email = p['Field131'] || '';
+  o.salesman_email = sales;                o.request_type = p['Field156'] || '';
+  o.type_of_service = p['Field161'] || ''; o.floor = p['Field168'] || '';
+  o.board_substrate = p['Field150'] || ''; o.haspe_flow = p['Field163'] || '';
+  o.edging = p['Field123'] || '';          o.boring = p['Field124'] || '';
+  o.cutting = p['Field171'] || '';         o.lipping = p['Field177'] || '';
+  o.hg_included = p['Field153'] || '';     o.hg_groove = p['Field172'] || '';
+  o.hg_installation = p['Field175'] || ''; o.hg_by = p['Field152'] || '';
+  o.agent_name = p['Field126'] || '';
+  o.source_company = '';
+  if (sales.indexOf('worldclasslaminate') > -1) o.source_company = 'World Class Laminate, Inc.';
+  else if (sales.indexOf('modulesystems') > -1) o.source_company = 'Module Systems and Services, Inc.';
+  else if (sales.indexOf('cebuworld') > -1) o.source_company = 'Cebu World Laminate, Inc.';
+  o.file_fields = FILE_FIELDS;
+  return o;
+}
+
 function _uploadAttachment(wufooUrl, entryId, fileNum) {
   if (!wufooUrl || wufooUrl === '') return '';
   try {
@@ -69,13 +148,13 @@ function _uploadAttachment(wufooUrl, entryId, fileNum) {
 // _uploadAttachment falls back to the original Wufoo link if a fetch fails, so a
 // file is never dropped for being unreachable — it just arrives as a Wufoo link
 // instead of a Drive copy, which is still visible on the order card.
-function _collectAttachments(p, entryId) {
+function _collectAttachments(p, entryId, fields) {
   var atts = [];
-  for (var i = 0; i < FILE_FIELDS.length; i++) {
-    var src = p[FILE_FIELDS[i] + '-url'] || p[FILE_FIELDS[i]] || '';
+  for (var i = 0; i < fields.length; i++) {
+    var src = p[fields[i] + '-url'] || p[fields[i]] || '';
     if (!src) continue;
     var moved = _uploadAttachment(src, entryId, atts.length + 1);
-    if (moved) atts.push({ path: moved, name: p[FILE_FIELDS[i]] || '' });
+    if (moved) atts.push({ path: moved, name: p[fields[i]] || '' });
   }
   return atts;
 }
@@ -96,41 +175,14 @@ function _collectAttachments(p, entryId) {
 // with elevated privileges internally and sidesteps that check entirely,
 // while anon is only ever granted permission to call this one narrow
 // function — no broader table access.
-function _supaInsertOrder(fields) {
+function _supaInsertOrder(o, receivedAt, atts, p) {
   try {
-    var payload = {
-      id: fields.entryId,
-      received_at: fields.receivedAt,
-      client_name: fields.p['Field2'] || '',
-      company_name: fields.p['Field4'] || '',
-      contact_number: fields.p['Field6'] || '',
-      customer_email: fields.p['Field131'] || '',
-      salesman_email: fields.p['Field179'] || '',
-      request_type: fields.p['Field156'] || '',
-      type_of_service: fields.p['Field161'] || '',
-      floor: fields.p['Field168'] || '',
-      board_substrate: fields.p['Field150'] || '',
-      haspe_flow: fields.p['Field163'] || '',
-      edging: fields.p['Field123'] || '',
-      boring: fields.p['Field124'] || '',
-      cutting: fields.p['Field171'] || '',
-      lipping: fields.p['Field177'] || '',
-      hg_included: fields.p['Field153'] || '',
-      hg_groove: fields.p['Field172'] || '',
-      hg_installation: fields.p['Field175'] || '',
-      hg_by: fields.p['Field152'] || '',
-      agent_name: fields.p['Field126'] || '',
-      // The Sheets tab has room for two; this is where the rest live, and it is
-      // what the app's order card actually renders.
-      attachment_1: fields.att1,
-      attachment_2: fields.att2,
-      attachments:  fields.atts || [],
-      status: 'Pending',
-      quotation_serial: '',
-      sent_at: null,
-      source_company: fields.sourceCompany,
-      raw: fields.p
-    };
+    var payload = { received_at: receivedAt, status: 'Pending', quotation_serial: '', sent_at: null,
+      // The Sheets tab has room for two files; the full list is what the order card shows.
+      attachment_1: atts.length > 0 ? atts[0].path : '',
+      attachment_2: atts.length > 1 ? atts[1].path : '',
+      attachments: atts, raw: p };
+    for (var k in o) if (k !== 'file_fields') payload[k] = o[k];
     var resp = UrlFetchApp.fetch(SUPA_URL + '/rest/v1/rpc/insert_pending_order', {
       method: 'post',
       contentType: 'application/json',
@@ -159,40 +211,50 @@ function doPost(e) {
     var sheet = ss.getSheetByName(SHEET_NAME);
     if (!sheet) { sheet = ss.insertSheet(SHEET_NAME); sheet.appendRow(HEADERS); sheet.setFrozenRows(1); }
     else if (sheet.getLastRow() === 0) { sheet.appendRow(HEADERS); sheet.setFrozenRows(1); }
-    var entryId = p['EntryId'] || '';
+    var o = _mapOrder(p);
     var rawDate = p['DateCreated'] || '';
     // US Pacific, summer AND winter. A fixed -07:00 recorded every order one hour early from 1 Nov 2026.
     var dt = rawDate ? Utilities.parseDate(rawDate, 'America/Los_Angeles', 'yyyy-MM-dd HH:mm:ss') : new Date();
     var receivedAt = Utilities.formatDate(dt, 'Asia/Manila', "yyyy-MM-dd'T'HH:mm:ss") + '+08:00';
-    var salesEmail = p['Field179'] || '';
-    var sourceCompany = '';
-    if (salesEmail.indexOf('worldclasslaminate') > -1) sourceCompany = 'World Class Laminate, Inc.';
-    else if (salesEmail.indexOf('modulesystems') > -1) sourceCompany = 'Module Systems and Services, Inc.';
-    else if (salesEmail.indexOf('cebuworld') > -1) sourceCompany = 'Cebu World Laminate, Inc.';
-    // Every attached file, not the first two.
-    var atts = _collectAttachments(p, entryId);
-    // The Sheets columns and every older row still expect exactly these two.
-    var att1 = atts.length > 0 ? atts[0].path : '';
-    var att2 = atts.length > 1 ? atts[1].path : '';
-    if (atts.length > 2) {
-      Logger.log('Order ' + entryId + ': ' + atts.length + ' files (2 in Sheets, all ' + atts.length + ' in Supabase)');
+
+    // Wufoo sends the same entry again when this script is slow to answer. The row is
+    // claimed FIRST, under a lock, so a repeat finds it and adds no second row and no
+    // second copy of the files.
+    var lock = LockService.getScriptLock(), rowNo = 0, repeat = false;
+    try { lock.waitLock(20000); } catch(le) { Logger.log('Lock not free, continuing: ' + le); }
+    try {
+      if (o.id && sheet.getRange('A:A').createTextFinder(String(o.id)).matchEntireCell(true).findNext()) repeat = true;
+      else {
+        sheet.appendRow([o.id, receivedAt, o.client_name||'', o.company_name||'', o.contact_number||'',
+          o.customer_email||'', o.salesman_email||'', o.request_type||'', o.type_of_service||'', o.floor||'',
+          o.board_substrate||'', o.haspe_flow||'', o.edging||'', o.boring||'', o.cutting||'', o.lipping||'',
+          o.hg_included||'', o.hg_groove||'', o.hg_installation||'', o.hg_by||'', o.agent_name||'',
+          '', '', 'Pending', '', '', o.source_company||'',
+          // AB..AI: kind, address, project, delivery, segment, lead source, target date, notes
+          'Wufoo', o.address||'', o.project_name||'', '', '', '', o.target_date||'', o.notes||'']);
+        rowNo = sheet.getLastRow();
+        SpreadsheetApp.flush();
+      }
+    } finally { try { lock.releaseLock(); } catch(re) {} }
+
+    if (repeat) {
+      // Makes sure the order did reach the database the first time. An empty file list
+      // never replaces the list already there.
+      _supaInsertOrder(o, receivedAt, [], p);
+      return ContentService.createTextOutput(JSON.stringify({status:'ok',entry:o.id,repeat:true})).setMimeType(ContentService.MimeType.JSON);
     }
-    var row = [
-      entryId, receivedAt,
-      p['Field2']||'', p['Field4']||'', p['Field6']||'',
-      p['Field131']||'', p['Field179']||'', p['Field156']||'',
-      p['Field161']||'', p['Field168']||'', p['Field150']||'',
-      p['Field163']||'', p['Field123']||'', p['Field124']||'',
-      p['Field171']||'', p['Field177']||'', p['Field153']||'',
-      p['Field172']||'', p['Field175']||'', p['Field152']||'',
-      p['Field126']||'', att1, att2, 'Pending','','', sourceCompany
-    ];
-    sheet.appendRow(row);
+    // Every attached file, not the first two.
+    var atts = _collectAttachments(p, o.id, o.file_fields);
+    if (atts.length) {
+      sheet.getRange(rowNo, 22, 1, 2).setValues([[atts[0].path, atts.length > 1 ? atts[1].path : '']]);
+    }
+    if (atts.length > 2) {
+      Logger.log('Order ' + o.id + ': ' + atts.length + ' files (2 in Sheets, all ' + atts.length + ' in Supabase)');
+    }
     // Sheets save above already succeeded — this is additive and can never
     // undo or block it, regardless of outcome.
-    _supaInsertOrder({entryId: entryId, receivedAt: receivedAt, p: p,
-                      att1: att1, att2: att2, atts: atts, sourceCompany: sourceCompany});
-    return ContentService.createTextOutput(JSON.stringify({status:'ok',entry:entryId,files:atts.length})).setMimeType(ContentService.MimeType.JSON);
+    _supaInsertOrder(o, receivedAt, atts, p);
+    return ContentService.createTextOutput(JSON.stringify({status:'ok',entry:o.id,files:atts.length})).setMimeType(ContentService.MimeType.JSON);
   } catch(err) {
     Logger.log('ERROR: ' + err.toString());
     return ContentService.createTextOutput(JSON.stringify({status:'error',message:err.toString()})).setMimeType(ContentService.MimeType.JSON);
@@ -222,7 +284,7 @@ function testFileFields(entryId) {
     for (var k in raw) {
       if (k.slice(-4) !== '-url' || !raw[k]) continue;
       var base = k.slice(0, -4);
-      (FILE_FIELDS.indexOf(base) >= 0 ? known : unknown).push(base);
+      (_mapOrder(raw).file_fields.indexOf(base) >= 0 ? known : unknown).push(base);
     }
     Logger.log('Entry ' + raw['EntryId'] + ': ' + known.length + ' file(s) captured — ' + known.join(', '));
     if (unknown.length) {
