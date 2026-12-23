@@ -93,5 +93,9 @@ ok( /67%/.test(C.scheduled) && /2 of 3 SOs/.test(C.scheduled) && /1 expected/.te
 ok(/50%/.test(C.same_day) && /1 in queue/.test(C.same_day) && /2 missed/.test(C.same_day), 'Dashboard: same-day card 50%, 1 in queue, 2 missed');
 ok(/100%/.test(C.walkin) && d.hasType, 'Dashboard: walk-in card shown; Released today has a Type column');
 ok(d.view === 'pk-report' && d.t === 'same_day', 'Dashboard: clicking a card opens that type in the Report');
+const m = await page.evaluate(async () => { const day = localDate(), o = (id, x) => ({ id, kind: 'scheduled', company: 'WCLI', site: 'plant1', so_no: id, client_name: id, lines: [], missed_count: 1, on_time: true, ...x });
+  __db.pk_orders.push(o('TODAYMISS', { status: 'no_show', pickup_date: day, missed_last: day }), o('OLDMISS', { status: 'no_show', pickup_date: addDays(day, -4), missed_last: addDays(day, -4) }), o('REBOOKED', { status: 'open', pickup_date: day, missed_last: addDays(day, -4) }));
+  state.view = 'pk-dash'; await loadPkDash(); const uls = [...document.querySelectorAll('#pkdb-body ul.alerts')].map(u => u.textContent); return uls; });
+ok(/TODAYMISS/.test(m[0]) && !/OLDMISS|REBOOKED/.test(m[0]) && /OLDMISS/.test(m[1]) && !/TODAYMISS|REBOOKED/.test(m[1]), 'Dashboard: earlier misses with no new date are a separate list; one rebooked to today is not in it');
 ok(!errs.length, 'no page errors' + (errs.length ? ': ' + errs.join(' / ') : ''));
 await browser.close(); console.log(fails ? `\n${fails} FAILED` : '\nAll passed'); process.exit(fails ? 1 : 0);

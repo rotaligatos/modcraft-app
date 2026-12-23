@@ -15827,3 +15827,8 @@ Rommel asked for a test Job Order all the way to PMES. Run in the live database 
 - QT-X90000001 is ready in KEYSTONE if he wants to walk it. Its remarks still read length first (saved before item 3).
 - First real job with a glued board: check it closely. Warehouse issue and PMES receiving were not in the test.
 - The simplified HPL process still waits for the team to verify it.
+
+## What was changed on 2026-12-23 (HATID — 6:30 PM no-show report: today's result on its own)
+- Today = scheduled / same-day pick-ups dated today PLUS those moved to a later date during the day (before, moving the date before 6:30 PM dropped the SO from the report). Table `pk_moved`, filled by trigger `pk_orders_moved`; one definition `pk_day_result(company, day)` (ok / missed / moved).
+- An SO moved to today counts on its latest date only. "Not yet rescheduled, from earlier days" = missed before and no new date; never in the day's numbers. Those with a new date are one count line.
+- `pk_noshow_text`, `pk_noshow_html`, agents' messages, pick-up Dashboard (tile + separate list). A cancelled ticket is not counted. SQL `supabase_hatid_noshow_today_only.sql`.
