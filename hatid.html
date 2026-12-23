@@ -924,6 +924,7 @@ body.practice::after{content:'';position:fixed;inset:0;border:4px solid #f59e0b;
 #set-body [data-dirty]{outline:2px solid var(--info);outline-offset:1px}
 .pkfig{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:12px 10px;margin-top:8px}
 .pkfig .n{font-size:28px;font-weight:700;line-height:1.15;white-space:nowrap} .pkfig .n small{font-size:15px;font-weight:600}
+.pkfig.rel{grid-template-columns:repeat(auto-fit,minmax(140px,max-content));gap:14px 28px}
 .pkfig .l{font-size:13px;line-height:1.3;color:var(--muted)}
 </style>
 <script src="./holiday-theme.js"></script>
@@ -9506,6 +9507,31 @@ function pkContents(o, taken){
 }
 const pkHasLbl = h => [h.slab && 'Slab', h.mssi && 'MSSI service', h.cwli && 'CWLI service'].filter(Boolean).join(' + ') || null;
 
+/* What was released, by kind of item (Rommel 2026-12-23): sheets, meters, slabs, pieces, kg. Read from the quantities Logistics
+   recorded at release (pk_visit_orders.taken). Services, delivery charges, fees and discounts are not items and are left out.
+   Edgeband sold per roll is turned into meters by the roll length in its unit ("rolls (200m)"). Anything unrecognised is "Other", never dropped. */
+const PK_ITEM_KINDS = [['board', 'Boards', 'sheets'], ['hpl', 'HPL / compact laminate', 'sheets'], ['eb', 'Edgeband', 'm'], ['slab', 'Solid surface / quartz', 'slabs'],
+  ['hw', 'Hardware', 'pcs'], ['screw', 'Screws', 'pcs'], ['glue', 'Adhesive', 'kg'], ['other', 'Other items', '']];
+function pkItemKind(desc, unit){
+  const d = String(desc || ''), u = String(unit || '').trim().toLowerCase(), pc = /^(pc|pcs|piece|pieces|sheet|sheets|set|sets|units?|pairs?)?$/.test(u);
+  if (/\bslabs?\b/i.test(d) || /^slabs?$/.test(u)) return ['slab', 1];
+  if (/adhesive|contact cement|\bglue\b/i.test(d)) return /^kgs?$/.test(u) ? ['glue', 1] : ['other', 1];
+  if (/edge\s*band/i.test(d)){ const r = u.match(/roll.*?(\d+(?:\.\d+)?)\s*m/); return r ? ['eb', Number(r[1])] : /^(m|lm|mtrs?|meters?|metres?)$/.test(u) ? ['eb', 1] : ['other', 1]; }
+  if (MATW_SKIP.test(d) || pkIsCharge({ desc: d }) || /\b(charges?|fees?|discounts?)\b/i.test(d)) return null;
+  if (/screw/i.test(d) && !/hinge|cover|w\/\s*screw|and screw/i.test(d)) return ['screw', 1];
+  if (pc && /\bhpl\b|compact laminate|phenolic/i.test(d)) return ['hpl', 1];
+  if (pc && /plywood|\bmdf\b|\bpb\b|\bhdf\b|particle\s*board|melamine|marine|versaboard|raw board/i.test(d)) return ['board', 1];
+  if (pc && /hinge|bracket|minifix|cam fitting|plinth|handgrab|handle|knob|guide|slide|drawer lock|\block\b|shelf support|gas spring|cap\b|channel|holder|accessor|dowel|catch|caster|leg\b|\brod\b/i.test(d)) return ['hw', 1];
+  return ['other', 1];
+}
+// totals per kind for released visits; oBy = the visits' orders with their lines
+function pkItemTotals(visits, oBy){
+  const T = {}; visits.forEach(v => (v.pk_visit_orders || []).forEach(x => { const ls = oBy[x.order_id]?.lines || [];
+    (x.taken || []).forEach(t => { const q = Number(t.qty); if (!(q > 0)) return; const l = ls.find((r, n) => Number(r.i ?? n) === Number(t.i)); if (!l) return;
+      const k = pkItemKind(l.desc, l.unit); if (k) T[k[0]] = (T[k[0]] || 0) + q * k[1]; }); }));
+  return T;
+}
+
 /* ---------- Promptness report ---------- */
 async function loadPkReport(){
   if (!$('pkr-from').value){ $('pkr-from').value = localDate().slice(0, 8) + '01'; $('pkr-to').value = localDate(); }
@@ -9673,7 +9699,7 @@ async function loadPkDash(){
   let visits = [], orders = [];
   try {
     [{ data: visits }, { data: orders }] = await Promise.all([
-      withRetry('Loading today', () => F(sb.from('pk_visits').select('*, pk_visit_orders(order_id, sales, counted)').eq('queue_day', day).eq('is_test', false)).order('arrived_at')),
+      withRetry('Loading today', () => F(sb.from('pk_visits').select('*, pk_visit_orders(order_id, sales, counted, taken)').eq('queue_day', day).eq('is_test', false)).order('arrived_at')),
       withRetry('Loading tickets', () => F(sb.from('pk_orders').select('*').in('status', ['open','in_queue','balance','no_show']).lte('pickup_date', day))),
     ]);
   } catch { $('pkdb-body').innerHTML = '<div class="card empty">Could not load the dashboard.</div>'; return; }
@@ -9681,7 +9707,7 @@ async function loadPkDash(){
   visits = (visits || []).filter(v => v.status !== 'cancelled'); orders = orders || [];
   // SO numbers for today's released visits (their orders may be done, so not in the list above)
   const need = [...new Set(visits.flatMap(v => (v.pk_visit_orders || []).map(x => x.order_id)))].filter(id => !orders.some(o => o.id === id));
-  let more = []; if (need.length){ try { ({ data: more } = await sb.from('pk_orders').select('id, so_no, client_name, kind').in('id', need.slice(0, 300))); } catch {} }
+  let more = []; if (need.length){ try { ({ data: more } = await sb.from('pk_orders').select('id, so_no, client_name, kind, lines').in('id', need.slice(0, 300))); } catch {} }
   const oBy = Object.fromEntries([...orders, ...(more || [])].map(o => [o.id, o]));
   state.pkVisits = visits; state.pkOrders = orders;
   const live = visits.filter(v => v.status !== 'done'), done = visits.filter(v => v.status === 'done');
@@ -9716,6 +9742,11 @@ async function loadPkDash(){
       avg: mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null,
       courier: dv.filter(v => v.courier).length, missed: orders.filter(o => o.status === 'no_show' && o.pickup_date === day && isO(o)).length }; });
   const fig = (n, lbl, c = '') => `<div><div class="n"${c ? ` style="color:var(--${c})"` : ''}>${n}</div> <div class="l">${lbl.replace('<br>', ' <br>')}</div></div>`;
+  const rel = pkItemTotals(done, oBy);   // the five main kinds always show; the rest only when something went out
+  const relFigs = PK_ITEM_KINDS.filter(([k]) => ['board', 'hpl', 'eb', 'slab', 'hw'].includes(k) || rel[k] > 0)
+    .map(([k, l, u]) => fig(`${fmtN1(rel[k] || 0).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${u ? `<small> ${u}</small>` : ''}`, esc(l), rel[k] ? '' : 'muted')).join('');
+  const relCard = `<div class="card pad" id="pkdb-released" style="margin-bottom:14px"><div class="chart-h" style="margin:0"><div><h3 style="margin:0">Released today</h3><div class="ft">quantities Logistics recorded at release · services and delivery charges not counted</div></div></div>
+    <div class="pkfig rel">${canSeeCosts() ? `<div${go('pk-report')}><div class="n">${peso(sales)}</div> <div class="l">Pick-up sales</div></div>` : ''}${relFigs}</div></div>`;
   const kindCard = `<div class="card pad" style="margin-bottom:14px"><div class="chart-h" style="margin:0"><div><h3 style="margin:0">Overall, scheduled and same-day — today</h3><div class="ft">each type timed on its own · courier riders count under their ticket's type</div></div></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:10px;margin-top:10px">${byKind.map(c => `<div class="card pad" style="box-shadow:none;border:1px solid var(--line)${c.k ? '' : ';background:var(--surface-2)'}" data-pkdb-type="${c.k}" title="Open the ${esc(c.k ? c.label : 'all pick-ups')} report" role="button" tabindex="0">
       <b style="font-size:16px">${esc(c.label)}</b>
@@ -9766,8 +9797,8 @@ async function loadPkDash(){
       ${tile('Not yet rescheduled', missed.length, 'missed on earlier days, not in today’s numbers', missed.length ? 'warn' : '', 'pk-tickets')}
       ${onHold.length ? tile('Waiting: at Steintek / component inspection', onHold.length, 'clock stopped, SO still open', 'warn', pkTabOk('pk-lg') ? 'pk-lg' : 'pk-tickets') : ''}
       ${tile('Balances open', balances.length, 'partly picked up', '', 'pk-tickets')}
-      ${canSeeCosts() ? tile('Pick-up sales today', peso(sales), 'released today', '', 'pk-report') : ''}
     </div>
+    ${relCard}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;align-items:start;margin-bottom:14px">
       <div class="card pad viz"><div class="chart-h"><div><h3>Arrivals and releases by hour</h3><div class="ft">clients today</div></div>${legendHtml([['Arrived', 's1'], ['Released', 's2']])}</div>
         <div class="chart" id="pkdb-c-hour"></div></div>
@@ -17510,6 +17541,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-23-released-items', date: '23 Dec 2026', items: [
+    { icon: '📦', title: 'What was released today', show: 'pickup',
+      text: 'The Pick-up Dashboard now shows how much went out today: boards, HPL, edgeband in meters, solid surface and quartz slabs, hardware, screws and adhesive. It adds up the quantities Logistics typed at release.' }] },
   { id: '2026-12-23-city-coding', date: '23 Dec 2026', items: [
     { icon: '🚦', title: 'Coding advisories pop up on your screen', show: 'office',
       text: 'When the news has a number-coding advisory for a city we deliver to, it opens on the screen of schedulers, logistics supervisors, managers and admins. Check the city, the dates and whether coding is suspended or continues, then tap Apply. One person’s answer closes it for everyone. Later (1 hour) brings it back. Try it in Practice › “A coding advisory pops up”.' },
