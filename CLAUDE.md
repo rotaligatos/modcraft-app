@@ -15856,3 +15856,4 @@ Some clients approve the price (By BOM / By furniture type) and settle the cutti
 - Pop-up `#cod-gate` (`codGate`, `codCheck`, `codTodo`): admin, manager, scheduler, logistics supervisor / manager of a pool the city matters to. One decision for everyone: RPC `coding_notice_handle` (apply | note | dismiss). What's new waits for it.
 - SQL `supabase_hatid_city_coding.sql`, practice `d-coding`, test `tools/sim_hatid_city_coding.mjs`.
 - **2026-12-23 — HATID count charts use whole-number lines** (`countTicks`, `columnChart(..., { count: true })` = lines + number on each bar; `'axis'` = lines only). The old middle line was half the top value rounded, so 2.5 read "3". Use it for any new chart of counts.
+- **2026-12-23 — Pick-up Dashboard:** in "Overall, scheduled and same-day", every figure is as big as the percentage (`.pkfig`, `fig()`). Long amounts in any KPI box stay on one line and shrink to fit (`kpiVal`, `.val.fit`).
