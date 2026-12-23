@@ -4381,6 +4381,12 @@ const PROFILES = {
         }, { comp: { layers: [[18, 500, 400], [25, 500, 400]], cutNet: 10.72, asm: 3.52, ebThick: true, ebNet: 3.52, part: [490, 390, 500, 400], route: 'CUT>GLU>GCR>TRM>EBB' },
              whole: { cutNet: 14.4, asm: 7.32, boards: [1, 1], route: 'TRM>ASM>QC' }, noBuildFlag: true, uncut: 'ASM>QC>PACK' });
       if (typeof window._joAsmBoards === 'function')
+        if (typeof window._orderClockFrom === 'function') check('CWLI order: response time starts at the endorsement, and it is not counted late before that; WCLI unchanged', () => {
+          const w = window, C = 'Cebu World Laminate, Inc.', W = 'World Class Laminate, Inc.', b = { kind: 'Wufoo', status: 'Pending', receivedAt: '2026-12-01T09:00:00+08:00', pauseHistory: [] };
+          const m = (o, to) => w._orderElapsedWorkingMinutes(Object.assign({}, b, o), to), T = '2026-12-02T12:00:00+08:00', E = '2026-12-02T10:00:00+08:00';
+          return [m({ id: 'C-1', sourceCompany: C }, T), m({ id: 'C-1', sourceCompany: C, endorsedAt: E }, T), m({ id: '1', sourceCompany: W }, T) > 300, w._orderUnendorsed(Object.assign({ id: 'C-1', sourceCompany: C }, b)),
+            w._orderUnendorsed(Object.assign({ id: '1', sourceCompany: W }, b)), w._orderUnendorsed(Object.assign({}, b, { id: 'M', kind: 'Cutting List', sourceCompany: C }))];
+        }, [null, 120, true, true, false, false]);
         if (typeof window._orderLogoKey === 'function') check('Orders: the logo follows the company; a WCLI form order with no company still shows WCLI', () => {
           const k = o => window._orderLogoKey(o), C = 'Cebu World Laminate, Inc.';
           return [k({ id: 'C-20', sourceCompany: C }), k({ id: 'C-21', sourceCompany: '' }), k({ id: '9140', sourceCompany: '' }), k({ id: '9150', sourceCompany: 'World Class Laminate, Inc.' }),

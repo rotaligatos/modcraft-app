@@ -5992,15 +5992,16 @@ function _pinGenSalt() {
 // because a signatory can now be any active user.
 function _mergeLamiFlags(){
   if(typeof supaReady!=='function'||!supaReady()) return;
-  supa.from('users').select('email,lami_enabled,can_add_skus').then(function(r){
+  supa.from('users').select('email,lami_enabled,can_add_skus,can_endorse_orders').then(function(r){
     if(!r||r.error||!r.data) return;
-    var by={}, sk={};
-    r.data.forEach(function(x){ var k=String(x.email||'').trim().toLowerCase(); by[k]=!!x.lami_enabled; sk[k]=!!x.can_add_skus; });
+    var by={}, sk={}, en={};
+    r.data.forEach(function(x){ var k=String(x.email||'').trim().toLowerCase(); en[k]=!!x.can_endorse_orders; by[k]=!!x.lami_enabled; sk[k]=!!x.can_add_skus; });
     var changed=false;
     sheetUsers.forEach(function(u){
       var k=String(u.email||'').trim().toLowerCase(), v=by[k];
       if(v!==undefined&&u.lamiEnabled!==v){ u.lamiEnabled=v; changed=true; }
       if(sk[k]!==undefined&&u.canAddSkus!==sk[k]){ u.canAddSkus=sk[k]; changed=true; }
+      if(en[k]!==undefined&&!!u.canEndorseOrders!==en[k]){ u.canEndorseOrders=en[k]; changed=true; }
     });
     if(changed) renderUsers();
   });
@@ -16819,7 +16820,7 @@ function _teamStats(opt){
     var mins=(typeof _orderElapsedWorkingMinutes==='function')
       ? _orderElapsedWorkingMinutes(o,o.sentAt)
       : (new Date(o.sentAt)-new Date(o.receivedAt))/60000;
-    if(mins>=0){ byUser[key].respMins.push(mins); byUser[key].answered++; }
+    if(mins!==null&&mins>=0){ byUser[key].respMins.push(mins); byUser[key].answered++; }
   });
   // Jobs that arrived without an order — a walk-in, or an emailed order (CWLI does
   // not use Wufoo at all). The encoder starts that clock on the quotation form; it
@@ -16991,8 +16992,8 @@ function _dashUpdateKPIs(){
   filtered.forEach(function(e){
     if(e.sourceOrder&&orderMap[e.sourceOrder]){
       var o=orderMap[e.sourceOrder];
-      if(o.status==='Done'&&o.sentAt&&o.receivedAt){
-        var d1=new Date(o.receivedAt),d2=new Date(o.sentAt);
+      if(o.status==='Done'&&o.sentAt&&_orderClockFrom(o)){
+        var d1=new Date(_orderClockFrom(o)),d2=new Date(o.sentAt);
         if(!isNaN(d1)&&!isNaN(d2)&&d2>d1) respTimes.push((d2-d1)/3600000);
       }
       // still-running Wufoo entries handled in next block
@@ -17004,9 +17005,9 @@ function _dashUpdateKPIs(){
   });
   // Still-running Wufoo orders (Pending / In Progress) — clock is still ticking
   (pendingOrders||[]).forEach(function(o){
-    if(o.status==='Done'||!o.receivedAt) return;
+    if(o.status==='Done'||!_orderClockFrom(o)) return;
     if(!_dashOrderInScope(o)) return;
-    var d1=new Date(o.receivedAt);
+    var d1=new Date(_orderClockFrom(o));
     if(!isNaN(d1)&&d1<now) respTimes.push((now-d1)/3600000);
   });
   var avgResp=respTimes.length?respTimes.reduce(function(s,v){return s+v;},0)/respTimes.length:null;
@@ -17187,9 +17188,10 @@ function _orderPauseState(o){
 // about pausing — none of those callers need to change their own logic, only which function they
 // call. A window that is still open (not yet resumed) is excluded up to `toIso` itself.
 function _orderElapsedWorkingMinutes(o,toIso){
-  if(!o||!o.receivedAt||!toIso) return null;
+  var from=_orderClockFrom(o);                     // CWLI orders: from the endorsement
+  if(!from||!toIso) return null;
   var co=o.sourceCompany||(typeof currentUserCompany!=='undefined'?currentUserCompany:'');
-  var total=calcWorkingMinutes(o.receivedAt,toIso,co);
+  var total=calcWorkingMinutes(from,toIso,co);
   if(total===null) return null;
   var h=(o.pauseHistory||[]).filter(function(e){return e&&e.status==='approved'&&e.approvedAt;});
   for(var i=0;i<h.length;i++){
@@ -17230,6 +17232,7 @@ var _opauseCtx={orderId:''};
 function openOrderPauseRequest(orderId){
   var o=null; for(var i=0;i<pendingOrders.length;i++) if(pendingOrders[i].id===orderId){o=pendingOrders[i];break;}
   if(!o){ showToast('Order not found.'); return; }
+  if(_orderEndorseBlock(o)) return;
   var st=_orderPauseState(o);
   if(st.paused){ showToast('This order is already paused.'); return; }
   if(st.pending){ showToast('A pause request for this order is already pending.'); return; }
@@ -17606,6 +17609,7 @@ function _renderOrderQueueCard(teamCo, allQuots, useDashScope){
     // A site visit is a request to ATTEND, not a quotation turnaround. It is still
     // part of the queue above; it is simply never measured against the SLA.
     if(!(ORDER_KINDS[orderKind(o)]||{}).sla){ exempt++; return; }
+    if(_orderUnendorsed(o)){ exempt++; return; }      // CWLI, not endorsed yet: the clock has not started
     if(!o.receivedAt){ noTime++; return; }
 
     if(st==='Done'){
@@ -20241,8 +20245,8 @@ function _reportAvgResponseHours(){
   all.forEach(function(e){
     if(e.sourceOrder&&orderMap[e.sourceOrder]){
       var o=orderMap[e.sourceOrder];
-      if(o.status==='Done'&&o.sentAt&&o.receivedAt){
-        var d1=new Date(o.receivedAt),d2=new Date(o.sentAt);
+      if(o.status==='Done'&&o.sentAt&&_orderClockFrom(o)){
+        var d1=new Date(_orderClockFrom(o)),d2=new Date(o.sentAt);
         if(!isNaN(d1)&&!isNaN(d2)&&d2>d1) respTimes.push((d2-d1)/3600000);
       }
     } else if(!e.sourceOrder&&e.initLockedAt&&e.created){
@@ -22682,7 +22686,7 @@ function orderChannelLabel(o){ return orderChannel(o)==='web'?'Website':'Wufoo';
 //   valid state — orders accumulate over time (historical ones stay with
 //   status Done), so a real account essentially never has zero rows once
 //   backfilled. —
-var PENDING_ORDER_COLS='id,received_at,client_name,company_name,contact_number,customer_email,salesman_email,request_type,type_of_service,floor,board_substrate,haspe_flow,edging,boring,cutting,lipping,hg_included,hg_groove,hg_installation,hg_by,agent_name,attachment_1,attachment_2,status,quotation_serial,sent_at,source_company,created_at,updated_at,order_kind,address,project_name,delivery,segment,lead_source,target_date,notes,attachments,pause_history,handled_by,handled_by_email,handled_at,assigned_to,assigned_to_email,assigned_by,assigned_by_email,assigned_at,is_test,wufoo_extra';
+var PENDING_ORDER_COLS='id,received_at,client_name,company_name,contact_number,customer_email,salesman_email,request_type,type_of_service,floor,board_substrate,haspe_flow,edging,boring,cutting,lipping,hg_included,hg_groove,hg_installation,hg_by,agent_name,attachment_1,attachment_2,status,quotation_serial,sent_at,source_company,created_at,updated_at,order_kind,address,project_name,delivery,segment,lead_source,target_date,notes,attachments,pause_history,handled_by,handled_by_email,handled_at,assigned_to,assigned_to_email,assigned_by,assigned_by_email,assigned_at,endorsed_at,endorsed_by,endorsed_by_email,endorsed_to,endorsed_to_email,endorse_note,is_test,wufoo_extra';
 function supaGetPendingOrders(){
   if(!supaReady()) return Promise.resolve(null);
   try{
@@ -22772,6 +22776,7 @@ function gLoadPendingOrders(cb) {
           pauseHistory: Array.isArray(r.pause_history)?r.pause_history:[],
           handledBy:  r.handled_by||'', handledByEmail: r.handled_by_email||'', handledAt: r.handled_at||'',
           assignedTo: r.assigned_to||'', assignedToEmail: r.assigned_to_email||'', assignedBy: r.assigned_by||'', assignedByEmail: r.assigned_by_email||'', assignedAt: r.assigned_at||'',
+          endorsedAt: r.endorsed_at||'', endorsedBy: r.endorsed_by||'', endorsedByEmail: r.endorsed_by_email||'', endorsedTo: r.endorsed_to||'', endorsedToEmail: r.endorsed_to_email||'', endorseNote: r.endorse_note||'',
           isTest:     r.is_test===true,
           wufooExtra: _wufooExtraList(r.wufoo_extra),
           _row: null, // no Sheets row for a Supabase-sourced order — see _setOrderStatus, already handles this correctly
@@ -22920,7 +22925,8 @@ function supaMigrateOrders(){
 function _updateOrdersBadge(){
   if(window._TRN&&typeof _trnMergePracticeOrders==='function') _trnMergePracticeOrders();
   // live work only — Completed/Cancelled/Archived are not waiting on anyone
-  var cnt=pendingOrders.filter(function(o){return o.status==='Pending'||o.status==='In Progress';}).length;
+  // A CWLI order waiting for endorsement counts only for the people who can endorse it.
+  var cnt=pendingOrders.filter(function(o){return (o.status==='Pending'||o.status==='In Progress')&&(!_orderUnendorsed(o)||_canEndorseOrders());}).length;
   var b=el('orders-badge');
   if(b){b.textContent=cnt;b.style.display=cnt>0?'inline':'none';}
 }
@@ -23436,6 +23442,10 @@ function _loadMyOrderAssign(tries){
   tries=tries||0;
   if(window._TRN) return;
   if(typeof supaReady!=='function'||!supaReady()){ if(tries<20) setTimeout(function(){ _loadMyOrderAssign(tries+1); },3000); return; }
+  supa.rpc('order_can_endorse').then(function(r){
+    var on=!!(r&&!r.error&&r.data===true);
+    if(on!==myOrderEndorse){ myOrderEndorse=on; _updateOrdersBadge(); try{ if(el('page-orders')&&el('page-orders').classList.contains('active')) renderOrders(); }catch(e){} }
+  });
   supa.rpc('order_can_assign').then(function(r){
     var on=!!(r&&!r.error&&r.data===true);
     if(on!==myOrderAssign){ myOrderAssign=on; try{ if(el('page-orders')&&el('page-orders').classList.contains('active')) renderOrders(); }catch(e){} }
@@ -23470,6 +23480,7 @@ function _orderAssignees(){
 function openOrderAssign(orderId){
   if(!_canAssignOrders()){ showToast('You are not allowed to assign orders.'); return; }
   var o=pendingOrders.filter(function(x){ return x.id===orderId; })[0]; if(!o){ showToast('Order not found.'); return; }
+  if(_orderEndorseBlock(o)) return;
   _orderAssignOverlay();
   el('oa-title').textContent='Assign order #'+o.id;
   var cur=String(o.assignedToEmail||'').toLowerCase();
@@ -23520,6 +23531,98 @@ function _orderAssignDo(orderId,clear){
   supa.rpc('order_assign',{p_order_id:String(o.id),p_to_email:to,p_to_name:toName}).then(function(r){
     if(r&&r.error){ showToast('Could not assign: '+(r.error.message||r.error)); return; }
     apply(r&&r.data);
+  });
+}
+// ── CWLI orders: endorsed to WCLI before anybody works on them (Rommel, 2026-12-23) ──
+// A new order from the CWLI form waits for the CWLI manager (users.can_endorse_orders, their active
+// delegate, or an Admin/Director), who endorses it to a PPIC staff or manager of MSSI or WCLI. Until then
+// nobody can assign, export or pause it, and the response time has not started. The database holds the same
+// rule (order_endorse, pending_orders_endorse_guard).
+var myOrderEndorse=false;
+function _canEndorseOrders(){ return !!window._TRN||currentRole==='Director'||currentRole==='Admin'||myOrderEndorse; }
+function _orderNeedsEndorse(o){ return !!o&&orderKind(o)==='Wufoo'&&_orderCompanyKey(o)==='C'; }
+function _orderUnendorsed(o){ return _orderNeedsEndorse(o)&&!o.endorsedAt&&o.status!=='Cancelled'&&o.status!=='Archived'; }
+// When the response time starts: received, or for a CWLI order the endorsement ('' = not started).
+function _orderClockFrom(o){ return _orderNeedsEndorse(o)?(o.endorsedAt||''):((o&&o.receivedAt)||''); }
+function _orderEndorseBlock(o){
+  if(!_orderUnendorsed(o)) return false;
+  showToast(!window._TRN&&o._row&&(typeof supaReady!=='function'||!supaReady())
+    ?'Connect the fast database first (Settings → Company & DB). CWLI endorsements are kept there.'
+    :'Order #'+o.id+' is waiting for the CWLI manager to endorse it to WCLI.');
+  return true;
+}
+function _orderEndorseHtml(o){
+  if(!_orderNeedsEndorse(o)) return '';
+  if(!o.endorsedAt) return _orderUnendorsed(o)?'<span class="pill pill-coral" title="The CWLI manager checks this order and endorses it to WCLI. The response time starts then."><i class="ti ti-hourglass" style="font-size:11px"></i> For CWLI endorsement</span>':'';
+  var can=_canEndorseOrders()&&o.status==='Pending'&&!o.handledBy&&!o.assignedTo;
+  return '<span class="pill pill-teal" title="Endorsed by '+escHtml(o.endorsedBy||'?')+' '+escHtml(fmtDT(o.endorsedAt))+'">'+_avatarHtml(o.endorsedToEmail||o.endorsedTo,16)+' Endorsed to '+escHtml(_dispName(o.endorsedToEmail||o.endorsedTo))+'</span>'
+    +(can?'<button class="btn" onclick="openOrderEndorse(\''+escHtml(o.id)+'\')" style="font-size:11px;padding:2px 9px">Change</button>':'');
+}
+function _orderEndorseNoteHtml(o){
+  if(!_orderNeedsEndorse(o)||!o.endorsedAt) return '';
+  var m=calcWorkingMinutes(o.receivedAt,o.endorsedAt,o.sourceCompany);
+  return '<div style="grid-column:1/-1"><span style="color:var(--text2)">Endorsed by '+escHtml(o.endorsedBy||'?')+' · '+escHtml(fmtDT(o.endorsedAt))+(m!==null?' · '+fmtWorkMins(m)+' after it was received':'')
+    +(o.endorseNote?': </span>'+escHtml(o.endorseNote):'</span>')+'</div>';
+}
+function _orderEndorsePeople(){
+  if(!window._TRN) return supa.rpc('order_endorse_people').then(function(r){ if(r.error) throw r.error; return r.data||[]; });
+  var l=(sheetUsers||[]).filter(function(u){ return u.active!==false&&(u.pos==='Manager'||u.canAssignOrders); }).map(function(u){ return {email:String(u.email||'').trim().toLowerCase(),name:u.name||u.email,role:u.pos,company:u.company||''}; });
+  if(!l.length) l=[{email:'ppic@training.local',name:'Training PPIC',role:'Staff',company:'Module System and Services, Inc.'}];
+  return Promise.resolve(l);
+}
+function openOrderEndorse(orderId){
+  if(!_canEndorseOrders()){ showToast('Only the CWLI manager can endorse this order.'); return; }
+  var o=pendingOrders.filter(function(x){ return x.id===orderId; })[0]; if(!o){ showToast('Order not found.'); return; }
+  if(!window._TRN&&(typeof supaReady!=='function'||!supaReady())){ showToast('Connect the fast database first (Settings → Company & DB).'); return; }
+  _orderAssignOverlay();
+  el('oa-title').textContent='Endorse order #'+o.id+' to WCLI';
+  el('oa-body').innerHTML='<div style="font-size:13px;margin-bottom:10px"><b>'+escHtml(o.clientName||'')+'</b>'+(o.projectName?' · '+escHtml(o.projectName):'')+'</div>'
+    +'<label class="fld">Endorse to (PPIC staff or manager)</label><select id="oe-person" style="height:36px;width:100%"><option value="">Loading…</option></select>'
+    +'<label class="fld" style="margin-top:10px">Note (optional)</label><textarea id="oe-note" rows="3" style="width:100%" placeholder="Anything WCLI should know">'+escHtml(o.endorseNote||'')+'</textarea>'
+    +'<div id="oe-help" style="font-size:11px;color:var(--text2);margin-top:6px">They get a message, then assign it to whoever will do the quotation. The response time starts now, not when the client sent it.</div>';
+  el('oa-foot').innerHTML='<button class="btn" onclick="closeModal(\'ov-order-assign\')">Cancel</button>'
+    +'<button class="btn btn-primary" id="oe-go" onclick="_orderEndorseDo(\''+escHtml(o.id)+'\')"><i class="ti ti-check"></i> Endorse</button>';
+  openModal('ov-order-assign');
+  _orderEndorsePeople().then(function(l){
+    var s=el('oe-person'); if(!s) return; var cur=String(o.endorsedToEmail||'').toLowerCase();
+    s.innerHTML='<option value="">— Choose a person —</option>'+l.map(function(p){ return '<option value="'+escHtml(p.email)+'"'+(p.email===cur?' selected':'')+'>'+escHtml(p.name)+' — '+escHtml(p.role==='Manager'?'Manager':'PPIC')+(p.company?', '+escHtml(coShow(p.company)):'')+'</option>'; }).join('');
+    if(!l.length) el('oe-help').innerHTML='<b style="color:var(--pill-coral)">Nobody to endorse to.</b> In Settings → Users, a PPIC staff needs “Can assign orders”, and they or an MSSI / WCLI manager need CWLI under Additional company access.';
+  }).catch(function(e){ showToast('Could not load the list: '+((e&&e.message)||e)); });
+}
+function _orderEndorseDo(orderId){
+  var o=pendingOrders.filter(function(x){ return x.id===orderId; })[0], sel=el('oe-person'); if(!o||!sel) return;
+  var to=sel.value, note=String((el('oe-note')||{}).value||'').trim();
+  if(!to){ showToast('Choose a person first.'); return; }
+  var toName=sel.options[sel.selectedIndex].text.split(' — ')[0], btn=el('oe-go'); if(btn) btn.disabled=true;
+  var me=(gUser&&(gUser.name||gUser.email))||'', first=!o.endorsedAt;
+  var done=function(d){
+    o.endorsedAt=o.endorsedAt||(d&&d.at)||new Date().toISOString(); o.endorsedBy=(d&&d.by)||me; o.endorsedByEmail=String((gUser&&gUser.email)||'').toLowerCase();
+    o.endorsedTo=toName; o.endorsedToEmail=to; o.endorseNote=note;
+    try{ _trnSavePracticeOrder(o); }catch(e){}
+    logActivity('Order #'+o.id+(first?' endorsed to ':' endorsement changed to ')+toName+' by '+o.endorsedBy+(note?'. Note: '+note:'')+'.','');
+    if(!window._TRN&&to!==o.endorsedByEmail){
+      try{ gSendMessage(to,toName,o.endorsedBy+' endorsed CWLI Order #'+o.id+' to you — '+(o.clientName||'')+(o.projectName?' · '+o.projectName:'')+(note?'. Note: '+note:'')+'. Open Orders and assign it to whoever will do the quotation.','normal'); }catch(e){}
+    }
+    closeModal('ov-order-assign'); showToast('Order #'+o.id+' endorsed to '+toName+'.');
+    _updateOrdersBadge(); renderOrders();
+  };
+  if(window._TRN){ done(null); return; }
+  supa.rpc('order_endorse',{p_order_id:String(o.id),p_to_email:to,p_note:note}).then(function(r){
+    if(r&&r.error){ if(btn) btn.disabled=false; showToast('Could not endorse: '+(r.error.message||r.error)); return; }
+    done(r&&r.data);
+  }).catch(function(e){ if(btn) btn.disabled=false; showToast('Could not endorse: '+((e&&e.message)||e)); });
+}
+// "Can endorse CWLI orders" (Settings → Users), Admin / Director only.
+function _setCanEndorseOrders(i,on){
+  var u=sheetUsers[i]; if(!u) return;
+  var put=function(){ var cb=el('u'+i+'oendorse'); if(cb) cb.checked=!!u.canEndorseOrders; };
+  if(currentRole!=='Admin'&&currentRole!=='Director'){ showToast('Only a Director or Admin can change this.'); put(); return; }
+  if(typeof supaReady!=='function'||!supaReady()){ showToast('Connect the fast database first (Settings → Company & DB).'); put(); return; }
+  supa.rpc('order_set_endorser',{p_email:(u.email||'').trim(),p_on:!!on}).then(function(r){
+    if((r&&r.error)||(r&&r.data===false)){ showToast('Could not save that'+(r.error?': '+(r.error.message||r.error):' — save the user first')+'.'); put(); return; }
+    u.canEndorseOrders=!!on;
+    logActivity('Endorsing CWLI orders '+(on?'allowed':'removed')+' for '+(u.name||u.email)+'.','');
+    showToast((u.name||u.email)+(on?' can now endorse CWLI orders.':' can no longer endorse CWLI orders.'));
   });
 }
 // Granted in Settings → Users ("Can assign orders to colleagues"), stored in users.can_assign_orders.
@@ -23823,7 +23926,8 @@ function renderOrders(){
     // Paused counts as no-clock too -- the SLA number itself already excludes the paused window
     // via _orderElapsedWorkingMinutes, but the coloured "nearing/overdue" urgency reads oddly on a
     // job that is, right now, not the team's to answer.
-    var _noClock=(_finished&&!o.sentAt)||!_onSla||_pst.paused;
+    var _unend=_orderUnendorsed(o);
+    var _noClock=(_finished&&!o.sentAt)||!_onSla||_pst.paused||_unend;
     var elapsed=_finished?_orderElapsedWorkingMinutes(o,o.sentAt||o.receivedAt):_orderElapsedWorkingMinutes(o,now);
     var slaHours=ordersSlaSettings.defaultHours;
     var slaMins=slaHours*60;
@@ -23918,17 +24022,17 @@ function renderOrders(){
       +'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'
       +_orderLogoHtml(o)
       +'<span style="font-weight:600;font-size:13px;color:var(--navy)">'+(o.id?'#'+o.id:'–')+'</span>'
-      +statusBadge+kindBadge+reqBadge+pauseBadge
+      +statusBadge+kindBadge+reqBadge+pauseBadge+_orderEndorseHtml(o)
       +(function(){ var hb=_orderHandler(o); var _hk=_orderHandlerKey(o), _hg=_handlerGroups().groups[_hk]; var _hn=(_hg&&_hg.name)||hb; var _hid=(o.handledByEmail&&_handlerOwnsEmail(_hn,o.handledByEmail))?o.handledByEmail:_hn; return hb
         ? '<span class="pill pill-navy" title="'+(o.handledBy?'Picked up'+(o.handledAt?' '+fmtDT(o.handledAt):''):'Prepared the linked quotation')+'">'+_avatarHtml(_hid,16)+' '+escHtml(_hid===_hn?_hn:_dispName(_hid))+'</span>'
-        : (o.status==='Pending'?'<span class="pill pill-muted"><i class="ti ti-user-question" style="font-size:11px"></i> Not picked up</span>':''); })()
+        : (o.status==='Pending'&&!_unend?'<span class="pill pill-muted"><i class="ti ti-user-question" style="font-size:11px"></i> Not picked up</span>':''); })()
       +_orderAssignPill(o)
-      +(!_finished&&_canAssignOrders()?'<button class="btn" onclick="openOrderAssign(\''+escHtml(o.id)+'\')" style="font-size:11px;padding:2px 9px"><i class="ti ti-user-share"></i> '+(o.assignedTo?'Reassign':'Assign')+'</button>':'')
+      +(!_finished&&!_unend&&_canAssignOrders()?'<button class="btn" onclick="openOrderAssign(\''+escHtml(o.id)+'\')" style="font-size:11px;padding:2px 9px"><i class="ti ti-user-share"></i> '+(o.assignedTo?'Reassign':'Assign')+'</button>':'')
       +'<span style="font-size:11px;color:var(--text2)">Received: '+fmtDT(o.receivedAt)+'</span>'
       +'</div>'
       // Timer
       +'<div style="text-align:right">'
-      +'<div style="font-size:11px;color:var(--text2)">'+(o.status==='Done'?'Response time':'Elapsed')+'</div>'
+      +'<div style="font-size:11px;color:var(--text2)">'+(_unend?'Not started':(o.status==='Done'?'Response time':(_orderNeedsEndorse(o)?'Since endorsed':'Elapsed')))+'</div>'
       +'<div style="font-size:16px;font-weight:700;'+(_noClock?'color:var(--text2)':_orderSlaClass(elapsed,slaHours))+'">'+(_noClock?'—':fmtWorkMins(elapsed))+'</div>'
       +'<div style="font-size:10px;color:var(--text2)">SLA: '+slaHours+'h working</div>'
       +'</div>'
@@ -23956,6 +24060,7 @@ function renderOrders(){
       +(o.segment?'<div><span style="color:var(--text2)">Business type: </span>'+escHtml(o.segment)+'</div>':'')
       +(o.leadSource?'<div><span style="color:var(--text2)">Heard about us: </span>'+escHtml(o.leadSource)+'</div>':'')
       +(o.notes?'<div style="grid-column:1/-1"><span style="color:var(--text2)">Notes: </span>'+escHtml(o.notes)+'</div>':'')
+      +_orderEndorseNoteHtml(o)
       +(_cutSummary?'<div style="grid-column:1/-1">'+_cutSummary+'</div>':'')
       +'<div style="grid-column:1/-1">'+_orderQuotationLine(o)+'</div>'
       +'</div>'
@@ -23965,12 +24070,13 @@ function renderOrders(){
       +'<div style="display:flex;gap:6px">'
       +'<button class="btn" onclick="viewOrderDetail(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-eye"></i> View</button>'
       +(_kind==='Cutting List'?'<button class="btn" onclick="openOrderCuttingList(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-list-details"></i> Cutting list</button>':'')
-      +(!_finished?'<button class="btn btn-primary" onclick="exportOrderToQuotation(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-file-plus"></i> Export to Quotation</button>':'')
+      +(_unend&&_canEndorseOrders()?'<button class="btn btn-primary" onclick="openOrderEndorse(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-send"></i> Endorse to WCLI</button>':'')
+      +(!_finished&&!_unend?'<button class="btn btn-primary" onclick="exportOrderToQuotation(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-file-plus"></i> Export to Quotation</button>':'')
       // Pause needs an approver (all users can request it); Resume needs none, but is always
       // logged. Not offered on a finished order or one with no SLA clock to freeze in the first place.
       +(!_finished&&_onSla&&_pst.paused?'<button class="btn btn-primary" onclick="resumeOrderPause(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-player-play"></i> Resume</button>':'')
       +(!_finished&&_onSla&&_pst.pending?'<button class="btn" disabled style="font-size:12px;opacity:.6"><i class="ti ti-clock"></i> Pause pending</button>':'')
-      +(!_finished&&_onSla&&!_pst.paused&&!_pst.pending?'<button class="btn" onclick="openOrderPauseRequest(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-player-pause"></i> Pause</button>':'')
+      +(!_finished&&!_unend&&_onSla&&!_pst.paused&&!_pst.pending?'<button class="btn" onclick="openOrderPauseRequest(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-player-pause"></i> Pause</button>':'')
       +(!_finished?'<button class="btn" onclick="cancelOrder(\''+escHtml(o.id)+'\')" style="font-size:12px;color:var(--coral);border-color:var(--coral)"><i class="ti ti-ban"></i> Cancel</button>':'')
       +((o.status==='Cancelled'||o.status==='Archived')?'<button class="btn" onclick="reopenOrder(\''+escHtml(o.id)+'\')" style="font-size:12px"><i class="ti ti-rotate"></i> Reopen</button>':'')
       +(currentRole==='Admin'?'<button class="btn" onclick="deleteOrder(\''+escHtml(o.id)+'\')" style="font-size:12px;color:var(--coral);border-color:var(--coral)" title="Remove this order permanently"><i class="ti ti-trash"></i></button>':'')
@@ -25464,6 +25570,7 @@ function exportOrderToQuotation(orderId){
   var o=null;
   for(var i=0;i<pendingOrders.length;i++){if(pendingOrders[i].id===orderId){o=pendingOrders[i];break;}}
   if(!o){showToast('Order not found.');return;}
+  if(_orderEndorseBlock(o)) return;
   // If this order is already linked to a REAL quotation, exporting again used to overwrite that
   // link with a fresh blank draft and say nothing — which is exactly what happened to Order #8862:
   // it was linked to QT-W00000087, an approved ₱900 job, and a second export silently pointed the
@@ -25625,6 +25732,7 @@ function viewOrderDetail(orderId){
     ['Entry ID',o.id],['Received',o.receivedAt],['Status',o.status],['Source Company',o.sourceCompany],
     ['Client Name',o.clientName],['Company',o.companyName],['Contact',o.contact],['Email',o.custEmail],
     ['Salesman Email',o.salesEmail],['Agent',o.agent],['Request Type',o.reqType],['Service',o.service],
+    ['Endorsed',o.endorsedAt?(o.endorsedBy+' to '+o.endorsedTo+', '+fmtDT(o.endorsedAt)+(o.endorseNote?': '+o.endorseNote:'')):(_orderUnendorsed(o)?'Waiting for the CWLI manager':'')],
     ['Project',o.projectName],['Location',o.address],['Target Date',o.targetDate],['Notes',o.notes],
     ['Floor',o.floor],['Board / Substrate',o.substrate],['Haspe Flow',o.haspeFlow],
     ['Edging',o.edging],['Boring',o.boring],['Cutting',o.cutting],['Lipping',o.lipping],
@@ -25949,6 +26057,7 @@ function orderFileWorkMany(orderId,keys,force,switchOk){
   var hits=(keys||[]).map(function(k){ return _ofFind(orderId,k); }).filter(Boolean);
   if(!hits.length){ showToast('File not found on that order.'); return; }
   var o=hits[0].o, files=hits.map(function(h){ return h.f; });
+  if(_orderEndorseBlock(o)) return;
   var openId=qSourceOrderId?String(qSourceOrderId):'';
   if(!switchOk&&openId&&openId!==String(o.id)&&(qSerial||qDraftKey)){
     var curO=null, all=_ofAllOrders();
@@ -26250,6 +26359,7 @@ function _trnSavePracticeOrder(o){
   var list=_trnPracticeOrders();
   for(var i=0;i<list.length;i++) if(String(list[i].id)===String(o.id)){
     list[i].status=o.status; list[i].quotSerial=o.quotSerial||''; list[i].sentAt=o.sentAt||'';
+    ['endorsedAt','endorsedBy','endorsedByEmail','endorsedTo','endorsedToEmail','endorseNote'].forEach(function(k){ list[i][k]=o[k]||''; });
     list[i].handledBy=o.handledBy||''; list[i].handledByEmail=o.handledByEmail||''; list[i].handledAt=o.handledAt||'';
   }
   _trnSavePracticeList(list);
@@ -30617,7 +30727,12 @@ function renderUsers(){
         +'<input type="checkbox" id="u'+i+'oassign" '+((always||u.canAssignOrders)?'checked':'')+(canEdit?'':' disabled')
         +' onchange="_setCanAssignOrders('+i+',this.checked)">'
         +'Can assign orders to colleagues'+(always?' (always, by role)':'')+'</label>'
-        +'<div style="font-size:11px;color:var(--text2);margin-top:4px">Shows an Assign button on each order. Managers, Directors and Admins always have it.</div>'; })()
+        +'<div style="font-size:11px;color:var(--text2);margin-top:4px">Shows an Assign button on each order. Managers, Directors and Admins always have it.</div>'
+        +(function(){ var adm=(u.pos==='Director'||u.pos==='Admin'), ce=(currentRole==='Admin'||currentRole==='Director')&&!adm;
+          return '<label style="display:flex;align-items:center;gap:7px;font-size:12px;margin-top:8px;'+(ce?'cursor:pointer':'cursor:default;opacity:.55')+'">'
+          +'<input type="checkbox" id="u'+i+'oendorse" '+((adm||u.canEndorseOrders)?'checked':'')+(ce?'':' disabled')+' onchange="_setCanEndorseOrders('+i+',this.checked)">'
+          +'Can endorse CWLI orders to WCLI'+(adm?' (always, by role)':'')+'</label>'
+          +'<div style="font-size:11px;color:var(--text2);margin-top:4px">For the CWLI manager. They get a message when a CWLI order arrives, and endorse it to a PPIC staff or manager of MSSI or WCLI. Someone covering for them under My delegation can do it too.</div>'; })(); })()
       +((currentRole==='Admin'||currentRole==='Director')?'<div class="dvdr" style="margin:10px 0 8px"><span>Profile</span></div><div style="display:flex;align-items:center;gap:10px">'+_avatarHtml(u.email,32)+'<span style="font-size:12px;color:var(--text2)">'+escHtml(_dispName(u.email))+(_posFor(u.email)?' · '+escHtml(_posFor(u.email)):'')+'</span><button class="btn" style="font-size:12px;margin-left:auto" onclick="openProfileModal(\''+escHtml(u.email||'')+'\')"><i class="ti ti-user-circle"></i> Photo, nickname &amp; position</button></div>':'')
       // Manager / Director / Admin approve things, so their own PIN is not optional — offering a
       // tickbox there would imply it could be turned off. It is stated instead. The choice only
@@ -30736,7 +30851,7 @@ function saveUserRow(i){
       // so anything not named here is dropped — and lamiEnabled lives only in Supabase, written
       // the moment it is ticked, so losing it here made a saved setting look like it had failed.
       // Any future field that is not a Sheet column must be added to this line too.
-      sheetUsers[i]={name:name.trim(),email:email.trim().toLowerCase(),pos:pos,active:u.active,company:co.trim(),mac:mac.trim(),acc:acc,delegateTo:delegateTo,delegateActive:delegateActive,delegateFrom:delegateFrom,delegateUntil:delegateUntil,receiveAll:receiveAll,accessCompanies:accessCompanies,pinHash:u.pinHash||'',pinSalt:u.pinSalt||'',includeKpi:includeKpi,requirePin:requirePin,isTrainee:isTrainee,lamiEnabled:!!u.lamiEnabled,canAddSkus:!!u.canAddSkus,canAssignOrders:!!u.canAssignOrders,rowIdx:u.rowIdx};
+      sheetUsers[i]={name:name.trim(),email:email.trim().toLowerCase(),pos:pos,active:u.active,company:co.trim(),mac:mac.trim(),acc:acc,delegateTo:delegateTo,delegateActive:delegateActive,delegateFrom:delegateFrom,delegateUntil:delegateUntil,receiveAll:receiveAll,accessCompanies:accessCompanies,pinHash:u.pinHash||'',pinSalt:u.pinSalt||'',includeKpi:includeKpi,requirePin:requirePin,isTrainee:isTrainee,lamiEnabled:!!u.lamiEnabled,canAddSkus:!!u.canAddSkus,canAssignOrders:!!u.canAssignOrders,canEndorseOrders:!!u.canEndorseOrders,rowIdx:u.rowIdx};
       supaUpsertUser(sheetUsers[i]);
       // Correcting your OWN name here should show on the next quotation you save, not after a
       // re-login — otherwise the fix looks like it did nothing.
@@ -41547,6 +41662,7 @@ var KB_SECTIONS=[
  {id:'orders',title:'Orders and response time',body:function(){
    return _kbList([
      'The logo at the start of an order shows which company it is for (WCLI, CWLI or MSSI). CWLI order numbers also start with C.',
+     'A <b>CWLI order</b> is endorsed first: the CWLI manager checks it and endorses it to a PPIC staff or manager of MSSI or WCLI, who assigns it. Before that nobody can work on it. Its response time starts at the endorsement, and the card shows how long the endorsement took.',
      'Orders come from Wufoo (the WCLI and the CWLI form), the MSSI website, or are entered by staff. A Manager or anyone allowed can assign an order to a colleague.',
      'Response-time target: <b>'+(ordersSlaSettings&&ordersSlaSettings.defaultHours||8)+' working hours</b>, counted on each company\'s working days and hours; holidays are skipped.',
      'The clock stops when the quotation is <b>sent</b> (share, email or Lock & Send). Copy to clipboard and download do not stop it.',
@@ -60478,7 +60594,7 @@ var LAMI_APP_MANUAL=
   +'- JOB ORDERS: a Job Order is built ONLY from the cutting list reflected into the quotation (Designers Support). It is reserved at the Initial lock, a new version at the Final lock, and marked ready when the client approves the Final; KEYSTONE releases it to production. Open it from the quotation\'s **Job Order** button (versions, print, part labels). Labels show the exact board name. IF A BOARD OR EDGE TAPE IS CHANGED ON THE FINAL QUOTATION\'S LINES: at the Final lock the app lists each change the cutting list uses and asks to update the Job Order — OK makes a new version with the new materials and labels; Cancel keeps the old ones (logged). Already locked, or pressed Cancel? Job Order → **Check Final Quotation materials**. Reprint the Job Order and labels from the new version. WRONG GRAIN OR OLD BOARD LAYOUT ON A LOCKED QUOTATION: do not unlock. Correct the Grain in the cutting list, press Load into analysis, open the quotation, then Job Order → **Update cutting layout**. It is accepted only when parts, sizes, quantities, edges and boards are the same; a new Job Order version replaces the old one and the price, signatures and approvals stay. If production already started on the old version, ask them first. Reflecting a new cutting list into the Final Quotation replaces this — that list is used as is. CLIENT-SUPPLIED HPL OR BOARD: in Designers Support › Cutting List › HPL builds, tick "Client supplies" HPL and/or Board on that build; on Reflect those are not priced and go to Customer-Supplied Materials (Client-supplied materials turns on, so its service uplift applies — untick services in that card if needed). Cutting, lamination, the Job Order and labels are unchanged. On the cutting layout every piece is named: a piece too small for its label gets a thin red line out to its part number and size at the side of the board. Under each board a legend lists its parts by area (e.g. Living room — P1 Side panel ×2), with the leftovers of that board. The Job Order has an Excess & scrap section per board type and per edge tape: reusable offcuts 300×600 mm or bigger (400×600 on 6 mm boards), strips at least 50 mm wide and 500 mm long for rails/fillers/plinths, scrap (under 50 mm wide or 300 mm long, plus saw kerf), and tape trimming scrap. Only the boards actually cut are counted; spare boards and tape from the contingency or buffer are not. Use it when a client asks for their excess or scrap. These sizes are the defaults; they are changed in Settings › Designers Support › Leftovers on the Job Order, and each Job Order keeps the sizes it was made with.\n'
   +'- REPORTS: Dashboard KPIs, analytics by segment/status/month/agent, custom Excel/PowerPoint export. Team trend tab (also the Trend button on the Dashboard team table): a line graph per person plus the whole team, Daily/Weekly/Monthly/Yearly, for average response time, won, win rate, quotations sent, revenue, timed quotations or drafts, within the dates and company chosen at the top; the table under it compares the first half of the range with the second half (Improving/Slipping). Project tracker has a search box (client, project, serial, user, agent — words in any order), status / type / prepared-by filters and sort. The Cost Report tab (profit/margin detail) is Admin/Director/Manager only; it shows profit for the whole quotation and a Profit by company table (MSSI / WCLI / CWLI). Hardware margin uses each item\'s real discounted supplier cost from Settings › Price Database › Hardware › Supplier costs (private to Admin/Director/Manager); items with no cost count at the material margin %, normally 30%. Materials stay at that %. On a WCLI Subsidiary job with materials unticked, WCLI bills the materials and hardware in Odoo, so their margin is shown beside the profit, not in it.\n'
   +'- PROFILE: each person sets a photo and nickname in the account menu › My profile (Admin/Director can set anyone\'s in Settings → Users). Shown on screen everywhere a person is named; printouts and the activity log keep full names.\n'
-  +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation).\n'
+  +'- ORDERS: Wufoo form submissions land here automatically; "Export to Quotation" pre-fills a new quotation from an order. Managers, Directors, Admins and anyone ticked in Settings → Users (Can assign orders) can assign an order to a colleague (the person gets a message; everyone still sees all orders; picking up someone else\'s order warns first and is logged; credit stays with whoever prepares the quotation). CWLI orders (C numbers, CWLI logo) work differently: the CWLI manager first presses Endorse to WCLI and picks a PPIC staff or manager of MSSI or WCLI, who then assigns it. Nobody can assign or export it before that, and its response time starts at the endorsement. Who can endorse is a tick in Settings → Users (Can endorse CWLI orders to WCLI).\n'
   +'- USERS & ROLES (Settings → Users, Admin/Director only): Admin > Manager > Supervisor > Approver > Encoder > Staff > Viewer. Manager/Supervisor PIN required for non-VAT, discounts, unlock, revision, holiday-premium override. Approval Routing assigns a named approver per action type per company.\n'
   +'- APPROVALS: there is an **Approvals tab in the top nav** (visible to anyone with Approvals access). The badge counts what is waiting on YOU — requests you must decide, plus a counter-offer on your own request. A COUNTER-OFFER IS AN OFFER, NOT A DECISION: when an approver counters a discount, nothing changes on the quotation until the ORIGINAL REQUESTER opens Approvals and presses "Accept X% counter". Until then the quotation keeps its original price and the printout shows no discount. If someone says "my counter-offer did not reflect", that is almost always the reason — tell them to accept it.\n'
   +'- BOARD SIZE: the board size comes from the material name (2x8, 4x8, 6x8, 6x6 and so on). A name with no size uses the first size set for that material in Settings, Designers Support. A piece that does not fit says which side is over, by how many mm, and how to fix it: in the line under the cutting list, and in full when hovering the red size.\n'
@@ -61678,6 +61794,11 @@ var WHATS_NEW=[
   {id:'2026-12-23-cwli-orders', date:'23 Dec 2026', items:[
     {id:'cwli-orders', icon:'ti-building', title:'CWLI orders, and a company logo on every order',
      text:'Requests from the CWLI Wufoo form now arrive in Orders by themselves; their numbers start with C (example: C-20). Every order starts with its company logo, so WCLI, CWLI and MSSI are easy to tell apart.',
+     show:'quotations'}
+  ]},
+  {id:'2026-12-23-cwli-endorse', date:'23 Dec 2026', items:[
+    {id:'cwli-endorse', icon:'ti-send', title:'CWLI orders are endorsed to WCLI first',
+     text:'The CWLI manager checks a new CWLI order and presses Endorse to WCLI, choosing a PPIC staff or manager. That person then assigns it to whoever will do the quotation. Until it is endorsed nobody can assign or export it. The response time starts at the endorsement.',
      show:'quotations'}
   ]},
   {id:'2026-12-23-price-agreed', date:'23 Dec 2026', items:[
@@ -63431,8 +63552,32 @@ window.sendChat=function(){
       {t:'Press Reflect to quotation, choose Link to the approved quotation (price stays), read the comparison, then link it or send it for approval',t_tl:'Pindutin ang Reflect to quotation, piliin ang Link to the approved quotation (price stays), basahin ang comparison, tapos i-link o ipadala para sa approval',
        why:'The price does not move. If the profit falls past the limits, it stops until it is approved. Once linked, the Job Order is made.',
        why_tl:'Hindi gagalaw ang presyo. Kapag lampas sa limit ang bawas sa kita, titigil ito hangga\'t hindi naaaprubahan. Kapag na-link na, gagawin ang Job Order.',
-       go:{page:'production'},sel:'#prod-wrap',ok:function(){ return _plOn()&&(qPriceAgreed.status==='ok'||qPriceAgreed.status==='pending'); }}]}
+       go:{page:'production'},sel:'#prod-wrap',ok:function(){ return _plOn()&&(qPriceAgreed.status==='ok'||qPriceAgreed.status==='pending'); }}]},
+   {id:'cwliendorse',title:'33. CWLI order: endorse it to WCLI, then assign it',title_tl:'33. CWLI order: i-endorse sa WCLI, tapos i-assign',
+    goal:'Play both parts: the CWLI manager who endorses a new order, and the PPIC or manager who receives it and gives it to an estimator.',
+    goal_tl:'Gampanan ang dalawang papel: ang CWLI manager na nag-e-endorse ng bagong order, at ang PPIC o manager na tatanggap at magbibigay nito sa estimator.',
+    start:function(){
+      var id='C-P1', l=_trnPracticeOrders().filter(function(o){ return o.id!==id; });
+      l.push({id:id,_practice:true,receivedAt:new Date(Date.now()-36e5).toISOString(),status:'Pending',kind:'Wufoo',clientName:'Practice CWLI client',projectName:'Practice condo unit',address:'Cebu City',
+        service:'Fabrication with Installation',reqType:'New',sourceCompany:'Cebu World Laminate, Inc.',attachAll:[],attach1:'',attach2:'',quotSerial:'',sentAt:'',pauseHistory:[],wufooExtra:[]});
+      _trnSavePracticeList(l);
+      for(var i=pendingOrders.length-1;i>=0;i--) if(pendingOrders[i].id===id) pendingOrders.splice(i,1);
+      _trnMergePracticeOrders(); try{ setOrdersTab('new'); renderOrders(); }catch(e){}
+    },
+    steps:[
+      {t:'You are the CWLI manager. Open Orders, find #C-P1 with the CWLI logo and press Endorse to WCLI',t_tl:'Ikaw ang CWLI manager. Buksan ang Orders, hanapin ang #C-P1 na may CWLI logo at pindutin ang Endorse to WCLI',
+       why:'Before it is endorsed there is no Assign and no Export, and the response time has not started.',why_tl:'Bago ma-endorse, walang Assign at Export, at hindi pa nagsisimula ang response time.',
+       go:{page:'orders'},sel:'#page-orders button[onclick*="openOrderEndorse(\\\'C-P1"]',
+       ok:function(){ var m=el('ov-order-assign'); return !!(m&&m.classList.contains('show')&&el('oe-person'))||_trnC1('endorsedAt'); }},
+      {t:'Choose a PPIC staff or manager, add a note if you like, and press Endorse',t_tl:'Pumili ng PPIC staff o manager, maglagay ng note kung gusto, at pindutin ang Endorse',
+       why:'They get a message. The response time starts at this moment.',why_tl:'Makakatanggap sila ng message. Dito magsisimula ang response time.',
+       go:{page:'orders'},sel:'#oe-go',ok:function(){ return _trnC1('endorsedAt'); }},
+      {t:'Now you are the PPIC or manager who received it. Press Assign on the same order and choose who will do the quotation',t_tl:'Ngayon, ikaw naman ang PPIC o manager na nakatanggap. Pindutin ang Assign sa order na iyon at piliin kung sino ang gagawa ng quotation',
+       why:'From here it works like any other order. Only Managers, Directors, Admins and people ticked “Can assign orders” see the Assign button.',
+       why_tl:'Mula rito, pareho na ito ng ibang order. Manager, Director, Admin at mga may tick na “Can assign orders” lang ang may Assign button.',
+       go:{page:'orders'},sel:'#page-orders button[onclick*="openOrderAssign(\\\'C-P1"]',ok:function(){ return _trnC1('assignedTo')||(!_canAssignOrders()&&_trnC1('endorsedAt')); }}]}
   ];
+  function _trnC1(k){ return (pendingOrders||[]).some(function(o){ return o.id==='C-P1'&&!!o[k]; }); }
   window._TRN_SCENARIOS=S;
 
   // ── state ──

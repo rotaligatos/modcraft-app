@@ -15882,3 +15882,8 @@ Wufoo stamps entries in US Pacific time; the link script read them as UTC-7 all 
   EntryId with `?form=cwli`; the new script answers `"repeat":true` and changes nothing (the old one adds a Sheet row). First real WCLI order on the new script not seen yet.
 - **2026-12-23 — Company logo + name at the start of every order card** (`_orderLogoHtml`, `_orderLogoKey`; Rommel: the C is easy to miss). A WCLI form order with no company shows WCLI. Test orders #18, C-19 deleted.
   **Next, NOT built:** CWLI orders are not assigned to a user; the CWLI manager ENDORSES them to WCLI. Asked: who endorses (Stiffany, Michael, both?) and who at WCLI picks it up. Build after he answers.
+- **2026-12-23 — CWLI orders are ENDORSED before anyone works on them (built).** Stiffany, Michael or anyone ticked "Can endorse CWLI orders to WCLI" (Settings › Users, Admin/Director only; their active delegate too; Admin/Director always)
+  presses **Endorse to WCLI** and picks a PPIC staff or manager of MSSI/WCLI, who assigns it. Listed = Manager or "Can assign orders", with CWLI access, and not an endorser themself. Before that no assign, export, pause or file work
+  (`_orderEndorseBlock`; trigger `pending_orders_endorse_guard`). Response time starts at the endorsement: ALWAYS read it through `_orderClockFrom(o)`, never `o.receivedAt`. Only Wufoo orders of CWLI (`_orderNeedsEndorse` = SQL `order_needs_endorsement`).
+  Endorsers get a message when an order arrives (trigger `pending_orders_endorse_notify`). SQL `supabase_order_endorsement.sql`, training 33, `tools/sim_trn33.mjs`. Not used on a real order yet.
+  **Rommel to do:** give PPIC (Rafael, ppic2) CWLI under Additional company access; until then Karen is the only person who can be endorsed to.
