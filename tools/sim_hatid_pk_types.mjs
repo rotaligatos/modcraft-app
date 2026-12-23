@@ -89,12 +89,15 @@ const d = await page.evaluate(async () => {
     { z: { lines: [{ desc: 'Triplestar Plywood 2F Real White 18mm', unit: 'pc' }, { desc: '[SDP] Warm White MDF 4x8 1F (6mm, Stipple)', unit: 'pc' }, { desc: 'Warm White 1mmx22mm Premium Edgeband', unit: 'rolls (200m)' },
       { desc: 'Linear 1mmx22mm Premium Edgeband', unit: 'm' }, { desc: 'Chipboard Screw- Rainbow 4mm x 30mm', unit: 'pc' }, { desc: 'MSSI Service', unit: 'pc' }, { desc: 'Concealed Hinges with Plate and Screw Full', unit: 'pc' },
       { desc: 'Pearl White 12mmx3.05Mx0.76m Regular Solid Slab', unit: 'slabs' }, { desc: 'Classic Cream 4x8 0.7mm HPL', unit: 'pc' }] } });
+  const sRpc = sb.rpc; sb.rpc = (n, p) => n === 'pk_items_released' ? Promise.resolve({ data: [{ desc: 'Triplestar Plywood 2F Real White 18mm', unit: 'pc', w: 5, m: 1200, y: 3400 }, { desc: 'MSSI Service', unit: 'pc', w: 1, m: 9, y: 9 }], error: null }) : sRpc(n, p);
+  state.view = 'pk-report'; state.pkrType = ''; await loadPkReport(); await new Promise(r => setTimeout(r, 150)); const itemsTxt = document.querySelector('#pkdb-items')?.textContent || ''; sb.rpc = sRpc; state.view = 'pk-dash';
   const relYes = document.querySelector('#pkdb-released')?.textContent || '';
   const csc = canSeeCosts; window.canSeeCosts = () => false; await loadPkDash(); const relCard = document.querySelector('#pkdb-released')?.textContent || ''; window.canSeeCosts = csc;
   document.querySelector('[data-pkdb-type="same_day"]').click(); await new Promise(r => setTimeout(r, 300));
-  return { relT, relCard, relYes, cards, hasType, view: state.view, t: state.pkrType };
+  return { itemsTxt, relT, relCard, relYes, cards, hasType, view: state.view, t: state.pkrType };
 });
 const C = Object.fromEntries(d.cards.map(x => [x.k, x.t]));
+ok(/Boards/.test(d.itemsTxt) && /\(sheets\)\s*51,2003,400/.test(d.itemsTxt) && !/Service/.test(d.itemsTxt.replace('services', '')), 'Pick-up Report: items released this week, month and year');
 ok(JSON.stringify(d.relT) === JSON.stringify({ board: 12, eb: 230, screw: 1000, hw: 4, slab: 3 }), 'Released today: items counted by kind, rolls in meters, services left out');
 ok(/Released today/.test(d.relCard) && /Boards/.test(d.relCard) && !/₱/.test(d.relCard) && /Pick-up sales/.test(d.relYes), 'Released today card shown; sales left out for someone who may not see costs');
 ok(d.cards.length === 4 && d.cards[0].k === '' && /Overall/.test(C['']) && /4 of 6 SOs/.test(C['']) && /1 in queue/.test(C['']) && /2 missed/.test(C['']), 'Dashboard: Overall box first, 4 of 6 SOs, 1 in queue, 2 missed');
