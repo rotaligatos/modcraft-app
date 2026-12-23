@@ -56,3 +56,37 @@ $x$if r is null then return null; end if;
   if n = d then raise exception 'pending_orders_wufoo_extra: anchor not found'; end if;
   execute n;
 end $do$;
+
+-- 3. The mapping also lives here, so a CWLI order is right even if the Apps Script link still runs the
+-- old script (it was, on the day the form was connected). Same rules as _mapOrder in the script: change both.
+create or replace function public.pending_orders_cwli_form() returns trigger
+language plpgsql set search_path to 'public' as $function$
+declare r jsonb := new.raw; url text; scope text;
+begin
+  if r is null or coalesce(new.id,'') = '' or new.id like 'C-%' then return new; end if;
+  begin
+    url := (case jsonb_typeof(r->'FormStructure') when 'string' then (r->>'FormStructure')::jsonb
+              else r->'FormStructure' end)->>'Url';
+  exception when others then url := null; end;
+  if coalesce(url, case when r ? 'Field520' and r ? 'Field523' then 'cwli-full-package-rfq' end, '') <> 'cwli-full-package-rfq'
+    then return new; end if;
+  scope := concat_ws(', ', nullif(r->>'Field220',''), nullif(r->>'Field221',''), nullif(r->>'Field222',''));
+  new.id := 'C-' || new.id;
+  new.client_name := r->>'Field3';
+  new.company_name := '';
+  new.contact_number := r->>'Field6';
+  new.customer_email := r->>'Field111';
+  new.salesman_email := r->>'Field4';
+  new.request_type := 'New';
+  new.type_of_service := case when scope ~* 'install|both' then 'Fabrication with Installation'
+                              when scope ~* 'fabricat' then 'Fabrication only' else '' end;
+  new.board_substrate := concat_ws(', ', nullif(r->>'Field10',''), nullif(r->>'Field11',''), nullif(r->>'Field12',''), nullif(r->>'Field13',''));
+  new.project_name := nullif(r->>'Field1','');
+  new.address := nullif(r->>'Field520','');
+  new.target_date := nullif(r->>'Field110','');
+  new.notes := nullif(r->>'Field522','');
+  new.source_company := 'Cebu World Laminate, Inc.';
+  return new;
+end $function$;
+create trigger pending_orders_a_cwli_form before insert on public.pending_orders
+  for each row execute function public.pending_orders_cwli_form();

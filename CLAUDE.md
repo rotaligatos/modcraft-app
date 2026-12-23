@@ -15876,3 +15876,5 @@ Wufoo stamps entries in US Pacific time; the link script read them as UTC-7 all 
   request type New, Installation or Both = Fabrication with Installation, new orders only. `_gas_wufoo_webhook_updated.gs`: `_formOf` / `_mapOrder` (one field map per form), repeats from Wufoo add no
   second row or files. Database `supabase_wufoo_cwli_form.sql` (applied). Left: he pastes the script (new VERSION of the existing deployment), adds the WebHook to the CWLI form
   (`…/exec?form=cwli`, with Form and Field Structures ticked), then one test order. Tell staff only after that.
+- **2026-12-23 — CWLI Wufoo form CONNECTED, but the live link still ran the OLD script** (tests #18, #19 came in unmapped). The mapping now also sits in the database (trigger `pending_orders_a_cwli_form`), so C- numbers,
+  client and company are right either way. Still needs the new script live: files must be copied to Drive (Wufoo links can't be opened by "Work on it"), and the Sheet row is unmapped and an hour early. Test order C-19 is kept.
