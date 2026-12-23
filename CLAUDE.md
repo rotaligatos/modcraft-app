@@ -15887,3 +15887,5 @@ Wufoo stamps entries in US Pacific time; the link script read them as UTC-7 all 
   (`_orderEndorseBlock`; trigger `pending_orders_endorse_guard`). Response time starts at the endorsement: ALWAYS read it through `_orderClockFrom(o)`, never `o.receivedAt`. Only Wufoo orders of CWLI (`_orderNeedsEndorse` = SQL `order_needs_endorsement`).
   Endorsers get a message when an order arrives (trigger `pending_orders_endorse_notify`). SQL `supabase_order_endorsement.sql`, training 33, `tools/sim_trn33.mjs`. Not used on a real order yet.
   **Rommel to do:** give PPIC (Rafael, ppic2) CWLI under Additional company access; until then an MSSI endorsement messages Karen only, and a WCLI one Stiffany / Michael.
+- **2026-12-23 — Dashboard dates: typing a date no longer snaps back to 1 Jan / today.** A date box reads blank between valid dates (10/31 → month 11), and `renderDashboard` filled the default in at that moment. `_dashDateChanged` waits for a whole date.
+  Subtitle shows the dates in use; the quotation list is re-read on the Dashboard when older than 30 s (it loaded once per session). Test `tools/sim_dash_dates.mjs`.
