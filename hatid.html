@@ -3469,9 +3469,12 @@ function simPickupRpc(fn, a){
       return ok({ so_no: so, pk_order: id, schedule_returned: !!s, schedule_date: s?.delivery_date || null });
     }
     case 'pk_cancel': { const o = O(a.p_order); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be cancelled.'); if (pkHeld(o)) return fail(`SO ${o.so_no} still has an item on hold. Logistics has to finish it first.`); o.status = 'cancelled'; o.closed_at = now; log(o.id, null, 'cancelled', a.p_reason); return ok(null); }
-    case 'pk_served': { const o = O(a.p_order), r = String(a.p_reason || '').trim(); if (!can('sales_support','wh_manager')) return fail('Only Sales Support or the Warehouse Manager can mark a ticket as already served.');
+    case 'pk_served': case 'pk_served_all': { const o = O(a.p_order), r = String(a.p_reason || '').trim(); if (!can('sales_support','wh_manager')) return fail('Only Sales Support or the Warehouse Manager can mark a ticket as already served.');
       if (!r) return fail('Say how it was served.'); if (!o || !['open','balance','no_show'].includes(o.status)) return fail('Only a ticket that isn’t in the queue can be marked as already served.');
       if (pkHeld(o)) return fail(`SO ${o.so_no} still has an item on hold. Logistics has to finish it first.`); if (o.pickup_date > day) return fail(`SO ${o.so_no} is for a later date. Change the date first if it was already picked up.`);
+      const left = fn === 'pk_served' ? pkServedLeft(o) : [];   // mirrors pk_served: what was left out stays as a balance
+      if (left.length){ o.lines.forEach(l => { const q = pkPlan(l), rest = pkLeft(l) - q; l.taken = Number(l.taken || 0) + q; delete l.plan; if (rest > 0) Object.assign(l, { want: true, prep: false }); });
+        Object.assign(o, { status: 'balance', closed_at: null, prepared_at: null, updated_at: now }); log(o.id, null, 'already_served', `${r} — balance left: ${left.join('; ')}`); return ok(null); }
       Object.assign(o, { status: 'done', served_note: r, closed_at: now, updated_at: now }); log(o.id, null, 'already_served', r); return ok(null); }
     case 'pk_arrive': {
       if (!can('sales_support')) return fail('Only Sales Support can log a client’s arrival.');
@@ -7714,7 +7717,7 @@ const pkLate = o => !o.on_time && o.kind !== 'walkin';
 function pkCutTag(o){
   if (o.kind === 'walkin') return '<span class="tag info">Walk-in</span>';
   if (o.on_time) return '<span class="tag ok">On time</span>';
-  return o.late_allowed_at ? `<span class="tag warn" title="Allowed by ${esc(o.late_allowed_name || '')} — recorded, not counted">Late · allowed</span>` : '<span class="tag bad">Late · needs OK</span>';
+  return o.late_allowed_at ? `<span class="tag warn" title="Allowed by ${esc(o.late_allowed_name || '')} — recorded, not counted">Late · allowed</span>` : ['balance','done'].includes(o.status) ? '<span class="tag warn">Late</span>' : '<span class="tag bad">Late · needs OK</span>';
 }
 function pkAlarmHtml(over, oBy){   // one line per client over the target: who, how long, where it is
   if (!over.length) return '';
@@ -8787,6 +8790,9 @@ async function openPkVisit(id){
 /* Full or partial pick-up, and the ticket's instructions — shown on every list so nobody opens tickets one by one.
    A line can be partial by quantity too: plan = how many the client takes THIS time (e.g. small car); empty = all that's left. */
 const pkLeft = l => Number(l.qty) - Number(l.taken || 0) - Number(l.hold || 0);   // still to load here (not what is on hold)
+// "Already served" on a partial ticket: what the client did not take (empty = nothing left out, the whole ticket closes)
+const pkServedLeft = o => { const L = o.lines || []; if (!['open','no_show'].includes(o.status) || !L.some(l => Number(l.taken || 0) + pkPlan(l) > 0)) return [];
+  return L.filter(l => pkLeft(l) - pkPlan(l) > 0).map(l => `${fmtQty(pkLeft(l) - pkPlan(l))} × ${l.desc}`); };
 const pkPlan = l => !l.want ? 0 : l.plan != null && l.plan !== '' && Number(l.plan) < pkLeft(l) ? Number(l.plan) : pkLeft(l);
 // what the warehouse actually prepared (prep_qty only when short of what the client takes this time)
 const pkPrepQty = l => l.prep && l.prep_qty != null && l.prep_qty !== '' && Number(l.prep_qty) < pkPlan(l) ? Number(l.prep_qty) : (l.prep ? pkPlan(l) : 0);
@@ -9235,13 +9241,18 @@ async function openPkOrder(id, opt = {}){
   $('pko-dlv')?.addEventListener('click', () => { const why = prompt(`Why is ${o.so_no} changing to delivery?`, o.status === 'no_show' ? 'Client did not pick up — asked for delivery' : 'Client asked for delivery');
     if (!why || !why.trim()) return; closeOverlay(); openNewJob({ pk: o, why: why.trim() }); });
   $('pko-served')?.addEventListener('click', () => {
-    const box = document.createElement('div'); box.className = 'card pad'; box.style.marginTop = '8px';
-    box.innerHTML = `<b>Already served</b><div class="ft" style="margin:4px 0 8px">Use this only when the client already has <b>everything</b> on this ticket but it was not recorded in HATID. The ticket closes and leaves the missed list and the 6:30 PM report. It is not counted in promptness, and no message is sent.</div>
+    const left = pkServedLeft(o), box = document.createElement('div'); box.className = 'card pad'; box.style.marginTop = '8px';
+    box.innerHTML = `<b>Already served</b><div class="ft" style="margin:4px 0 8px">Use this only when the client was served but it was not recorded in HATID. The ticket leaves the missed list and the 6:30 PM report. It is not counted in promptness, and no message is sent.</div>
+      ${left.length ? `<div class="f" style="margin-bottom:8px">What does the client have?
+        <label style="display:flex;gap:8px;margin-top:6px;font-weight:400"><input type="radio" name="pks-w" value="part" checked><span>Only what was planned. <b>Keep the rest as a balance:</b> ${left.map(esc).join('; ')}</span></label>
+        <label style="display:flex;gap:8px;margin-top:6px;font-weight:400"><input type="radio" name="pks-w" value="all"><span>Everything on this ticket, nothing left to pick up</span></label></div>` : ''}
       <label class="f">How was it served?<input class="i" id="pks-r" maxlength="300" placeholder="e.g. picked up 19 Nov, SI 12345, released without a queue number"></label>
-      <div class="row-btns" style="justify-content:flex-end"><button class="btn primary" id="pks-ok">Close as served</button></div>`;
+      <div class="row-btns" style="justify-content:flex-end"><button class="btn primary" id="pks-ok">${left.length ? 'Save, keep the balance' : 'Close as served'}</button></div>`;
     $('pko-served').closest('.row-btns').before(box); $('pko-served').remove(); $('pks-r').focus();
-    $('pks-ok').addEventListener('click', async e => { const r = $('pks-r').value.trim(); if (!r){ $('pks-r').focus(); return toast('Say how it was served', 'error'); } e.target.disabled = true;
-      try { await pkRpc('Saving', 'pk_served', { p_order: o.id, p_reason: r }); toast(`${o.so_no}: closed as served`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
+    const part = () => !!left.length && box.querySelector('[name=pks-w]:checked').value === 'part';
+    box.querySelectorAll('[name=pks-w]').forEach(x => x.addEventListener('change', () => { $('pks-ok').textContent = part() ? 'Save, keep the balance' : 'Close as served'; }));
+    $('pks-ok').addEventListener('click', async e => { const r = $('pks-r').value.trim(), p = part(); if (!r){ $('pks-r').focus(); return toast('Say how it was served', 'error'); } e.target.disabled = true;
+      try { await pkRpc('Saving', p ? 'pk_served' : 'pk_served_all', { p_order: o.id, p_reason: r }); toast(p ? `${o.so_no}: served, the rest is now a balance` : `${o.so_no}: closed as served`, 'ok'); closeOverlay(); loadPk(state.view); } catch { e.target.disabled = false; } });
   });
   $('pko-cancel')?.addEventListener('click', async () => { const r = prompt('Why cancel this ticket?'); if (!r) return;
     try { await pkRpc('Cancelling', 'pk_cancel', { p_order: o.id, p_reason: r }); closeOverlay(); loadPk(state.view); } catch {} });
@@ -17665,6 +17676,9 @@ function annGate(){
    show: who sees an item — 'office' (admin, manager, dispatcher, schedule signers), 'signers' (schedule signers, managers),
    'pickup' (anyone using Pick-up), 'drivers' (field). No show = everyone. */
 const WHATS_NEW = [
+  { id: '2026-12-23-served-balance', date: '23 Dec 2026', items: [
+    { icon: '✓', title: 'Already served keeps the balance', show: 'pickup',
+      text: 'If a ticket has items the client did not take, Already served now asks: did the client get only what was planned, or everything? With only what was planned, the rest stays under Balance to pick up, ready for when the client comes back.' }] },
   { id: '2026-12-23-ss-split', date: '23 Dec 2026', items: [
     { icon: '🧾', title: 'Sales Support: today’s clients and balances are now separate', show: 'pickup',
       text: 'Expected today now lists only the pick-ups dated today, each with Not proceeding beside Arrived. Clients who already came and still have items to get are in their own list, Balance to pick up, with the date of the first pick-up. The search box looks in both.' }] },

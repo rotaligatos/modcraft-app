@@ -29,4 +29,13 @@ ok(await page.locator('#pko-served, #pko-cancel, #pko-date').count() === 0 && (a
 const r = await T(async () => { closeOverlay(); const o = prPk('S80005'); Object.assign(o, { status: 'open', served_note: null, pickup_date: addDays(localDate(), 1) }); await openPkOrder(o.id); const later = !!$('pko-served');
   o.pickup_date = localDate(); const was = state.me; state.me = { ...was, role: 'field', pickup_role: 'logistics', pickup_roles: ['logistics'] }; await openPkOrder(o.id); const lg = !!$('pko-served'); const x = await simPickupRpc('pk_served', { p_order: o.id, p_reason: 'x' }); state.me = was; return { later, lg, err: !!x.error }; });
 ok(!r.later && !r.lg && r.err, 'not for a later date, not for Logistics ' + JSON.stringify(r));
+// partial ticket (S3778): the left-out item stays as a balance, unless the client has everything
+for (const all of [false, true]) {
+  await T(() => { closeOverlay(); const o = prPk('S80005'); Object.assign(o, { status: 'open', served_note: null, pickup_date: localDate(), on_time: false }); o.lines.forEach((l, i) => Object.assign(l, { taken: 0, plan: null, want: i !== 1, why: i === 1 ? 'Client will take it later' : null })); return openPkOrder(o.id); });
+  await page.click('#pko-served'); if (all) await page.check('[name=pks-w][value=all]'); await page.fill('#pks-r', 'SI 81917');
+  if (!all && process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + '/served_part.png' });
+  await page.click('#pks-ok'); await page.waitForTimeout(900);
+  const q = await T(() => { const o = prPk('S80005'); return { st: o.status, left: o.lines.filter(l => pkLeft(l) > 0).map(l => l.i), want: o.lines[1].want, tag: pkCutTag(o), list: [...document.querySelectorAll('#pkm-body .pkm-sec')].some(s => /^Balance to pick up/.test(s.querySelector('h3')?.textContent || '') && s.innerText.includes('S80005')) }; });
+  ok(all ? q.st === 'done' : q.st === 'balance' && q.left.join() === '1' && q.want && q.list && !/needs OK/.test(q.tag), (all ? 'everything: closed ' : 'partial: rest is a balance, on the Balance list ') + JSON.stringify(q));
+}
 ok(!errs.length, 'no page errors ' + errs.join(' | ')); await browser.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASSED'); process.exit(fails ? 1 : 0);
