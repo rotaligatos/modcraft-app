@@ -48,5 +48,13 @@ ok('Pick-ups: a slow older load does not replace the newer dates', r === '2026-1
 await page.evaluate(() => { TAB = 'lg_live'; lgDrawLive = () => {}; LG.ov = null; LG.date = null; return viewLgLive(); });
 await type('lgDate', '11302026'); await page.waitForTimeout(1400); ok('Deliveries: day typed', await val() === '2026-11-30' && await page.evaluate(() => LG.ov.date) === '2026-11-30', [await val(), await page.evaluate(() => LG.ov.date)]);
 r = await page.evaluate(async () => { const a = lgLoad(true, '2026-12-01'), b = lgLoad(true, '2026-12-02'); await a; return (await b).date; }); ok('Deliveries: a new day while another is loading is not skipped', r === '2026-12-02', r);
+await page.evaluate(() => { const b = document.createElement('div'); b.id = 'vbox'; b.style.cssText = 'position:fixed;inset:0;background:#fff;z-index:99999'; b.innerHTML = vouchFieldsHtml(); document.body.appendChild(b); el('vN').value = 'A'; el('vR').value = 'B'; window._t = []; toast = m => _t.push(m); });
+await page.setInputFiles('#vP', { name: 'p.png', mimeType: 'image/png', buffer: Buffer.from('x') });
+const vouchAt = async d => { await page.fill('#vE', d); return page.evaluate(() => { const v = readVouchFields(); return v ? v.exp : _t.pop(); }); };
+r = await vouchAt('2099-12-31'); ok('Vouch: lasts to the end of the chosen day here', r === '2099-12-31T15:59:59.000Z', r);
+r = await page.evaluate(() => { const d = ksDay(new Date()); el('vE').value = d; const v = readVouchFields(); return v && new Date(v.exp) > new Date(); }); ok('Vouch: expiring today still covers today', r === true, r);
+r = await vouchAt(''); ok('Vouch: empty means no expiry', r === null, r);
+r = await vouchAt('2020-01-01'); ok('Vouch: a past date is refused', /already passed/.test(r), r);
+await page.fill('#vE', '2099-12-31'); await page.focus('#vE'); await page.keyboard.press('Backspace'); r = await page.evaluate(() => { const v = readVouchFields(); return v ? 'saved ' + v.exp : _t.pop(); }); ok('Vouch: a half-typed date is refused, not saved as no expiry', /not complete/.test(r), r);
 ok('no page errors', !errs.length, errs);
 console.log(bad ? 'RESULT: FAIL ' + bad : 'RESULT: PASS'); await browser.close(); process.exit(bad ? 1 : 0);
